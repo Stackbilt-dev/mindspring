@@ -64,6 +64,7 @@ export interface FakeEnv {
   /** Texts embedded for the conversation index. */
   embedded: string[]
   sent: IngestionMessage[]
+  nextDelivery: () => void
 }
 
 export const READ_KEY = 'ms_test_read'
@@ -95,12 +96,20 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   const sent: IngestionMessage[] = []
   const textCalls: FakeEnv['textCalls'] = []
   const writes: string[] = []
+  const lastPut = new Map<string, number>()
   const writeParams: unknown[][] = []
 
   const env = {
     KV: {
       get: async (key: string) => kv.get(key) ?? null,
-      put: async (key: string, value: string) => void kv.set(key, value),
+      // One write per second to a key. Only checked where the import writes.
+      put: async (key: string, value: string) => {
+        if (key.startsWith('upload:')) {
+          if (Date.now() - (lastPut.get(key) ?? -Infinity) < 1000) throw new Error('KV PUT failed: 429 Too Many Requests')
+          lastPut.set(key, Date.now())
+        }
+        kv.set(key, value)
+      },
       delete: async (key: string) => void kv.delete(key),
       list: async ({ prefix }: KVNamespaceListOptions) => ({
         keys: [...kv.keys()].filter((name) => name.startsWith(prefix ?? '')).map((name) => ({ name })),
@@ -111,7 +120,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       get: async (key: string, { range }: { range?: { offset: number } } = {}) => {
         const file = options.files?.[key]
         if (file === undefined) return null
-        return { body: new Response(new TextEncoder().encode(file).slice(range?.offset ?? 0)).body }
+        const bytes = new TextEncoder().encode(file)
+        const offset = range?.offset ?? 0
+        if (offset > 0 && offset >= bytes.length) throw new Error('get: The requested range is not satisfiable (10039)')
+        return { size: bytes.length, body: new Response(bytes.slice(offset)).body }
       },
     },
     AI: {
@@ -205,7 +217,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...options.vars,
   } as unknown as Env
 
-  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent }
+  /** The queue delivers a message again later, not within the same second. */
+  const nextDelivery = () => lastPut.clear()
+
+  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent, nextDelivery }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */

@@ -19,7 +19,7 @@ describe('extractConversation', () => {
       title: 'Garden',
       source: 'claude',
       create_time: start,
-      update_time: start,
+      update_time: start + 1,
       messages: [
         { id: 'm1', role: 'user', text: 'When?', create_time: start + 1, position: 0 },
         { id: 'message-1', role: 'assistant', text: 'In May.', create_time: null, position: 1 },

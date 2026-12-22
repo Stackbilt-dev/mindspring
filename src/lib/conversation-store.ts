@@ -15,7 +15,14 @@ export interface StoredConversation {
   content_hash: string
   update_time: number
   upload_id: string
+  uploaded_at: number
   ready: number
+}
+
+export interface Upload {
+  id: string
+  /** Seconds since 1970. */
+  uploaded_at: number
 }
 
 export interface ChunkRef {
@@ -42,7 +49,7 @@ export class ConversationStore {
 
   async find(keys: string[]): Promise<Map<string, StoredConversation>> {
     const { results } = await this.db
-      .prepare(`SELECT key, content_hash, update_time, upload_id, ready FROM conversations WHERE key ${KEYS}`)
+      .prepare(`SELECT key, content_hash, update_time, upload_id, uploaded_at, ready FROM conversations WHERE key ${KEYS}`)
       .bind(JSON.stringify(keys))
       .all<StoredConversation>()
     return new Map(results.map((row) => [row.key, row]))
@@ -54,7 +61,7 @@ export class ConversationStore {
    * A chunk whose text did not change keeps its `embedded` flag. Chunks past the
    * new end are listed as stale vectors.
    */
-  async replace(conversations: PreparedConversation[], uploadId: string): Promise<void> {
+  async replace(conversations: PreparedConversation[], upload: Upload): Promise<void> {
     if (conversations.length === 0) return
     const keys = JSON.stringify(conversations.map((c) => c.key))
     const sizes = JSON.stringify(conversations.map((c) => [c.key, c.chunks.length]))
@@ -71,11 +78,12 @@ export class ConversationStore {
         .bind(keys, sizes),
       this.db.prepare(`DELETE FROM messages WHERE conversation_key ${KEYS}`).bind(keys),
       ...this.insertAll(
-        `INSERT INTO conversations (key, id, title, source, create_time, update_time, content_hash, upload_id)`,
-        conversations.map((c) => [c.key, c.id, c.title, c.source, c.create_time, c.update_time, c.content_hash, uploadId]),
+        `INSERT INTO conversations (key, id, title, source, create_time, update_time, content_hash, upload_id, uploaded_at)`,
+        conversations.map((c) => [c.key, c.id, c.title, c.source, c.create_time, c.update_time, c.content_hash, upload.id, upload.uploaded_at]),
         `ON CONFLICT (key) DO UPDATE SET title = excluded.title, source = excluded.source,
            create_time = excluded.create_time, update_time = excluded.update_time,
-           content_hash = excluded.content_hash, upload_id = excluded.upload_id, ready = 0`
+           content_hash = excluded.content_hash, upload_id = excluded.upload_id,
+           uploaded_at = excluded.uploaded_at, ready = 0`
       ),
       ...this.insertAll(
         `INSERT INTO messages (conversation_key, position, part, id, role, text, create_time)`,
@@ -98,6 +106,18 @@ export class ConversationStore {
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
     ])
+  }
+
+  /** Move the update time of conversations whose content is the same in a newer export. */
+  async touch(conversations: PreparedConversation[]): Promise<void> {
+    if (conversations.length === 0) return
+    await this.db
+      .prepare(
+        `UPDATE conversations SET update_time = newer.value ->> 1
+         FROM json_each(?) AS newer WHERE conversations.key = newer.value ->> 0`
+      )
+      .bind(JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
+      .run()
   }
 
   chunksToEmbed(keys: string[]): Promise<ChunkRef[]> {

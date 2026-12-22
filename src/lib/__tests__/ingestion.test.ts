@@ -29,6 +29,7 @@ async function ingest(file: unknown, options: FakeEnvOptions & { name?: string; 
     runs++
     for (let i = 0; i < (options.deliveries ?? 1); i++) {
       let retried = false
+      fake.nextDelivery()
       const message = { body: structuredClone(next), attempts: i + 1, ack: () => undefined, retry: () => void (retried = true) }
       await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
       statuses.push(JSON.parse(fake.kv.get(`upload:${upload}`)!))

@@ -362,6 +362,10 @@ src/
 │   ├── embeddings.ts         — Workers AI embedding generation
 │   ├── generate.ts           — Workers AI text generation for RAG chat
 │   ├── extract.ts            — Conversation text extraction (GPT + Claude)
+│   ├── conversation-import.ts — Compare with what is stored, write changes, sync vectors
+│   ├── conversation-store.ts — Conversations, messages and chunks in D1
+│   ├── conversation-embeddings.ts — Embeddings for conversation chunks
+│   ├── chunk.ts              — One chunk per exchange
 │   └── __tests__/            — Unit tests
 ├── routes/
 │   ├── auth.ts               — API key CRUD (admin)
@@ -387,7 +391,7 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 |----------|---------|-------------|
 | `EMBEDDING_MODEL` | `@cf/baai/bge-large-en-v1.5` | Not read by the code. Notebooks use this model; conversations use `@cf/google/embeddinggemma-2` |
 | `EMBEDDING_DIMENSION` | `1024` | Not read by the code |
-| `BATCH_SIZE` | `100` | Conversations per ingestion batch |
+| `BATCH_SIZE` | `100` | Not read by the code |
 | `CHAT_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI text generation model used by chat. Cloudflare retires models, so check the [catalog](https://developers.cloudflare.com/workers-ai/models/) if chat reports that yours is gone |
 
 ### Cloudflare Bindings
@@ -396,9 +400,11 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 |---------|------|---------|
 | `UPLOADS_BUCKET` | R2 | Raw conversation file storage |
 | `INGESTION_QUEUE` | Queue | Async ingestion job dispatch |
-| `KV` | KV Namespace | Auth keys, upload progress, conversation text, telemetry |
+| `KV` | KV Namespace | Auth keys, upload progress, notebook text, telemetry |
+| `DB` | D1 | Conversations, messages, their full-text index, and notebooks |
 | `AI` | Workers AI | Embedding generation + RAG text generation |
-| `VECTORIZE` | Vectorize | Vector search index (1024-dim, cosine similarity) |
+| `VECTORIZE` | Vectorize | Notebook vectors (1024-dim, cosine similarity) |
+| `CONVERSATION_INDEX` | Vectorize | Conversation vectors (512-dim, cosine similarity) |
 | `ASSETS` | Assets | Static frontend files |
 
 ## License

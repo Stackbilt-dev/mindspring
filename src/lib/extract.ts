@@ -88,13 +88,16 @@ export function extractConversation(item: unknown): ExtractedConversation | null
     })
   }
 
-  const created = readTime(item.create_time ?? item.created_at) ?? Date.now() / 1000
+  const created = readTime(item.create_time ?? item.created_at)
+  const times = messages.map((message) => message.create_time).filter((time) => time !== null)
   return {
     id: firstText(item.id, item.uuid, item.conversation_id) ?? null,
     title: firstText(item.title, item.name) ?? 'Untitled Conversation',
     source,
-    create_time: created,
-    update_time: readTime(item.update_time ?? item.updated_at) ?? created,
+    create_time: created ?? (times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : Date.now() / 1000),
+    // Not "now": an old export without times must not look like the newest version.
+    update_time:
+      readTime(item.update_time ?? item.updated_at) ?? times.reduce((a, b) => Math.max(a, b), created ?? 0),
     messages,
     skipped,
   }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { d1 } from '../../../tests/d1.mjs'
+import wranglerToml from '../../../wrangler.toml?raw'
 import worker from '../../index'
 import { chunkMessages } from '../chunk'
 import type { IngestionMessage } from '../types'
@@ -27,10 +28,12 @@ function deployment() {
   const index = fake.env.CONVERSATION_INDEX as unknown as { upsert(v: unknown): Promise<void>; deleteByIds(ids: string[]): Promise<void> }
   let uploads = 0
 
-  const upload = async (conversations: unknown, name = 'conversations.json') => {
+  /** `order` is when the file was uploaded, if that differs from when it is imported. */
+  const upload = async (conversations: unknown, name = 'conversations.json', order?: number) => {
     const uploadId = `u${++uploads}`
+    const createdAt = new Date(Date.UTC(2026, 5, order ?? uploads)).toISOString()
     files[uploadId] = typeof conversations === 'string' ? conversations : JSON.stringify(conversations)
-    fake.kv.set(`upload:${uploadId}`, JSON.stringify({ status: 'processing', fileName: name }))
+    fake.kv.set(`upload:${uploadId}`, JSON.stringify({ status: 'processing', fileName: name, createdAt }))
     fake.sent.push({ uploadId, r2Key: uploadId })
     let deliveries = 0
     let messages = 0
@@ -39,7 +42,8 @@ function deployment() {
       for (let retry = true, attempt = 0; retry && attempt < 4; attempt++) {
         retry = false
         deliveries++
-        const message = { body: structuredClone(next), ack: () => undefined, retry: () => void (retry = true) }
+        fake.nextDelivery()
+        const message = { body: structuredClone(next), attempts: attempt + 1, ack: () => undefined, retry: () => void (retry = true) }
         await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
       }
     }
@@ -202,6 +206,131 @@ describe('a crash while importing', () => {
     const clean = deployment()
     await clean.upload(before)
     expect(app.state()).toEqual(clean.state())
+  })
+})
+
+describe('which version wins', () => {
+  const old = turns(1)
+  const grown = turns(3)
+
+  it('keeps the newer one when an undone change is imported late', async () => {
+    const app = deployment()
+    await app.upload([chat('a', old, 1)])
+    await app.upload([chat('a', old, 3)])
+    const { status } = await app.upload([chat('a', grown, 2)])
+    expect(status.skipped.conversations).toEqual({ older_version: 1 })
+    expect(app.state().chunks).toHaveLength(1)
+  })
+
+  it('uses the upload time when update times are equal or missing', async () => {
+    const createdOnly = (t: Turn[]) => ({ ...chat('a', t), updated_at: undefined })
+    const undated = (t: Turn[]) => ({ ...chat('a', t), updated_at: undefined, created_at: undefined })
+    for (const version of [createdOnly, undated]) {
+      const app = deployment()
+      await app.upload([version(grown)], undefined, 5)
+      expect((await app.upload([version(old)], undefined, 1)).status.skipped.conversations).toEqual({ older_version: 1 })
+      expect((await app.upload([version(turns(2))], undefined, 9)).status.indexedConversations).toBe(1)
+      expect((await app.upload([version(old)], undefined, 7)).status.skipped.conversations).toEqual({ older_version: 1 })
+    }
+  })
+
+  it('uses the newest message time when the export has no update time', async () => {
+    const at = (day: number, t: Turn[]) => {
+      const c = chat('a', t)
+      return { ...c, updated_at: undefined, chat_messages: c.chat_messages.map((m) => ({ ...m, created_at: `2026-02-0${day}T00:00:00Z` })) }
+    }
+    const app = deployment()
+    await app.upload([at(5, grown)])
+    expect((await app.upload([at(2, old)])).status.skipped.conversations).toEqual({ older_version: 1 })
+  })
+
+  it('imports one upload at a time, which the comparison relies on', () => {
+    expect(wranglerToml).toMatch(/^max_concurrency = 1\b/m)
+  })
+})
+
+describe('limits of the platform', () => {
+  it.each([1000, 2000])('finishes an NDJSON file whose last line ends a run (%i lines)', async (count) => {
+    const lines = Array.from({ length: count }, (_, n) => JSON.stringify(chat(`c${n}`, turns(1))))
+    for (const end of ['', '\n']) {
+      const app = deployment()
+      const { status, messages } = await app.upload(lines.join('\n') + end, 'export.ndjson')
+      expect(status).toMatchObject({ status: 'completed', indexedConversations: count })
+      expect(messages).toBe(count / 1000)
+    }
+  })
+
+  it('reports a JSON file cut off exactly where a run ends', async () => {
+    const items = Array.from({ length: 1000 }, (_, n) => JSON.stringify(chat(`c${n}`, turns(1))))
+    const { status } = await deployment().upload(`[${items.join(',')}`)
+    expect(status).toMatchObject({ status: 'completed', skipped: { conversations: { unreadable_json: 1 } } })
+  })
+
+  it('writes the status rarely enough for KV', async () => {
+    const app = deployment()
+    const items = Array.from({ length: 900 }, (_, n) => chat(`c${n}`, turns(1)))
+    await app.upload(items)
+    const { status, deliveries } = await app.upload(items)
+    expect(deliveries).toBe(1)
+    expect(status).toMatchObject({ status: 'completed', skipped: { conversations: { unchanged: 900 } } })
+  })
+
+  it('waits and tries again when KV refuses the final status, and retries if it keeps refusing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const app = deployment()
+      const put = app.env.KV.put.bind(app.env.KV)
+      let refusals = 2
+      app.env.KV.put = (async (key: string, value: string) => {
+        if (key.startsWith('upload:') && refusals-- > 0) throw new Error('KV PUT failed: 429 Too Many Requests')
+        return put(key, value)
+      }) as typeof put
+      const run = async () => {
+        const result = app.upload([chat('a', turns(1))])
+        for (let n = 0; n < 200; n++) await vi.advanceTimersByTimeAsync(1100)
+        return result
+      }
+      expect(await run()).toMatchObject({ deliveries: 1, status: { status: 'completed' } })
+      refusals = 6 // The status of the first delivery, and the one that says why it failed
+      expect(await run()).toMatchObject({ deliveries: 2, status: { status: 'completed' } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts a new batch after 8 MB', async () => {
+    const padded = (id: string) => JSON.stringify(chat(id, turns(1))).replace('{', `{${' '.repeat(5_000_000)}`)
+    const small = deployment()
+    await small.upload([chat('a', turns(1)), chat('b', turns(1)), chat('c', turns(1))])
+    const large = deployment()
+    await large.upload(`[${['a', 'b', 'c'].map(padded).join(',')}]`)
+    expect(large.db.calls.queries).toBe(2 * small.db.calls.queries)
+  })
+
+  it('fails when Workers AI returns too few vectors', async () => {
+    const app = deployment()
+    app.env.AI.run = (async () => ({ data: [] })) as unknown as Ai['run']
+    expect((await app.upload([chat('a', turns(1))])).status.status).toBe('failed')
+  })
+
+  it('ignores a second delivery of a completed upload', async () => {
+    const app = deployment()
+    await app.upload([chat('a', turns(1))])
+    const queries = app.db.calls.queries
+    const message = { body: { uploadId: 'u1', r2Key: 'u1' }, attempts: 1, ack: () => undefined, retry: () => undefined }
+    await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, app.env)
+    expect(app.db.calls.queries).toBe(queries)
+  })
+
+  it('stores text without NUL characters or halves of characters', async () => {
+    const app = deployment()
+    const tomatoes = `a${'🍅'.repeat(200_000)}`
+    await app.upload([chat('a', [['before\0after', 'Yes.'], [tomatoes, 'Yes.']])])
+    const texts = (position: number) => app.all('SELECT text FROM messages WHERE position = ? ORDER BY part', position).map((r) => r.text as string)
+    expect(texts(0)).toEqual(['beforeafter'])
+    expect(texts(2).length).toBeGreaterThan(1)
+    expect(texts(2).join('') === tomatoes).toBe(true)
+    expect(app.all('SELECT preview FROM conversation_chunks').some((r) => /[\uFFFD\uD800-\uDFFF]/u.test(r.preview as string))).toBe(false)
   })
 })
 

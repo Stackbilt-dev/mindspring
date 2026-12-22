@@ -73,7 +73,7 @@ frontend/
 ### Error Handling
 
 - **Routes**: Return structured JSON errors with appropriate HTTP status codes. Never leak stack traces to the client in production.
-- **Queue consumer**: Errors are caught per-message and logged to telemetry. Failed messages are retried by the Queue. Progress is checkpointed to KV so retries resume from the last successful batch.
+- **Queue consumer**: Errors are caught per-message and logged to telemetry. Failed messages are retried by the Queue. A retry starts at the position in its message, and what is already stored is recognized as unchanged.
 - **Middleware**: Auth and validation middleware return early with 4xx responses. Rate limit middleware includes `Retry-After` headers.
 
 ### Telemetry

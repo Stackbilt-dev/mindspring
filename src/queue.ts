@@ -19,6 +19,9 @@ const BATCH_ITEMS = 100
 const BATCH_BYTES = 8 * 1024 * 1024
 const BATCHES_PER_RUN = 10
 
+/** How often a run stores its progress. */
+const PROGRESS_INTERVAL_MS = 5000
+
 /** `max_retries` in wrangler.toml. The first delivery is attempt 1. */
 const MAX_RETRIES = 3
 
@@ -71,19 +74,21 @@ export async function handleIngestion(
       const willRetry = !unusable && message.attempts <= MAX_RETRIES
 
       if (maybeUploadId) {
-        await logIngestionEvent(env, {
-          uploadId: maybeUploadId,
-          action: 'failed',
-          durationMs: Date.now() - startTime,
-          errorMessage,
-        })
-
-        await updateProgress(env, maybeUploadId, {
-          status: willRetry ? 'processing' : 'failed',
-          errorMessage,
-        })
-        if (message.body.job_id && !willRetry) {
-          await failV2Job(env, message.body.job_id, message.body.source_id, errorMessage)
+        const { job_id, source_id } = message.body
+        // Each on its own: whatever fails here, the message still has to be retried.
+        await logFailure('telemetry', () =>
+          logIngestionEvent(env, {
+            uploadId: maybeUploadId,
+            action: 'failed',
+            durationMs: Date.now() - startTime,
+            errorMessage,
+          })
+        )
+        await logFailure('upload status', () =>
+          updateProgress(env, maybeUploadId, { status: willRetry ? 'processing' : 'failed', errorMessage })
+        )
+        if (job_id && !willRetry) {
+          await logFailure('job status', () => failV2Job(env, job_id, source_id, errorMessage))
         }
       }
 
@@ -109,17 +114,26 @@ async function importUpload(message: IngestionMessage, uploadId: string, r2Key: 
   let batch: unknown[] = []
   let batchStart = offset
   let batches = 0
+  let progressAt = Date.now()
+  const upload = { id: uploadId, uploaded_at: Date.parse(progress.createdAt) / 1000 || 0 }
 
   const storeBatch = async () => {
-    await importItems(batch, uploadId, env, report)
+    await importItems(batch, upload, env, report)
     batch = []
     batches++
-    await updateProgress(env, uploadId, {
-      processedConversations: position?.index ?? 0,
-      lastCheckpointIndex: position?.index ?? 0,
-      indexedConversations: report.counts.indexed,
-      skipped: report.counts.skipped,
-    })
+    if (Date.now() - progressAt >= PROGRESS_INTERVAL_MS) await showProgress()
+  }
+  // Only for display, so a failure to store it does not stop the import.
+  const showProgress = async () => {
+    progressAt = Date.now()
+    await logFailure('progress', () =>
+      updateProgress(env, uploadId, {
+        processedConversations: position?.index ?? 0,
+        lastCheckpointIndex: position?.index ?? 0,
+        indexedConversations: report.counts.indexed,
+        skipped: report.counts.skipped,
+      })
+    )
   }
 
   for await (const { index, value, next } of parse(object.body, position)) {
@@ -134,7 +148,9 @@ async function importUpload(message: IngestionMessage, uploadId: string, r2Key: 
 
     await storeBatch()
     batchStart = next.offset
-    if (batches === BATCHES_PER_RUN) {
+    // At the end of the file there is nothing to continue with, and R2 rejects such a range.
+    if (batches >= BATCHES_PER_RUN && next.offset < object.size) {
+      await showProgress()
       await env.INGESTION_QUEUE.send({ uploadId, r2Key, resume: { position: next, ...report.counts } })
       return
     }
@@ -167,6 +183,10 @@ async function getProgress(
   return raw ? JSON.parse(raw) : null
 }
 
+/**
+ * KV accepts one write per second to the same key and throws above that, so a
+ * failed write is tried again after a pause.
+ */
 async function updateProgress(
   env: Env,
   uploadId: string,
@@ -175,10 +195,21 @@ async function updateProgress(
   const current = await getProgress(env, uploadId)
   if (!current) return
 
-  const updated: UploadProgress = {
-    ...current,
-    ...updates,
-    updatedAt: new Date().toISOString(),
+  const value = JSON.stringify({ ...current, ...updates, updatedAt: new Date().toISOString() })
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await env.KV.put(`upload:${uploadId}`, value)
+    } catch (err) {
+      if (attempt === 3) throw err
+      await new Promise((resolve) => setTimeout(resolve, 1100))
+    }
   }
-  await env.KV.put(`upload:${uploadId}`, JSON.stringify(updated))
+}
+
+async function logFailure(what: string, write: () => Promise<void>): Promise<void> {
+  try {
+    await write()
+  } catch (err) {
+    console.error(`Could not store the ${what}:`, err)
+  }
 }

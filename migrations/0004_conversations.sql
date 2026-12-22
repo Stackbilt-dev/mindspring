@@ -6,9 +6,10 @@ CREATE TABLE conversations (
     title TEXT NOT NULL,
     source TEXT NOT NULL CHECK(source IN ('gpt', 'claude')),
     create_time REAL NOT NULL,
-    update_time REAL NOT NULL,
+    update_time REAL NOT NULL,       -- 0 when the export has no times
     content_hash TEXT NOT NULL,
     upload_id TEXT NOT NULL,
+    uploaded_at REAL NOT NULL,       -- decides between versions with the same update_time
     ready INTEGER NOT NULL DEFAULT 0 -- 1 when every chunk has its vector and no stale vector is left
 ) WITHOUT ROWID;
 CREATE INDEX idx_conversations_created ON conversations(create_time);

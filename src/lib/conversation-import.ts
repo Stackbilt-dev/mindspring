@@ -1,6 +1,6 @@
 import { chunkMessages } from './chunk'
 import { documentInput, embedDocuments } from './conversation-embeddings'
-import { ConversationStore, conversationKey, vectorId, type PreparedConversation } from './conversation-store'
+import { ConversationStore, conversationKey, vectorId, type PreparedConversation, type Upload } from './conversation-store'
 import { extractConversation, type ExtractedConversation } from './extract'
 import { sha256Hex } from './hash'
 import type { ImportReport } from './import-report'
@@ -22,7 +22,7 @@ const VECTORS_PER_DELETE = 100
  * Safe to repeat after a crash at any point: a conversation is `ready` only when
  * its rows and vectors are complete, and vector IDs are the same every time.
  */
-export async function importItems(items: unknown[], uploadId: string, env: Env, report: ImportReport): Promise<void> {
+export async function importItems(items: unknown[], upload: Upload, env: Env, report: ImportReport): Promise<void> {
   if (!env.DB) throw new Error('The D1 binding DB is required to import conversations')
   const store = new ConversationStore(env.DB)
 
@@ -47,19 +47,25 @@ export async function importItems(items: unknown[], uploadId: string, env: Env, 
   const stored = await store.find([...incoming.keys()])
   const changed: PreparedConversation[] = []
   const unfinished: PreparedConversation[] = []
+  const newerTime: PreparedConversation[] = []
   for (const conversation of incoming.values()) {
     const known = stored.get(conversation.key)
     if (!known) changed.push(conversation)
     else if (known.content_hash === conversation.content_hash) {
+      if (known.update_time < conversation.update_time) newerTime.push(conversation)
       if (!known.ready) unfinished.push(conversation)
-      else if (known.upload_id === uploadId) report.indexed() // Stored before this upload was retried
+      else if (known.upload_id === upload.id) report.indexed() // Stored before this upload was retried
       else report.skipConversation(conversation.id, 'unchanged')
-    } else if (known.update_time > conversation.update_time) {
+    } else if (
+      known.update_time > conversation.update_time ||
+      (known.update_time === conversation.update_time && known.uploaded_at > upload.uploaded_at)
+    ) {
       report.skipConversation(conversation.id, 'older_version')
     } else changed.push(conversation)
   }
 
-  await store.replace(changed, uploadId)
+  await store.touch(newerTime)
+  await store.replace(changed, upload)
   const written = [...changed, ...unfinished]
   if (written.length === 0) return
   await syncVectors(written, store, env)
