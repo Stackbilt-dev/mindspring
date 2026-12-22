@@ -1,3 +1,5 @@
+import { UnusableFileError } from './import-report'
+
 /**
  * Streaming JSON parser for large conversation files.
  *
@@ -45,6 +47,7 @@ export async function streamParseJSON(
   let itemBuffer = ''
   let itemIndex = 0
   let closed = false // true once the root container has ended
+  let extra = false // true once something follows it
 
   // Characters we need to skip between items at the root level of an object:
   // the "key": portion before each value
@@ -69,7 +72,7 @@ export async function streamParseJSON(
   }
 
   try {
-    while (!closed) {
+    while (!extra) {
       const { done, value } = await reader.read()
       if (done) break
 
@@ -77,6 +80,12 @@ export async function streamParseJSON(
 
       for (let i = 0; i < chunk.length; i++) {
         const char = chunk[i]
+
+        if (closed) {
+          if (isWhitespace(char)) continue
+          extra = true
+          break
+        }
 
         // Detect root container type from the first structural char
         if (rootType === null) {
@@ -90,9 +99,7 @@ export async function streamParseJSON(
           } else if (isWhitespace(char)) {
             continue
           } else {
-            throw new Error(
-              `Invalid JSON: expected [ or { at root, got '${char}'`
-            )
+            throw new UnusableFileError('This file is not a JSON array or object.')
           }
         }
 
@@ -109,7 +116,6 @@ export async function streamParseJSON(
             skipUntilValue = false
           } else if (char === '}') {
             closed = true
-            break
           }
           continue
         }
@@ -145,7 +151,8 @@ export async function streamParseJSON(
           if (depth === 0) {
             // We're done — this is the final ] or }
             closed = true
-            break
+            await flushItem() // A bare value before the closing bracket
+            continue
           }
 
           depth--
@@ -190,9 +197,9 @@ export async function streamParseJSON(
       }
     }
 
-    if (closed) {
-      await flushItem() // A bare value before the closing bracket
-    } else if (rootType !== null) {
+    if (extra) {
+      callbacks.onError?.(new Error('There is more after the end of the JSON'), '', itemIndex++)
+    } else if (!closed && rootType !== null) {
       callbacks.onError?.(
         new Error('The file ends early, so its last item may be missing'),
         itemBuffer.trim().slice(0, 200),

@@ -22,6 +22,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation.
 - Claude imports read text blocks when a message has no `text`, and include the text of attachments, labeled `[Attachment: name]`.
 - A failure to embed or store a batch now makes the queue retry the import. It used to be logged as a JSON parse error, and the import finished as `completed` without up to 100 conversations.
+- An upload that will be retried stays `processing`, with the reason in `errorMessage`. It is `failed` only when no retry is left. A notebook job that runs out of retries is now marked `failed` too.
 - A retried import no longer skips a batch when earlier items in the file were unreadable.
 - A file that ends early is reported. Its last conversation used to disappear silently. A file with no conversations fails instead of completing.
 - Chat no longer uses a model that Cloudflare retired on 2026-11-20.
