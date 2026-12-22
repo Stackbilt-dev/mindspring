@@ -66,6 +66,10 @@ describe('POST /api/chat', () => {
     ['3036: You have used up your daily free allocation', 'ai_quota_exceeded'],
     ['3040: Capacity temporarily exceeded, please try again.', 'ai_busy'],
     ['3007: Request timeout', 'ai_busy'],
+    ['3008: Request was aborted', 'ai_busy'],
+    ['5016: Users need to agree to the model terms', 'model_not_available'],
+    ['5018: The account is not allowed to access this model', 'model_not_available'],
+    ['3041: The account is not allowed for private models', 'model_not_available'],
     ['5035: This model requires a Workers Paid plan', 'model_not_available'],
     ['something internal at 10.0.0.1:5028', 'model_error'],
   ])('maps "%s" to %s without leaking it', async (message, code) => {
@@ -95,8 +99,44 @@ describe('POST /api/chat', () => {
     expect(res.body.code).toBe('empty_response')
     expect(res.body.sources).toHaveLength(1)
   })
+
+  it.each([
+    ['3036: You have used up your daily free allocation', 'ai_quota_exceeded'],
+    ['5028: The model was deprecated', 'model_retired'],
+  ])('reports "%s" when the embedding call already fails', async (aiError, code) => {
+    const res = await ask({ aiError })
+    expect(res.status).toBe(502)
+    expect(res.body).toMatchObject({ code, sources: [] })
+    expect(JSON.stringify(res.body)).not.toMatch(/chat model|CHAT_MODEL|daily free/)
+  })
+
+  it('says when an answer was cut off at the response limit', async () => {
+    const reply = (content: string | null) => ({ choices: [{ message: { content }, finish_reason: 'length' }] })
+    const partial = await ask({ textModel: () => reply('Tomatoes and') })
+    expect(partial.body.answer).toMatch(/^Tomatoes and\n\n.*cut off/)
+    const nothing = await ask({ textModel: () => reply(null) })
+    expect(nothing.body).toMatchObject({ code: 'empty_response', error: expect.stringContaining('narrower') })
+  })
 })
 
+describe('POST notebook artifact', () => {
+  const build = (options: FakeEnvOptions = {}) =>
+    post('/api/v2/workspaces/w/notebooks/n/artifacts', { template: 'briefing_doc' }, { rows, ...options })
+
+  it('saves a generated artifact', async () => {
+    const res = await build()
+    expect(res.status).toBe(201)
+    expect(res.body.content).toBe('An answer.')
+    expect(res.writes.filter((sql) => sql.includes('INTO artifacts'))).toHaveLength(1)
+  })
+
+  it('saves nothing and gives the reason when the model fails', async () => {
+    const res = await build({ vars: { CHAT_MODEL: RETIRED } })
+    expect(res.status).toBe(502)
+    expect(res.body).toMatchObject({ code: 'model_retired', error: expect.stringContaining(RETIRED) })
+    expect(res.writes).toEqual([])
+  })
+})
 describe('POST notebook chat', () => {
   it('answers with citations', async () => {
     const res = await askNotebook()

@@ -135,6 +135,9 @@ async function main() {
       `Notebook chat did not return citations within retry window. Last status: ${lastError}. Last chat: ${JSON.stringify(chat)}`
     )
   }
+  if (chat.error) {
+    throw new Error(`Notebook chat found sources but the model failed: ${JSON.stringify(chat.error)}`)
+  }
 
   console.log(
     JSON.stringify(

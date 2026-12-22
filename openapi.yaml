@@ -105,7 +105,9 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
-          description: The chat model failed. The search results are still returned.
+          description: |
+            A Workers AI call failed. `sources` holds the search results, or is
+            empty when the embedding call failed before the search.
           content:
             application/json:
               schema:
@@ -115,7 +117,7 @@ paths:
                   error:
                     type: string
                   code:
-                    $ref: '#/components/schemas/ChatFailureCode'
+                    $ref: '#/components/schemas/AiFailureCode'
                   sources:
                     $ref: '#/components/schemas/ChatSources'
 
@@ -968,6 +970,18 @@ paths:
       responses:
         '201':
           description: Artifact created
+        '502':
+          description: The chat model failed. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error:
+                    type: string
+                  code:
+                    $ref: '#/components/schemas/AiFailureCode'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/artifacts/{artifactId}:
     get:
@@ -1360,7 +1374,7 @@ components:
             type: number
             format: float
 
-    ChatFailureCode:
+    AiFailureCode:
       type: string
       enum: [model_retired, model_not_available, ai_quota_exceeded, ai_busy, empty_response, model_error]
 

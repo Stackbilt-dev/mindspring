@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import { VectorStore } from '../lib/vectorize'
 import { generateQueryEmbedding } from '../lib/embeddings'
-import { chatFailure, generateChatResponse } from '../lib/generate'
+import { aiFailure } from '../lib/ai-error'
+import { generateChatResponse } from '../lib/generate'
 
 const chat = new Hono<{ Bindings: Env }>()
 
@@ -48,7 +49,13 @@ chat.post('/', async (c) => {
   }
 
   // 1. Embed the question
-  const queryVector = await generateQueryEmbedding(question, c.env)
+  let queryVector: number[]
+  try {
+    queryVector = await generateQueryEmbedding(question, c.env)
+  } catch (err) {
+    const { code, message } = aiFailure(err)
+    return c.json({ error: message, code, sources: [] }, 502)
+  }
 
   // 2. Retrieve relevant conversations
   const store = new VectorStore(c.env)
@@ -81,7 +88,7 @@ chat.post('/', async (c) => {
     const answer = await generateChatResponse(question, contexts, history, c.env)
     return c.json({ answer, sources })
   } catch (err) {
-    const { code, message } = chatFailure(err)
+    const { code, message } = aiFailure(err)
     return c.json({ error: message, code, sources }, 502)
   }
 })
