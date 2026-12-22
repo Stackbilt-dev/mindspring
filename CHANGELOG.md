@@ -12,7 +12,6 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 ### Changed
 
 - CI uses Node 24 and also checks that the Worker bundles (`wrangler deploy --dry-run`). Wrangler now needs Node 22.19 or later.
-
 - Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale or a repo rule is broken.
 - Governance commit trailers are optional.
 
