@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "type-check": "tsc --noEmit",
     "charter:detect": "charter setup --detect-only --format json",
+    "adf:compile": "charter adf compile --target claude --write && charter adf compile --target agents --write",
     "verify:adf": "charter doctor --adf-only --ci && charter adf compile --target claude --check && charter adf compile --target agents --check && charter drift --ci",
     "charter:doctor": "charter doctor --format json",
     "charter:adf:bundle": "charter adf bundle --task \"describe task\" --format json",
