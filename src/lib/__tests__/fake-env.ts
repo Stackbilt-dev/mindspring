@@ -30,7 +30,8 @@ type Row = Record<string, unknown>
 export interface FakeEnvOptions {
   vectors?: FakeVector[]
   vectorizeDown?: boolean
-  embeddingsDown?: boolean
+  /** Every Workers AI call fails with this, embeddings included. */
+  aiError?: string
   /** Replaces the text model's reply, or throws from it. */
   textModel?: (model: string, input: Record<string, unknown>) => unknown
   /** What D1 returns, for every query or per query. */
@@ -42,6 +43,8 @@ export interface FakeEnv {
   env: Env
   kv: Map<string, string>
   textCalls: Array<{ model: string; input: Record<string, unknown> }>
+  /** SQL of every D1 `.run()`. */
+  writes: string[]
 }
 
 export const READ_KEY = 'ms_test_read'
@@ -67,6 +70,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     [`apikey:${ADMIN_KEY}`, keyRecord('admin')],
   ])
   const textCalls: FakeEnv['textCalls'] = []
+  const writes: string[] = []
 
   const env = {
     KV: {
@@ -80,8 +84,8 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     },
     AI: {
       run: async (model: string, input: Record<string, unknown>) => {
+        if (options.aiError) throw new Error(options.aiError)
         if (model === EMBEDDING_MODEL) {
-          if (options.embeddingsDown) throw new Error('3040: internal detail')
           return { data: (input.text as string[]).map(() => new Array(1024).fill(0.1)) }
         }
         textCalls.push({ model, input })
@@ -132,7 +136,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
           },
           all: async () => ({ results: rows() }),
           first: async () => rows()[0] ?? null,
-          run: async () => ({ success: true }),
+          run: async () => {
+            writes.push(sql)
+            return { success: true }
+          },
         }
         return statement
       },
@@ -140,7 +147,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...options.vars,
   } as unknown as Env
 
-  return { env, kv, textCalls }
+  return { env, kv, textCalls, writes }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */

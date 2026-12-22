@@ -108,7 +108,7 @@ describe('chat page', () => {
     expect(page.html()).toContain('Garden plans')
   })
 
-  it('sends earlier answers as history, but not errors', async () => {
+  it('sends earlier answers as history, but not failed exchanges', async () => {
     const page = openChat([ok('Tomatoes.'), { status: 502, body: { error: 'Busy.', sources } }, ok('Yes.')])
     await page.ask('What did I plan?')
     await page.ask('Anything else?')
@@ -116,7 +116,6 @@ describe('chat page', () => {
     expect(page.requests[2].history).toEqual([
       { role: 'user', content: 'What did I plan?' },
       { role: 'assistant', content: 'Tomatoes.' },
-      { role: 'user', content: 'Anything else?' },
     ])
   })
 

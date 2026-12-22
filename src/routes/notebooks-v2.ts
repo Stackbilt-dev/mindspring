@@ -15,7 +15,8 @@ import {
 } from '../lib/v2-artifacts-store'
 import { generateQueryEmbedding } from '../lib/embeddings'
 import { VectorStore } from '../lib/vectorize'
-import { chatFailure, excerptsInstead, generateChatResponse } from '../lib/generate'
+import { aiFailure } from '../lib/ai-error'
+import { excerptsInstead, generateChatResponse } from '../lib/generate'
 
 const notebooksV2 = new Hono<{ Bindings: Env }>()
 function requireParam(value: string | undefined, name: string): string {
@@ -215,7 +216,7 @@ notebooksV2.post('/:notebookId/chat', async (c) => {
     )
     return c.json({ response, citations })
   } catch (err) {
-    const error = chatFailure(err)
+    const error = aiFailure(err)
     const response = excerptsInstead(error.message, contexts, 3)
     return c.json({ response, citations, error })
   }
@@ -260,8 +261,9 @@ notebooksV2.post('/:notebookId/artifacts', async (c) => {
   try {
     content = await generateChatResponse(templatePrompt, contexts, [], c.env)
   } catch (err) {
-    const reason = chatFailure(err).message
-    content = `# ${body.template}\n\n${excerptsInstead(reason, contexts, 5)}`
+    // Nothing is saved: a stored artifact must not be an error message.
+    const { code, message } = aiFailure(err)
+    return c.json({ error: message, code }, 502)
   }
 
   const snapshotHashes = await getNotebookSourceHashes(c.env, workspaceId, notebookId)

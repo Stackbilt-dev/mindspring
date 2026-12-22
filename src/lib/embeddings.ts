@@ -1,5 +1,5 @@
 import type { Env } from './types'
-import { SearchFailedError } from './search-error'
+import { toAiModelError } from './ai-error'
 
 /**
  * Generate embeddings via Cloudflare Workers AI.
@@ -9,6 +9,7 @@ import { SearchFailedError } from './search-error'
  * model-dependent (~100 inputs is safe for bge-large).
  */
 
+const EMBEDDING_MODEL = '@cf/baai/bge-large-en-v1.5'
 const MAX_AI_BATCH_SIZE = 96
 
 interface EmbeddingResult {
@@ -28,7 +29,7 @@ export async function generateEmbeddings(
     const batch = texts.slice(i, i + MAX_AI_BATCH_SIZE)
 
     const result = (await env.AI.run(
-      '@cf/baai/bge-large-en-v1.5',
+      EMBEDDING_MODEL,
       { text: batch }
     )) as EmbeddingResult
 
@@ -46,6 +47,7 @@ export async function generateEmbeddings(
 
 /**
  * Generate a single embedding for a search query.
+ * Throws AiModelError, which is safe to report, when the model fails.
  */
 export async function generateQueryEmbedding(
   query: string,
@@ -55,6 +57,6 @@ export async function generateQueryEmbedding(
     const [embedding] = await generateEmbeddings([query], env)
     return embedding
   } catch (err) {
-    throw new SearchFailedError(err)
+    throw toAiModelError(err, 'embedding', EMBEDDING_MODEL)
   }
 }

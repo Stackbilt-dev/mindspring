@@ -1,4 +1,5 @@
 import type { Env } from './types'
+import { AiModelError, toAiModelError } from './ai-error'
 
 /**
  * Text generation via Cloudflare Workers AI.
@@ -20,7 +21,7 @@ interface ChatMessage {
 /** Workers AI models reply in one of two shapes. */
 interface GenerateResult {
   response?: unknown
-  choices?: Array<{ message?: { content?: unknown } }>
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>
 }
 
 interface ConversationContext {
@@ -28,60 +29,6 @@ interface ConversationContext {
   title: string
   text: string
   score: number
-}
-
-export type ChatFailureCode =
-  | 'model_retired'
-  | 'model_not_available'
-  | 'ai_quota_exceeded'
-  | 'ai_busy'
-  | 'empty_response'
-  | 'model_error'
-
-/** A generation failure with a message that is safe to show to the user. */
-export class ChatModelError extends Error {
-  constructor(
-    readonly code: ChatFailureCode,
-    message: string
-  ) {
-    super(message)
-    this.name = 'ChatModelError'
-  }
-}
-
-/** https://developers.cloudflare.com/workers-ai/platform/errors/ */
-const FAILURE_BY_WORKERS_AI_CODE: Record<string, Exclude<ChatFailureCode, 'empty_response'>> = {
-  '5028': 'model_retired',
-  '5007': 'model_retired',
-  '3042': 'model_retired',
-  '5016': 'model_not_available',
-  '5018': 'model_not_available',
-  '3041': 'model_not_available',
-  '5035': 'model_not_available',
-  '3036': 'ai_quota_exceeded',
-  '3040': 'ai_busy',
-  '3007': 'ai_busy',
-  '3008': 'ai_busy',
-}
-
-function toChatModelError(err: unknown, model: string): ChatModelError {
-  // Workers AI errors read "5028: <description>", sometimes after a class name.
-  const workersAiCode = /(?:^|\s)(\d{4}):\s/.exec(String(err))?.[1] ?? ''
-  const code = FAILURE_BY_WORKERS_AI_CODE[workersAiCode] ?? 'model_error'
-  const messages: Record<Exclude<ChatFailureCode, 'empty_response'>, string> = {
-    model_retired: `The chat model ${model} is no longer available on Workers AI. Set CHAT_MODEL to a current model.`,
-    model_not_available: `This Cloudflare account cannot use the chat model ${model}. It may need the Workers Paid plan or a license agreement. Set CHAT_MODEL to another model.`,
-    ai_quota_exceeded: "This Cloudflare account has used today's free Workers AI allowance.",
-    ai_busy: 'Workers AI is busy or timed out. Try again shortly.',
-    model_error: `The chat model ${model} failed. The Worker logs have the details.`,
-  }
-  return new ChatModelError(code, messages[code])
-}
-
-/** The error to report for a failed generation. Unexpected errors are rethrown. */
-export function chatFailure(err: unknown): { code: ChatFailureCode; message: string } {
-  if (!(err instanceof ChatModelError)) throw err
-  return { code: err.code, message: err.message }
 }
 
 /** Shown in place of a generated answer: the reason, then the retrieved text. */
@@ -147,7 +94,7 @@ ${contextBlock}`
  * 2. Builds a system prompt with the context
  * 3. Sends the user's question + optional chat history to the model
  *
- * Throws ChatModelError when the call fails or the model returns no answer.
+ * Throws AiModelError when the call fails or the model returns no answer.
  */
 export async function generateChatResponse(
   question: string,
@@ -177,17 +124,19 @@ export async function generateChatResponse(
       temperature: 0.7,
     })) as GenerateResult
   } catch (err) {
-    console.error(`Chat model ${model} failed:`, err)
-    throw toChatModelError(err, model)
+    throw toAiModelError(err, 'chat', model)
   }
 
   const answer = readReply(result)
+  const cutOff = result?.choices?.[0]?.finish_reason === 'length'
   if (isEmptyAnswer(answer)) {
     console.error(`Chat model ${model} returned no answer`)
-    throw new ChatModelError(
+    throw new AiModelError(
       'empty_response',
-      `The chat model ${model} returned no answer. Try again or rephrase the question.`
+      cutOff
+        ? `The chat model ${model} reached its response limit before it answered. Ask something narrower.`
+        : `The chat model ${model} returned no answer. Try again or rephrase the question.`
     )
   }
-  return answer
+  return cutOff ? `${answer}\n\n(This answer reached the response limit and is cut off.)` : answer
 }

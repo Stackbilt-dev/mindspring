@@ -56,7 +56,7 @@ binding = "KV"
 id = "19e32e801eef421e8df4ddf70e6c6a73"        # MINDSPRING_KV
 preview_id = "ee3aef76295445ccb69757a6b5ef72dd"  # MINDSPRING_KV_preview
 
-# --- Workers AI: embedding generation ---
+# --- Workers AI: embeddings and chat ---
 [ai]
 binding = "AI"
 

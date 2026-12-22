@@ -237,7 +237,7 @@
       : `<div class="chat-empty">
            <div class="chat-empty-icon">${icons.logo}</div>
            <h3>Ask your conversation history</h3>
-           <p>MindSpring uses reasoning to analyze patterns across your conversations and surface insights you might have missed.</p>
+           <p>MindSpring finds the conversations that best match your question and answers from them.</p>
            <div class="chat-suggestions">
              <button class="chat-suggestion" data-q="What recurring themes appear across my conversations?">Recurring themes</button>
              <button class="chat-suggestion" data-q="How has my thinking evolved over time?">Thinking evolution</button>
@@ -249,7 +249,7 @@
     const loadingHTML = chatLoading
       ? `<div class="chat-message chat-assistant chat-loading">
            <div class="chat-message-role">MindSpring</div>
-           <div class="chat-message-content"><span class="chat-thinking">Reasoning across your conversations...</span></div>
+           <div class="chat-message-content"><span class="chat-thinking">Searching your conversations and writing an answer...</span></div>
          </div>`
       : '';
 
@@ -323,7 +323,8 @@
     const question = text.trim();
 
     // Add user message to history
-    chatHistory.push({ role: 'user', content: question });
+    const asked = { role: 'user', content: question };
+    chatHistory.push(asked);
     chatLoading = true;
     lastRenderedPage = null; // Force full re-render
     render();
@@ -349,6 +350,7 @@
 
       chatHistory.push({ role: 'assistant', content: data.answer, sources });
     } catch (err) {
+      asked.error = true; // Some models reject two user messages in a row
       chatHistory.push({
         role: 'assistant',
         content: `Error: ${err.message}`,

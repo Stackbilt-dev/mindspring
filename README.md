@@ -183,7 +183,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `code: "search_failed"` when search cannot run. |
+| `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `error` and `code` when search cannot run. |
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...]}`, or 502 with `{"error": "...", "code": "...", "sources": [...]}` if the chat model fails. |
 | `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |

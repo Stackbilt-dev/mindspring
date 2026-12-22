@@ -108,8 +108,8 @@ async function main() {
   }
 
   let chat = null
-  for (let i = 0; i < 15; i++) {
-    await sleep(2000)
+  for (let i = 0; i < 30; i++) {
+    await sleep(3000) // New vectors are not searchable at once
     try {
       chat = await request(
         `/api/v2/workspaces/${workspaceId}/notebooks/${notebook.id}/chat`,
@@ -134,6 +134,9 @@ async function main() {
     throw new Error(
       `Notebook chat did not return citations within retry window. Last status: ${lastError}. Last chat: ${JSON.stringify(chat)}`
     )
+  }
+  if (chat.error) {
+    throw new Error(`Notebook chat found sources but the model failed: ${JSON.stringify(chat.error)}`)
   }
 
   console.log(

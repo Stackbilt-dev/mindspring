@@ -156,10 +156,14 @@ describe('when search fails', () => {
     [`${notebook}/chat`, { message: 'x' }],
     ['/api/v2/workspaces/w/search', { query: 'x' }],
   ])('%s says so', async (path, body) => {
-    for (const down of [{ vectorizeDown: true }, { embeddingsDown: true }]) {
+    const failures = [
+      ['search_failed', { vectorizeDown: true }],
+      ['ai_quota_exceeded', { aiError: '3036: internal detail' }],
+    ] as const
+    for (const [code, down] of failures) {
       const res = await client({ ...down, rows: [notebookRow] })(path, body)
       expect(res.status).toBe(502)
-      expect(res.body.code).toBe('search_failed')
+      expect(res.body.code).toBe(code)
       expect(JSON.stringify(res.body)).not.toContain('internal detail')
     }
   })

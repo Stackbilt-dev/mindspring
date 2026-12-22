@@ -13,11 +13,13 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
 - Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
-- When search cannot run, every search and chat endpoint returns 502 with `code: "search_failed"`. The search page shows the error instead of leaving earlier results on screen.
+- When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
 - Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
-- Chat works again. It used a model that Cloudflare retired on 2026-11-20.
-- When the chat model fails or returns nothing, `/api/chat` returns 502 with the reason, a `code` and the search results, and the chat page shows both. Notebook chat adds an `error` field and gives the real reason instead of "temporarily unavailable".
+- Chat no longer uses a model that Cloudflare retired on 2026-11-20.
+- When Workers AI fails or returns nothing, including when the daily allowance is used up, `/api/chat` returns 502 with the reason, a `code` and any search results, and the chat page shows them. Notebook chat adds an `error` field and gives the real reason instead of "temporarily unavailable".
+- When the model fails, creating a notebook artifact returns 502 and saves nothing. It used to return 201 and save the failure message as the artifact.
+- An answer that reaches the response limit says that it is cut off.
 - The chat page sends earlier answers with a follow-up question. It had been sending only the questions.
 - CI now runs. GitHub had rejected `ci.yml` since it was added, because a job-level `if` used the `secrets` context, so type-check and tests had not been running on pushes or pull requests.
 - The live v2 smoke test runs only on pushes to `main`. It skips when no credentials are configured and fails when only one of the two is set.
@@ -26,7 +28,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - The chat model is set by the new `CHAT_MODEL` variable. The default is `@cf/google/gemma-4-26b-a4b-it`.
 - CI uses Node 24 and also checks that the Worker bundles (`wrangler deploy --dry-run`). Wrangler now needs Node 22.19 or later.
-- Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale or a repo rule is broken.
+- Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale, a file is over its line limit, or a scanned file has a one-line empty `catch` or a Node built-in import.
 - Governance commit trailers are optional.
 
 ### Security

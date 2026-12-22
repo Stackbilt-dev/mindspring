@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import type { Env, AppVariables, IngestionMessage } from './lib/types'
+import { AiModelError } from './lib/ai-error'
 import { SearchFailedError } from './lib/search-error'
 import { requireAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
@@ -24,7 +25,7 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 
 app.onError((err, c) => {
   console.error(err)
-  if (err instanceof SearchFailedError) {
+  if (err instanceof SearchFailedError || err instanceof AiModelError) {
     return c.json({ error: err.message, code: err.code }, 502)
   }
   if (err instanceof HTTPException) return err.getResponse()

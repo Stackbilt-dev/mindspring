@@ -194,7 +194,7 @@ export async function notebookExists(
 }
 
 export const NOT_SEARCHABLE_YET =
-  'This content is stored but not searchable yet. New content can take a few minutes. Content added before v0.5 needs the notebook upgrade steps in the README.'
+  'This content is stored but not searchable yet. New content usually takes a few seconds. Content added before v0.5 needs the notebook upgrade steps in the README.'
 
 /**
  * Why a notebook search with no hits at any score came back empty: a note when

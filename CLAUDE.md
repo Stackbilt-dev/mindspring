@@ -29,7 +29,7 @@ Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT
 
 ## CONSTRAINTS _(load-bearing)_
 
-- Files in src/ stay at or under 400 lines; split a module before it crosses the limit
+- Files in src/ stay under 400 lines, and test files under 800; split a module before it reaches the limit
 - Hono is the only runtime dependency; adding another needs maintainer approval first
 - Relative imports have no file extension, matching the existing code and bundler resolution
 - Use Cloudflare bindings and Web APIs in Worker code, not Node-only APIs
