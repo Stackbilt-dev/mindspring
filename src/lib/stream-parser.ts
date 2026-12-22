@@ -44,14 +44,32 @@ export async function streamParseJSON(
   let escaped = false
   let itemBuffer = ''
   let itemIndex = 0
-  let rootObjectKeyPhase = false // true when scanning for a key in root object
+  let closed = false // true once the root container has ended
 
   // Characters we need to skip between items at the root level of an object:
   // the "key": portion before each value
   let skipUntilValue = false
 
+  /** Parse and hand over the buffered item, if there is one. */
+  async function flushItem(): Promise<void> {
+    const raw = itemBuffer.trim()
+    itemBuffer = ''
+    if (!raw) return
+    const index = itemIndex++
+    let item: Record<string, unknown>
+    try {
+      item = JSON.parse(raw)
+    } catch (err) {
+      callbacks.onError?.(toError(err), raw.slice(0, 200), index)
+      return
+    }
+    // Outside the try: a failure to store an item is not a parse error, and
+    // has to stop the import so that it is retried.
+    await callbacks.onItem(item, index)
+  }
+
   try {
-    while (true) {
+    while (!closed) {
       const { done, value } = await reader.read()
       if (done) break
 
@@ -80,11 +98,19 @@ export async function streamParseJSON(
 
         // Root-level object: skip "key": to get to the value
         if (rootType === 'object' && skipUntilValue && depth === 0) {
-          if (char === ':') {
+          // A key can itself contain ':' or '}', so track its quotes.
+          if (inString) {
+            if (escaped) escaped = false
+            else if (char === '\\') escaped = true
+            else if (char === '"') inString = false
+          } else if (char === '"') {
+            inString = true
+          } else if (char === ':') {
             skipUntilValue = false
-            continue
+          } else if (char === '}') {
+            closed = true
+            break
           }
-          // Skip key string, whitespace, commas at root level
           continue
         }
 
@@ -118,6 +144,7 @@ export async function streamParseJSON(
           // Closing the root container
           if (depth === 0) {
             // We're done — this is the final ] or }
+            closed = true
             break
           }
 
@@ -126,21 +153,7 @@ export async function streamParseJSON(
 
           // A complete top-level item
           if (depth === 0) {
-            const trimmed = itemBuffer.trim()
-            if (trimmed) {
-              try {
-                const parsed = JSON.parse(trimmed)
-                await callbacks.onItem(parsed, itemIndex)
-              } catch (err) {
-                callbacks.onError?.(
-                  err instanceof Error ? err : new Error(String(err)),
-                  trimmed.slice(0, 200),
-                  itemIndex
-                )
-              }
-              itemIndex++
-            }
-            itemBuffer = ''
+            await flushItem()
 
             // In object mode, next comes another "key": value pair
             if (rootType === 'object') {
@@ -156,20 +169,7 @@ export async function streamParseJSON(
         if (char === ',' && depth === 0) {
           // Flush any buffered primitive value (shouldn't happen for
           // conversation objects, but handle gracefully)
-          if (itemBuffer.trim()) {
-            try {
-              const parsed = JSON.parse(itemBuffer.trim())
-              await callbacks.onItem(parsed, itemIndex)
-            } catch (err) {
-              callbacks.onError?.(
-                err instanceof Error ? err : new Error(String(err)),
-                itemBuffer.trim().slice(0, 200),
-                itemIndex
-              )
-            }
-            itemIndex++
-            itemBuffer = ''
-          }
+          await flushItem()
 
           if (rootType === 'object') {
             skipUntilValue = true
@@ -190,22 +190,25 @@ export async function streamParseJSON(
       }
     }
 
-    // Handle any trailing buffered content
-    const trailing = itemBuffer.trim()
-    if (trailing) {
-      try {
-        const parsed = JSON.parse(trailing)
-        await callbacks.onItem(parsed, itemIndex)
-        itemIndex++
-      } catch {
-        // Incomplete trailing data — ignore
-      }
+    if (closed) {
+      await flushItem() // A bare value before the closing bracket
+    } else if (rootType !== null) {
+      callbacks.onError?.(
+        new Error('The file ends early, so its last item may be missing'),
+        itemBuffer.trim().slice(0, 200),
+        itemIndex
+      )
+      if (itemBuffer.trim()) itemIndex++
     }
 
     await callbacks.onEnd(itemIndex)
   } finally {
     reader.releaseLock()
   }
+}
+
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err))
 }
 
 function isWhitespace(char: string): boolean {
@@ -234,7 +237,6 @@ export async function streamParseBatched(
   await streamParseJSON(stream, {
     async onItem(item, index) {
       batch.push(item)
-      totalItems = index + 1
 
       if (batch.length >= batchSize) {
         await onBatch(batch, batchIndex, batchStartIndex)
@@ -243,7 +245,8 @@ export async function streamParseBatched(
         batch = []
       }
     },
-    async onEnd() {
+    async onEnd(total) {
+      totalItems = total
       // Flush remaining items
       if (batch.length > 0) {
         await onBatch(batch, batchIndex, batchStartIndex)
@@ -282,24 +285,20 @@ export async function streamParseNdjsonBatched(
     const trimmed = line.trim()
     if (!trimmed) return
 
+    const index = totalItems++
     try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>
-      batch.push(parsed)
-      totalItems++
-
-      if (batch.length >= batchSize) {
-        await onBatch(batch, batchIndex, batchStartIndex)
-        batchIndex++
-        batchStartIndex = totalItems
-        batch = []
-      }
+      batch.push(JSON.parse(trimmed) as Record<string, unknown>)
     } catch (err) {
-      onError?.(
-        err instanceof Error ? err : new Error(String(err)),
-        trimmed.slice(0, 200),
-        totalItems
-      )
-      totalItems++
+      onError?.(toError(err), trimmed.slice(0, 200), index)
+      return
+    }
+
+    // Outside the try, for the same reason as in streamParseJSON.
+    if (batch.length >= batchSize) {
+      await onBatch(batch, batchIndex, batchStartIndex)
+      batchIndex++
+      batchStartIndex = totalItems
+      batch = []
     }
   }
 

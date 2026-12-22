@@ -1,155 +1,181 @@
-import type { GPTConversation, ClaudeConversation } from './types'
+import {
+  isObject,
+  readClaudeContent,
+  readGptContent,
+  type Json,
+  type MessageContent,
+  type MessageSkipReason,
+} from './message-content'
 
-/**
- * Detect conversation format and extract searchable text.
- * Direct port of ConversationVectorStore._extract_conversation_text()
- */
-export function extractConversationText(
-  conversation: Record<string, unknown>
-): string {
-  const messages: string[] = []
+/** One message as the user saw it. */
+export interface ExtractedMessage {
+  id: string
+  role: string
+  text: string
+  /** Seconds since 1970, or null when the export has no time for it. */
+  create_time: number | null
+  /** Place in the conversation, counted from 0. */
+  position: number
+}
 
-  if (conversation.mapping) {
-    // GPT format: mapping -> nodes -> message -> content -> parts
-    const mapping = conversation.mapping as Record<
-      string,
-      GPTConversation['mapping'] extends Record<string, infer V> ? V : never
-    >
-    for (const node of Object.values(mapping)) {
-      const msg = (node as Record<string, unknown>)?.message as
-        | Record<string, unknown>
-        | undefined
-      if (!msg) continue
+export interface ExtractedConversation {
+  id: string
+  title: string
+  source: 'gpt' | 'claude'
+  create_time: number
+  update_time: number
+  messages: ExtractedMessage[]
+  /** Messages, or parts of them, that are not in `messages`, by reason. */
+  skipped: Partial<Record<MessageSkipReason, number>>
+}
 
-      const content = msg.content as Record<string, unknown> | undefined
-      const parts = content?.parts as Array<unknown> | undefined
-      if (parts?.[0] && typeof parts[0] === 'string') {
-        const author = msg.author as Record<string, unknown> | undefined
-        const role = (author?.role as string) ?? 'unknown'
-        messages.push(`${role}: ${parts[0]}`)
-      }
-    }
-  } else if (conversation.chat_messages) {
-    // Claude format: chat_messages array -> sender + text
-    const chatMessages = conversation.chat_messages as Array<
-      Record<string, unknown>
-    >
-    for (const msg of chatMessages) {
-      const sender = (msg.sender as string) ?? 'unknown'
-      const text = msg.text as string | undefined
-      if (text) {
-        messages.push(`${sender}: ${text}`)
-      }
-    }
-  } else if (conversation.messages) {
-    // AEGIS NDJSON thread format: messages[] with author.role + content.parts[]
-    const threadMessages = conversation.messages as Array<Record<string, unknown>>
-    for (const msg of threadMessages) {
-      const author = (msg.author as Record<string, unknown> | undefined)?.role
-      const role = (author as string) ?? 'unknown'
-      const content = msg.content as Record<string, unknown> | undefined
-      const parts = content?.parts as Array<unknown> | undefined
-      if (parts?.length) {
-        const text = parts
-          .filter((p) => typeof p === 'string')
-          .join(' ')
-          .trim()
-        if (text) messages.push(`${role}: ${text}`)
-      }
-    }
-  }
-
-  const title =
-    (conversation.title as string) ??
-    (conversation.name as string) ??
-    'Untitled Conversation'
-
-  return `Title: ${title}\n\n${messages.join('\n')}`
+interface RawMessage {
+  id: unknown
+  role: unknown
+  time: number | null
+  content: MessageContent
 }
 
 /**
- * Detect whether a conversation object is GPT or Claude format.
+ * Read one exported conversation: ChatGPT (`mapping`), Claude
+ * (`chat_messages`) or an AEGIS thread (`messages`).
+ *
+ * Returns null when the item is none of these. A conversation without any text
+ * comes back with no messages, so the caller can report it.
  */
-export function detectFormat(
-  conversation: Record<string, unknown>
-): 'gpt' | 'claude' {
-  if (conversation.mapping || conversation.messages) return 'gpt'
-  return 'claude'
+export function extractConversation(item: unknown): ExtractedConversation | null {
+  if (!isObject(item)) return null
+
+  const skipped: ExtractedConversation['skipped'] = {}
+  const skip = (reason: MessageSkipReason) => {
+    skipped[reason] = (skipped[reason] ?? 0) + 1
+  }
+
+  let source: ExtractedConversation['source'] = 'gpt'
+  let raw: RawMessage[]
+  if (isObject(item.mapping)) {
+    raw = keptBranch(item.mapping, item.current_node, () => skip('other_branch')).map(readGptMessage)
+  } else if (Array.isArray(item.chat_messages)) {
+    source = 'claude'
+    raw = item.chat_messages.filter(isObject).map(readClaudeMessage)
+  } else if (Array.isArray(item.messages)) {
+    raw = item.messages.filter(isObject).map(readGptMessage)
+  } else {
+    return null
+  }
+
+  const messages: ExtractedMessage[] = []
+  for (const { id, role, time, content } of raw) {
+    content.leftOut.forEach(skip)
+    if (!content.text) {
+      if (content.leftOut.length === 0) skip('empty')
+      continue
+    }
+    const position = messages.length
+    messages.push({
+      id: typeof id === 'string' && id ? id : `message-${position}`,
+      role: role === 'human' ? 'user' : typeof role === 'string' && role ? role : 'unknown',
+      text: content.text,
+      create_time: time,
+      position,
+    })
+  }
+
+  const created = readTime(item.create_time ?? item.created_at) ?? Date.now() / 1000
+  return {
+    id: firstText(item.id, item.uuid, item.conversation_id) ?? crypto.randomUUID(),
+    title: firstText(item.title, item.name) ?? 'Untitled Conversation',
+    source,
+    create_time: created,
+    update_time: readTime(item.update_time ?? item.updated_at) ?? created,
+    messages,
+    skipped,
+  }
+}
+
+/** The whole conversation as text: title, then one block per message. */
+export function conversationText({ title, messages }: ExtractedConversation): string {
+  return `Title: ${title}\n\n${messages.map((m) => `${m.role}: ${m.text}`).join('\n')}`
 }
 
 /**
- * Validate that a conversation has extractable content.
- * Port of ConversationVectorStore._validate_conversation()
+ * ChatGPT keeps every edited prompt and regenerated reply as a branch.
+ * `current_node` is the end of the branch the user kept: follow it up through
+ * `parent`. Calls `onOther` for each message on another branch.
  */
-export function validateConversation(
-  conversation: Record<string, unknown>
-): boolean {
-  if (typeof conversation !== 'object' || conversation === null) return false
-
-  if (conversation.mapping) {
-    const mapping = conversation.mapping as Record<
-      string,
-      Record<string, unknown>
-    >
-    if (typeof mapping !== 'object') return false
-
-    // Check for at least one valid message node
-    return Object.values(mapping).some((node) => {
-      const msg = node?.message as Record<string, unknown> | undefined
-      const content = msg?.content as Record<string, unknown> | undefined
-      return content != null
-    })
-  }
-
-  if (conversation.chat_messages) {
-    const messages = conversation.chat_messages as Array<unknown>
-    if (!Array.isArray(messages)) return false
-    return messages.some((msg) => {
-      if (typeof msg !== 'object' || msg === null) return false
-      return (msg as Record<string, unknown>).text != null
-    })
-  }
-
-  if (conversation.messages) {
-    const messages = conversation.messages as Array<unknown>
-    if (!Array.isArray(messages)) return false
-    return messages.some((msg) => {
-      if (typeof msg !== 'object' || msg === null) return false
-      const content = (msg as Record<string, unknown>).content as
-        | Record<string, unknown>
-        | undefined
-      const parts = content?.parts as Array<unknown> | undefined
-      return Array.isArray(parts) && parts.some((p) => typeof p === 'string')
-    })
-  }
-
-  return false
-}
-
-/**
- * Get a stable ID from a conversation object.
- */
-export function getConversationId(
-  conversation: Record<string, unknown>
-): string {
-  return (
-    (conversation.id as string) ??
-    (conversation.uuid as string) ??
-    crypto.randomUUID()
+function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): Json[] {
+  const nodes = new Map(
+    Object.entries(mapping).filter((entry): entry is [string, Json] => isObject(entry[1]))
   )
+  const parentOf = (id: string): string | null => {
+    const parent = nodes.get(id)?.parent
+    return typeof parent === 'string' ? parent : null
+  }
+  const messagesOf = (ids: Iterable<string>): Json[] =>
+    [...ids].map((id) => nodes.get(id)?.message).filter(isObject)
+
+  // Without any links there are no branches to tell apart.
+  if (![...nodes.keys()].some(parentOf)) return messagesOf(nodes.keys())
+
+  let id: string | null =
+    typeof currentNode === 'string' && nodes.has(currentNode)
+      ? currentNode
+      : newestLeaf(nodes, parentOf)
+  const branch = new Set<string>()
+  while (id !== null && nodes.has(id) && !branch.has(id)) {
+    branch.add(id)
+    id = parentOf(id)
+  }
+
+  messagesOf([...nodes.keys()].filter((key) => !branch.has(key))).forEach(onOther)
+  return messagesOf([...branch].reverse())
 }
 
-/**
- * Get a creation timestamp from a conversation object.
- */
-export function getCreateTime(
-  conversation: Record<string, unknown>
-): number {
-  if (typeof conversation.create_time === 'number') {
-    return conversation.create_time
+/** Stand-in for a missing `current_node`. In a cycle every node counts as a leaf. */
+function newestLeaf(
+  nodes: Map<string, Json>,
+  parentOf: (id: string) => string | null
+): string | null {
+  const parents = new Set([...nodes.keys()].map(parentOf))
+  const leaves = [...nodes.keys()].filter((id) => !parents.has(id))
+  let newest: string | null = null
+  let newestTime = -Infinity
+  for (const id of leaves.length > 0 ? leaves : nodes.keys()) {
+    const message = nodes.get(id)?.message
+    const time = (isObject(message) ? readTime(message.create_time) : null) ?? 0
+    if (time >= newestTime) {
+      newest = id
+      newestTime = time
+    }
   }
-  if (typeof conversation.created_at === 'string') {
-    return new Date(conversation.created_at).getTime() / 1000
+  return newest
+}
+
+function readGptMessage(message: Json): RawMessage {
+  return {
+    id: message.id,
+    role: isObject(message.author) ? message.author.role : undefined,
+    time: readTime(message.create_time),
+    content: readGptContent(message),
   }
-  return Date.now() / 1000
+}
+
+function readClaudeMessage(message: Json): RawMessage {
+  return {
+    id: message.uuid,
+    role: message.sender,
+    time: readTime(message.created_at),
+    content: readClaudeContent(message),
+  }
+}
+
+/** Seconds since 1970 from a number of seconds or an ISO date. */
+function readTime(value: unknown): number | null {
+  const seconds =
+    typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) / 1000 : NaN
+  return Number.isFinite(seconds) ? seconds : null
+}
+
+function firstText(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === 'string' && value !== '')
 }

@@ -7,6 +7,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 ### Upgrade steps
 
 - If you have notebook content, create the `notebook_id` metadata index and run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat find nothing in older content.
+- The import fixes below apply only to conversations imported from now on. Importing the same export again does not repair conversations that are already stored; the upload status counts them as `already_imported`.
 
 ### Fixed
 
@@ -16,6 +17,12 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
 - Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
+- ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
+- ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation.
+- Claude imports read text blocks when a message has no `text`, and include the text of attachments, labeled `[Attachment: name]`.
+- A failure to embed or store a batch now makes the queue retry the import. It used to be logged as a JSON parse error, and the import finished as `completed` without up to 100 conversations.
+- A retried import no longer skips a batch when earlier items in the file were unreadable.
+- A file that ends early is reported. Its last conversation used to disappear silently. A file with no conversations fails instead of completing.
 - Chat no longer uses a model that Cloudflare retired on 2026-11-20.
 - When Workers AI fails or returns nothing, including when the daily allowance is used up, `/api/chat` returns 502 with the reason, a `code` and any search results, and the chat page shows them. Notebook chat adds an `error` field and gives the real reason instead of "temporarily unavailable".
 - When the model fails, creating a notebook artifact returns 502 and saves nothing. It used to return 201 and save the failure message as the artifact.
@@ -26,6 +33,8 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- The upload status has `indexedConversations` and `skipped`, with counts by reason for everything left out, and the upload page shows them. A `chat_export` source lists what it left out in its job's `errorMessage`, also when the job completed.
+- Messages that ChatGPT hides, model reasoning, and Claude tool calls and results are not indexed.
 - The chat model is set by the new `CHAT_MODEL` variable. The default is `@cf/google/gemma-4-26b-a4b-it`.
 - CI uses Node 24 and also checks that the Worker bundles (`wrangler deploy --dry-run`). Wrangler now needs Node 22.19 or later.
 - Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale, a file is over its line limit, or a scanned file has a one-line empty `catch` or a Node built-in import.

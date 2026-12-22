@@ -1,7 +1,8 @@
 import type { Env, ConversationRecord } from './types'
 import { generateEmbeddings } from './embeddings'
 import { VectorStore } from './vectorize'
-import { extractConversationText, validateConversation } from './extract'
+import { conversationText, extractConversation } from './extract'
+import { describeSkipped, ImportReport } from './import-report'
 
 export interface V2IngestionPayload {
   job_id: string
@@ -52,7 +53,7 @@ export async function processV2Ingestion(
   }
 
   const rawText = await streamToText(object.body)
-  const parsedText = normalizeSourceText(rawText, payload.parser_type)
+  const { text: parsedText, leftOut } = normalizeSourceText(rawText, payload.parser_type)
   const sourceHash =
     payload.content_hash && !payload.content_hash.startsWith('pending:')
       ? payload.content_hash
@@ -105,7 +106,7 @@ export async function processV2Ingestion(
   await writeChunks(db, chunks)
 
   await setSourceStatus(db, payload.source_id, 'indexed')
-  await setJobStatus(db, payload.job_id, 'completed')
+  await setJobStatus(db, payload.job_id, 'completed', leftOut)
 
   return { chunkCount: chunks.length }
 }
@@ -168,43 +169,37 @@ async function writeChunks(db: D1Database, chunks: NormalizedChunkRecord[]): Pro
 function normalizeSourceText(
   raw: string,
   parserType: V2IngestionPayload['parser_type']
-): string {
+): { text: string; leftOut?: string } {
   const cleaned = raw.replace(/\r\n/g, '\n').trim()
 
   if (parserType === 'markdown' || parserType === 'txt') {
-    return cleaned
+    return { text: cleaned }
   }
 
   if (parserType === 'chat_export') {
     const parsed = JSON.parse(cleaned) as unknown
-    const records: Array<Record<string, unknown>> = []
-
-    if (Array.isArray(parsed)) {
-      for (const item of parsed) {
-        if (typeof item === 'object' && item !== null) {
-          records.push(item as Record<string, unknown>)
-        }
-      }
-    } else if (parsed && typeof parsed === 'object') {
-      for (const item of Object.values(parsed as Record<string, unknown>)) {
-        if (typeof item === 'object' && item !== null) {
-          records.push(item as Record<string, unknown>)
-        }
-      }
-    } else {
+    if (typeof parsed !== 'object' || parsed === null) {
       throw new Error('chat_export payload must be JSON array or object')
     }
 
-    const extracted = records
-      .filter((record) => validateConversation(record))
-      .map((record) => extractConversationText(record))
-      .filter((text) => text.trim().length > 0)
+    const report = new ImportReport()
+    const extracted: string[] = []
+    for (const item of Object.values(parsed)) {
+      const conversation = extractConversation(item)
+      if (conversation) report.skipMessages(conversation.skipped)
+      if (conversation && conversation.messages.length > 0) {
+        extracted.push(conversationText(conversation))
+      } else {
+        const reason = conversation ? 'no_messages' : 'unrecognized_format'
+        report.skipConversation(conversation?.id ?? null, reason)
+      }
+    }
 
     if (extracted.length === 0) {
       throw new Error('chat_export payload contained no valid conversations')
     }
 
-    return extracted.join('\n\n---\n\n')
+    return { text: extracted.join('\n\n---\n\n'), leftOut: describeSkipped(report.final().skipped) }
   }
 
   throw new Error(`Parser type '${parserType}' not yet implemented in v2 ingestion`)

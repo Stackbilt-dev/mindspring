@@ -15,6 +15,7 @@ function openChat(replies) {
   })
   const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id)
   const requests = []
+  const timers = []
   const window = {}
   let ready
 
@@ -27,11 +28,11 @@ function openChat(replies) {
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn },
     },
     fetch: async (_url, init) => {
-      requests.push(init.body && JSON.parse(init.body))
+      requests.push(typeof init.body === 'string' && JSON.parse(init.body))
       const { status, body } = replies.shift()
       return { ok: status < 400, status, json: async () => body }
     },
-    setTimeout: () => 0,
+    setTimeout: (fn) => timers.push(fn),
     clearTimeout() {},
     console,
   })
@@ -48,6 +49,16 @@ function openChat(replies) {
       byId('search-input').listeners.keydown({ key: 'Enter' })
       await new Promise((resolve) => setImmediate(resolve))
     },
+    /** Uploads a file, then polls its status once. */
+    async upload() {
+      window._msNavigate('upload')
+      byId('upload-input').files = [{ name: 'conversations.json', size: 10 }]
+      byId('upload-input').listeners.change()
+      await new Promise((resolve) => setImmediate(resolve))
+      timers.splice(0).forEach((fn) => fn())
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    open: (conversation) => window._msNavigate('detail', conversation),
     async ask(question) {
       byId('chat-input').value = question
       byId('chat-send').listeners.click()
@@ -82,6 +93,37 @@ describe('search page', () => {
     expect(page.results()).not.toContain('No conversations matched')
     await page.search('trains')
     expect(page.results()).toContain('No conversations matched')
+  })
+})
+
+describe('upload page', () => {
+  const accepted = { status: 200, body: { status: 'processing', uploadId: 'u1' } }
+
+  it('shows how many conversations were indexed and what was left out', async () => {
+    const skipped = { conversations: { already_imported: 3 }, messages: { other_branch: 2, '<b>': 1 }, examples: [] }
+    const page = openChat([
+      accepted,
+      { status: 200, body: { status: 'completed', totalConversations: 5, indexedConversations: 2, skipped } },
+    ])
+    await page.upload()
+    expect(page.html()).toContain('Indexed 2 of 5 conversations')
+    expect(page.html()).toContain('3 already imported, so not updated')
+    expect(page.html()).toContain('2 on a branch you did not keep')
+    expect(page.html()).not.toContain('<b>')
+  })
+
+  it('escapes the reason an import failed', async () => {
+    const page = openChat([accepted, { status: 200, body: { status: 'failed', errorMessage: 'Bad <img src=x>' } }])
+    await page.upload()
+    expect(page.html()).toContain('Bad &lt;img src=x&gt;')
+  })
+})
+
+describe('conversation page', () => {
+  it('shows tool output as its own message', () => {
+    const page = openChat([])
+    page.open({ title: 'T', text: 'Title: T\n\nassistant: print(1)\ntool: 1\nTool: hammer' })
+    expect(page.html().match(/message-role">\w+/g)).toEqual(['message-role">assistant', 'message-role">tool'])
   })
 })
 

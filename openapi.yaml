@@ -1351,6 +1351,13 @@ components:
           type: integer
         lastCheckpointIndex:
           type: integer
+        completedBatches:
+          type: integer
+        indexedConversations:
+          type: integer
+          description: Conversations stored by this upload
+        skipped:
+          $ref: '#/components/schemas/ImportSkipped'
         errorMessage:
           type: string
         createdAt:
@@ -1359,6 +1366,35 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ImportSkipped:
+      type: object
+      description: What an import left out, as counts by reason
+      required: [conversations, messages, examples]
+      properties:
+        conversations:
+          type: object
+          description: 'Reasons: already_imported, no_messages, unrecognized_format, unreadable_json'
+          additionalProperties:
+            type: integer
+        messages:
+          type: object
+          description: 'Messages or parts of them. Reasons: other_branch, hidden, reasoning, tool_content, unsupported_content, empty'
+          additionalProperties:
+            type: integer
+        examples:
+          type: array
+          maxItems: 50
+          description: The first skipped conversations. Unreadable items are only counted.
+          items:
+            type: object
+            required: [id, reason]
+            properties:
+              id:
+                type: string
+                nullable: true
+              reason:
+                type: string
 
     ApiKeyScope:
       type: string

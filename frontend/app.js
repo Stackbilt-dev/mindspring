@@ -450,6 +450,36 @@
       </div>`;
   }
 
+  const SKIPPED_CONVERSATIONS = {
+    already_imported: 'already imported, so not updated',
+    no_messages: 'without any text',
+    unrecognized_format: 'not in a format MindSpring knows',
+    unreadable_json: 'unreadable or cut off',
+  };
+  const SKIPPED_MESSAGES = {
+    other_branch: 'on a branch you did not keep',
+    hidden: 'hidden by ChatGPT',
+    reasoning: 'model reasoning',
+    tool_content: 'tool calls or results',
+    unsupported_content: 'of an unsupported type',
+    empty: 'empty',
+  };
+
+  function indexedText(s) {
+    const total = s.totalConversations ?? s.processedConversations;
+    const indexed = s.indexedConversations ?? total;
+    return indexed === total ? `Indexed ${total} conversations` : `Indexed ${indexed} of ${total} conversations`;
+  }
+
+  function renderSkipped(skipped) {
+    const line = (label, counts, names) => {
+      const list = Object.entries(counts || {}).map(([reason, n]) => `${n} ${names[reason] || reason}`);
+      return list.length ? `<p class="hint">${label}: ${escapeHTML(list.join('; '))}.</p>` : '';
+    };
+    return line('Conversations left out', skipped?.conversations, SKIPPED_CONVERSATIONS)
+      + line('Message content left out', skipped?.messages, SKIPPED_MESSAGES);
+  }
+
   function renderUploadProgress() {
     const s = uploadStatus;
     const uploadPct = s.uploadProgress || 0;
@@ -466,9 +496,9 @@
     const statusText = s.status === 'uploading'
       ? `Uploading ${escapeHTML(s.fileName)}... ${uploadPct}%`
       : s.status === 'completed'
-        ? `Indexed ${s.totalConversations ?? s.processedConversations} conversations`
+        ? indexedText(s)
         : s.status === 'failed'
-          ? `Failed: ${s.errorMessage || 'Unknown error'}`
+          ? `Failed: ${escapeHTML(s.errorMessage || 'Unknown error')}`
           : `Processing... ${s.processedConversations} conversations`;
 
     return `
@@ -487,6 +517,7 @@
           <span class="status-dot ${statusColor}"></span>
           <span>${statusText}</span>
         </div>
+        ${renderSkipped(s.skipped)}
       </div>`;
   }
 
@@ -651,7 +682,7 @@
         if (data.status === 'processing' || data.status === 'uploading') {
           setTimeout(poll, 5000);
         } else if (data.status === 'completed') {
-          toast(`Indexed ${data.totalConversations ?? data.processedConversations} conversations`, 'success');
+          toast(indexedText(data), 'success');
         } else if (data.status === 'failed') {
           toast(`Ingestion failed: ${data.errorMessage || 'Unknown error'}`, 'error');
         }
@@ -836,10 +867,10 @@
     let current = null;
 
     for (const line of lines) {
-      const match = line.match(/^(user|assistant|system|human):\s*(.*)/i);
+      const match = line.match(/^(user|assistant|system|human|tool|unknown):\s*(.*)/);
       if (match) {
         if (current) messages.push(current);
-        current = { role: match[1].toLowerCase(), content: match[2] };
+        current = { role: match[1], content: match[2] };
       } else if (current) {
         current.content += '\n' + line;
       }

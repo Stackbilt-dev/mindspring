@@ -7,12 +7,11 @@ import type {
 import { VectorStore } from './lib/vectorize'
 import { generateEmbeddings } from './lib/embeddings'
 import {
-  extractConversationText,
-  detectFormat,
-  validateConversation,
-  getConversationId,
-  getCreateTime,
+  conversationText,
+  extractConversation,
+  type ExtractedConversation,
 } from './lib/extract'
+import { ImportReport, UnusableFileError } from './lib/import-report'
 import { streamParseBatched, streamParseNdjsonBatched } from './lib/stream-parser'
 import { logIngestionEvent } from './lib/telemetry'
 import { processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
@@ -28,9 +27,10 @@ import { processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
  *
  * The streaming parser reads from R2 as a ReadableStream, extracting
  * top-level JSON items one at a time. Items are collected in batches
- * of 100, validated, embedded, and upserted to Vectorize. Progress is
+ * of 100, extracted, embedded, and upserted to Vectorize. Progress is
  * checkpointed to KV after each batch so the Queue can redeliver
  * on failure and the consumer resumes from the last checkpoint.
+ * Everything left out is counted and reported in the upload status.
  */
 
 const BATCH_SIZE = 100
@@ -83,38 +83,42 @@ export async function handleIngestion(
       message.ack()
     } catch (err) {
       console.error(`Ingestion failed for ${maybeUploadId ?? 'unknown'}:`, err)
+      const errorMessage = err instanceof UnusableFileError ? err.message : String(err)
 
       if (maybeUploadId) {
         await logIngestionEvent(env, {
           uploadId: maybeUploadId,
           action: 'failed',
           durationMs: Date.now() - startTime,
-          errorMessage: String(err),
+          errorMessage,
         })
 
         await updateProgress(env, maybeUploadId, {
           status: 'failed',
-          errorMessage: String(err),
+          errorMessage,
         })
       }
 
-      message.retry()
+      if (err instanceof UnusableFileError) message.ack()
+      else message.retry()
     }
   }
+}
+
+interface UploadContext {
+  notebookId?: string
+  sourceId?: string
+  contentHash?: string
 }
 
 async function processUpload(
   uploadId: string,
   r2Key: string,
   env: Env,
-  context?: {
-    notebookId?: string
-    sourceId?: string
-    contentHash?: string
-  }
+  context: UploadContext
 ): Promise<void> {
   const progress = await getProgress(env, uploadId)
-  if (!progress && !context?.sourceId) {
+  if (!progress && !context.sourceId) {
     throw new Error(`No progress record for upload ${uploadId}`)
   }
 
@@ -133,12 +137,16 @@ async function processUpload(
     throw new Error(`R2 object has no body: ${r2Key}`)
   }
 
-  const store = new VectorStore(env)
-  const resumeFromBatch = Math.floor(
-    (progress?.lastCheckpointIndex ?? 0) / BATCH_SIZE
+  // Count batches, not items: unreadable items are in no batch, so an item
+  // index does not say how many batches are done.
+  const resumeFromBatch =
+    progress?.completedBatches ?? Math.floor((progress?.lastCheckpointIndex ?? 0) / BATCH_SIZE)
+  const report = new ImportReport(
+    progress?.skipped && {
+      indexed: progress.indexedConversations ?? 0,
+      skipped: progress.skipped,
+    }
   )
-  let processedCount = progress?.processedConversations ?? 0
-  let parseErrors = 0
 
   const fileName = progress?.fileName ?? r2Key.split('/').pop() ?? ''
   const isNdjson = fileName.toLowerCase().endsWith('.ndjson')
@@ -150,104 +158,25 @@ async function processUpload(
     BATCH_SIZE,
     async (items, batchIndex, startItemIndex) => {
       // Skip batches we've already processed (resume support)
-      if (batchIndex < resumeFromBatch) {
-        return
-      }
+      if (batchIndex < resumeFromBatch) return
 
-      // Validate and extract text from each conversation
-      const validItems: Array<{
-        conversation: Record<string, unknown>
-        text: string
-        id: string
-      }> = []
-
-      for (const conv of items) {
-        if (!validateConversation(conv)) continue
-
-        const convId = getConversationId(conv)
-
-        // Check if already processed (dedup via KV)
-        const alreadyProcessed = await env.KV.get(`processed:${convId}`)
-        if (alreadyProcessed) continue
-
-        const extractedText = extractConversationText(conv)
-        if (!extractedText.trim()) continue
-
-        validItems.push({
-          conversation: conv,
-          text: extractedText,
-          id: convId,
-        })
-      }
-
-      if (validItems.length === 0) {
-        processedCount += items.length
-        if (progress) {
-          await updateProgress(env, uploadId, {
-            processedConversations: processedCount,
-            lastCheckpointIndex: startItemIndex + items.length,
-          })
-        }
-        return
-      }
-
-      // Generate embeddings via Workers AI
-      const texts = validItems.map((item) => item.text)
-      const embeddings = await generateEmbeddings(texts, env)
-
-      // Build records and upsert to Vectorize + KV
-      const upsertItems = validItems.map((item, idx) => {
-        const conv = item.conversation
-        const record: ConversationRecord = {
-          id: item.id,
-          title:
-            (conv.title as string) ??
-            (conv.name as string) ??
-            'Untitled',
-          text: item.text,
-          create_time: getCreateTime(conv),
-          update_time:
-            typeof conv.update_time === 'number'
-              ? conv.update_time
-              : Date.now() / 1000,
-          source: detectFormat(conv),
-          upload_id: uploadId,
-          notebook_id: context?.notebookId,
-          source_id: context?.sourceId,
-          chunk_id: item.id,
-          content_hash: context?.contentHash,
-        }
-
-        return {
-          id: item.id,
-          vector: embeddings[idx],
-          record,
-        }
-      })
-
-      await store.upsert(upsertItems)
-
-      // Mark conversations as processed in KV
-      await Promise.all(
-        validItems.map((item) => env.KV.put(`processed:${item.id}`, '1'))
-      )
-
-      processedCount += items.length
+      await importBatch(items, uploadId, env, context, report)
 
       // Checkpoint after each batch — the resume point if we crash
       if (progress) {
         await updateProgress(env, uploadId, {
           totalConversations: null,
-          processedConversations: processedCount,
+          processedConversations: startItemIndex + items.length,
           lastCheckpointIndex: startItemIndex + items.length,
+          completedBatches: batchIndex + 1,
+          ...report.checkpoint(),
         })
       }
     },
-    // Parse error callback — log and continue
     (error, rawChunk, index) => {
-      parseErrors++
+      report.unreadableItem()
       console.warn(
-        `Parse error at item ${index}: ${error.message} | fragment: ${rawChunk.slice(0, 100)}`
+        `Parse error at item ${index}: ${error.message} | fragment length: ${rawChunk.length}`
       )
     }
   )
@@ -255,23 +184,92 @@ async function processUpload(
   // Final status
   if (progress) {
     await updateProgress(env, uploadId, {
-      status: 'completed',
+      status: report.foundConversation ? 'completed' : 'failed',
+      errorMessage: undefined,
       totalConversations: totalItems,
       processedConversations: totalItems,
-      errorMessage:
-        parseErrors > 0
-          ? `Completed with ${parseErrors} parse error(s)`
-          : undefined,
+      ...report.final(),
     })
   }
+  if (!report.foundConversation) {
+    throw new UnusableFileError(
+      'No conversations found in this file. Upload conversations.json from a ChatGPT or Claude export.'
+    )
+  }
 
-  console.log(
-    `Ingestion complete: ${uploadId} — ${totalItems} items in ${batchCount} batches` +
-      (parseErrors > 0 ? ` (${parseErrors} errors)` : '')
+  console.log(`Ingestion complete: ${uploadId} — ${totalItems} items in ${batchCount} batches`)
+}
+
+/** Extract, embed and store one batch, recording what is left out. */
+async function importBatch(
+  items: unknown[],
+  uploadId: string,
+  env: Env,
+  context: UploadContext,
+  report: ImportReport
+): Promise<void> {
+  const fresh: Array<ExtractedConversation & { text: string }> = []
+
+  for (const item of items) {
+    const conversation = extractConversation(item)
+    if (!conversation) {
+      report.skipConversation(readId(item), 'unrecognized_format')
+      continue
+    }
+
+    // A re-import does not update what is already stored. The value is the
+    // upload that stored it, so a retry of this upload is not a re-import.
+    const importedBy = await env.KV.get(`processed:${conversation.id}`)
+    if (importedBy && importedBy !== uploadId) {
+      report.skipConversation(conversation.id, 'already_imported')
+      continue
+    }
+
+    report.skipMessages(conversation.skipped)
+    if (conversation.messages.length === 0) {
+      report.skipConversation(conversation.id, 'no_messages')
+      continue
+    }
+    fresh.push({ ...conversation, text: conversationText(conversation) })
+  }
+
+  if (fresh.length === 0) return
+
+  // Generate embeddings via Workers AI
+  const embeddings = await generateEmbeddings(fresh.map(({ text }) => text), env)
+
+  // Build records and upsert to Vectorize + KV
+  await new VectorStore(env).upsert(
+    fresh.map((conversation, idx) => ({
+      id: conversation.id,
+      vector: embeddings[idx],
+      record: {
+        id: conversation.id,
+        title: conversation.title,
+        text: conversation.text,
+        create_time: conversation.create_time,
+        update_time: conversation.update_time,
+        source: conversation.source,
+        upload_id: uploadId,
+        notebook_id: context.notebookId,
+        source_id: context.sourceId,
+        chunk_id: conversation.id,
+        content_hash: context.contentHash,
+      } satisfies ConversationRecord,
+    }))
   )
+
+  // Mark conversations as processed in KV
+  await Promise.all(fresh.map(({ id }) => env.KV.put(`processed:${id}`, uploadId)))
+  fresh.forEach(() => report.indexed())
 }
 
 // -- Helpers --
+
+function readId(item: unknown): string | null {
+  const { id, uuid } = (item ?? {}) as { id?: unknown; uuid?: unknown }
+  return [id, uuid].find((value): value is string => typeof value === 'string') ?? null
+}
 
 async function getProgress(
   env: Env,
