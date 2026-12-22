@@ -30,6 +30,8 @@ type Row = Record<string, unknown>
 export interface FakeEnvOptions {
   vectors?: FakeVector[]
   vectorizeDown?: boolean
+  /** Vectorize returns matches from outside the filter. */
+  filterIgnored?: boolean
   /** Every Workers AI call fails with this, embeddings included. */
   aiError?: string
   /** Replaces the text model's reply, or throws from it. */
@@ -123,7 +125,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         if (!Number.isInteger(topK) || topK < 1) throw new Error(`VECTOR_QUERY_ERROR: topK ${topK}`)
         if (topK > max) throw new Error(`VECTOR_QUERY_ERROR: topK ${topK} exceeds ${max}`)
         const matches = vectors
-          .filter((vector) => matchesFilter(vector, query.filter))
+          .filter((vector) => options.filterIgnored || matchesFilter(vector, query.filter))
           .sort((a, b) => b.score - a.score)
           .slice(0, topK)
         return { matches, count: matches.length }
