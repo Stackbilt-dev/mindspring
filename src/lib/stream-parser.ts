@@ -48,6 +48,7 @@ export async function* parseJsonItems(
   let inString = false
   let escaped = false
   let inKey = root === 'object' // Between an item and the next key's colon
+  let closed = false // The root has ended
   const pending = new PendingItem()
 
   for await (const { chunk, base } of readChunks(stream, from.offset)) {
@@ -65,6 +66,13 @@ export async function* parseJsonItems(
         continue
       }
 
+      if (closed) {
+        if (isSpace(byte)) continue
+        const error = new Error('There is more after the end of the JSON')
+        yield { index, value: { error }, next: { offset: from.offset, index: index + 1, root } }
+        return
+      }
+
       if (inString) {
         if (escaped) escaped = false
         else if (byte === BACKSLASH) escaped = true
@@ -78,7 +86,7 @@ export async function* parseJsonItems(
       }
       if (inKey) {
         if (byte === COLON) inKey = false
-        else if (byte === CLOSE_BRACE) return
+        else if (byte === CLOSE_BRACE) closed = true
         continue
       }
 
@@ -97,7 +105,7 @@ export async function* parseJsonItems(
           yield { index, value, next: { offset: base + i + (endsRoot ? 0 : 1), index: index + 1, root } }
           index++
         }
-        if (endsRoot) return
+        if (endsRoot) closed = true
       } else if (depth > 0 || !isSpace(byte)) {
         pending.start(i)
       }
@@ -105,7 +113,7 @@ export async function* parseJsonItems(
     pending.endChunk()
   }
 
-  if (root !== null) {
+  if (root !== null && !closed) {
     const error = new Error('The file ends early, so its last item may be missing')
     yield { index, value: { error }, next: { offset: from.offset, index: index + (pending.empty ? 0 : 1), root } }
   }

@@ -17,12 +17,14 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
 - Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches, and the search, chat and conversation pages show it. A browse page can now be short or empty and still have a `next_cursor`.
+- Browse and "similar" return 400 for a `limit` that is not a positive number.
 - Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
 - ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation.
 - Claude imports read text blocks when a message has no `text`, and include the text of attachments, labeled `[Attachment: name]`.
 - A failure to embed or store a batch now makes the queue retry the import. It used to be logged as a JSON parse error, and the import finished as `completed` without up to 100 conversations.
+- An upload that will be retried stays `processing`, with the reason in `errorMessage`. It is `failed` only when no retry is left. A notebook job that runs out of retries is now marked `failed` too.
 - A retried import no longer skips a batch when earlier items in the file were unreadable.
 - A file that ends early is reported. Its last conversation used to disappear silently. A file with no conversations fails instead of completing.
 - Chat no longer uses a model that Cloudflare retired on 2026-11-20.

@@ -3,7 +3,7 @@ import { importItems } from './lib/conversation-import'
 import { ImportReport, UnusableFileError } from './lib/import-report'
 import { parseJsonItems, parseNdjsonItems } from './lib/stream-parser'
 import { logIngestionEvent } from './lib/telemetry'
-import { processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
+import { failV2Job, processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
 
 /**
  * Queue consumer: imports uploaded conversation files and notebook sources.
@@ -18,6 +18,9 @@ import { processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
 const BATCH_ITEMS = 100
 const BATCH_BYTES = 8 * 1024 * 1024
 const BATCHES_PER_RUN = 10
+
+/** `max_retries` in wrangler.toml. The first delivery is attempt 1. */
+const MAX_RETRIES = 3
 
 export async function handleIngestion(
   batch: MessageBatch<IngestionMessage>,
@@ -63,7 +66,9 @@ export async function handleIngestion(
       message.ack()
     } catch (err) {
       console.error(`Ingestion failed for ${maybeUploadId ?? 'unknown'}:`, err)
-      const errorMessage = err instanceof UnusableFileError ? err.message : String(err)
+      const unusable = err instanceof UnusableFileError
+      const errorMessage = unusable ? err.message : String(err)
+      const willRetry = !unusable && message.attempts <= MAX_RETRIES
 
       if (maybeUploadId) {
         await logIngestionEvent(env, {
@@ -74,12 +79,15 @@ export async function handleIngestion(
         })
 
         await updateProgress(env, maybeUploadId, {
-          status: 'failed',
+          status: willRetry ? 'processing' : 'failed',
           errorMessage,
         })
+        if (message.body.job_id && !willRetry) {
+          await failV2Job(env, message.body.job_id, message.body.source_id, errorMessage)
+        }
       }
 
-      if (err instanceof UnusableFileError) message.ack()
+      if (unusable) message.ack()
       else message.retry()
     }
   }

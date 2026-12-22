@@ -84,7 +84,7 @@ curl -sS "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/notebooks/${N
 
 Terminal states:
 
-- `completed`
+- `completed` (for a `chat_export`, `errorMessage` lists anything that was left out)
 - `failed` (check `errorMessage`)
 
 ### 5) Notebook-scoped search

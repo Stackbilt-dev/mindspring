@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import wranglerToml from '../../../wrangler.toml?raw'
 import worker from '../../index'
 import type { IngestionMessage } from '../types'
 import { d1 } from '../../../tests/d1.mjs'
@@ -22,13 +23,15 @@ async function ingest(file: unknown, options: FakeEnvOptions & { name?: string; 
   )
   let retries = 0
   let runs = 0
+  const statuses: Array<{ status: string; errorMessage?: string }> = []
   fake.sent.push((options.job as IngestionMessage) ?? { uploadId: upload, r2Key: 'uploads/x' })
   for (let next = fake.sent.shift(); next; next = fake.sent.shift()) {
     runs++
     for (let i = 0; i < (options.deliveries ?? 1); i++) {
       let retried = false
-      const message = { body: structuredClone(next), ack: () => undefined, retry: () => void (retried = true) }
+      const message = { body: structuredClone(next), attempts: i + 1, ack: () => undefined, retry: () => void (retried = true) }
       await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
+      statuses.push(JSON.parse(fake.kv.get(`upload:${upload}`)!))
       if (!retried) break
       retries++
     }
@@ -41,7 +44,7 @@ async function ingest(file: unknown, options: FakeEnvOptions & { name?: string; 
       .all(id)
   const text = (id: string): string | undefined =>
     conversation(id) && messages(id).map((m) => `${m.role}: ${m.text}`).join('\n')
-  return { retries, runs, status, text, conversation, messages, db, ...fake }
+  return { retries, runs, statuses, status, text, conversation, messages, db, ...fake }
 }
 type Db = ReturnType<typeof d1>
 
@@ -141,6 +144,20 @@ describe('ChatGPT messages', () => {
   })
 })
 
+describe('other ChatGPT content', () => {
+  it('reads voice, quoted pages and attachments, and skips saved instructions', async () => {
+    const nodes = [
+      node('i', null, 'user', { content_type: 'user_editable_context', user_profile: 'Private' }),
+      node('v', 'i', 'user', said({ content_type: 'audio_transcription', text: 'Spoken' }, { content_type: 'audio_asset_pointer' })),
+      node('p', 'v', 'tool', { content_type: 'tether_quote', result: 'Page text' }),
+      node('f', 'p', 'user', said('Read'), { metadata: { attachments: [{ name: 'a.pdf', mime_type: 'application/pdf' }, { name: 'b.png', mime_type: 'image/png' }] } }),
+    ]
+    const { text, status } = await ingest([{ ...gpt('a', nodes, { current_node: 'f' }), id: undefined, conversation_id: 'a' }])
+    expect(text('a')).toBe('user: Spoken\n[Audio]\ntool: Page text\nuser: Read\n[Attachment: a.pdf]')
+    expect(status.skipped.messages).toEqual({ hidden: 1 })
+  })
+})
+
 describe('Claude messages', () => {
   it('reads text blocks when the text field is empty', async () => {
     const messages = [
@@ -167,6 +184,24 @@ describe('Claude messages', () => {
     )
   })
 
+  it('keeps text that only the text field or only a block has', async () => {
+    const image = { type: 'image' }
+    const messages = [
+      { sender: 'human', text: 'Real question', content: [image] },
+      { sender: 'assistant', text: 'Intro. Detail.', content: [{ type: 'text', text: 'Detail.' }] },
+      { sender: 'human', text: 'One', content: [{ type: 'text', text: 'Two' }] },
+      { sender: 'assistant', text: 'A\n\nB', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
+    ]
+    const { text } = await ingest([claude('a', messages)])
+    expect(text('a')).toBe('user: Real question\n[Image]\nassistant: Intro. Detail.\nuser: One\nTwo\nassistant: A\nB')
+  })
+
+  it('names each attachment once', async () => {
+    const file = { file_name: 'a.pdf' }
+    const { text } = await ingest([claude('a', [{ sender: 'human', text: 'See', attachments: [{ ...file, extracted_content: 'Inside' }], files: [file] }])])
+    expect(text('a')).toBe('user: See\n[Attachment: a.pdf]\nInside')
+  })
+
   it('reports content it leaves out', async () => {
     const blocks = [{ type: 'thinking', thinking: 'Hmm' }, { type: 'tool_use', name: 'search' }, { type: 'text', text: 'Done' }]
     const { text, status } = await ingest([claude('a', [{ uuid: 'm1', sender: 'assistant', text: 'Done', content: blocks }])])
@@ -184,6 +219,28 @@ describe('import status', () => {
       skipped: { conversations: { no_messages: 1, unrecognized_format: 2 } },
     })
     expect(status.skipped.examples).toContainEqual({ id: 'empty', reason: 'no_messages' })
+  })
+
+  it('completes when every conversation is already known', async () => {
+    const { db } = await ingest([simple('a')])
+    const { status } = await ingest([simple('a')], { db, upload: 'u2' })
+    expect(status).toMatchObject({ status: 'completed', indexedConversations: 0 })
+  })
+
+  it('reports anything after the end of the JSON', async () => {
+    const [a, b] = [JSON.stringify(simple('a')), JSON.stringify(simple('b'))]
+    for (const file of [`[${a}}, ${b}]`, `[${a}]\n[${b}]`, `{"x":${a}} {"y":${b}}`]) {
+      const { status, text } = await ingest(file)
+      expect(text('a')).toBeDefined()
+      expect(status).toMatchObject({ status: 'completed', totalConversations: 2, skipped: { conversations: { unreadable_json: 1 } } })
+    }
+    expect((await ingest(` [${a}] \r\n`)).status.skipped.conversations).toEqual({})
+  })
+
+  it('fails at once, with a reason, for a file that is not JSON', async () => {
+    const { status, retries } = await ingest('PK\u0003\u0004', { deliveries: 4 })
+    expect(retries).toBe(0)
+    expect(status).toMatchObject({ status: 'failed', errorMessage: 'This file is not a JSON array or object.' })
   })
 
   it('fails when nothing in the file is a conversation', async () => {
@@ -237,6 +294,27 @@ describe('notebook chat_export sources', () => {
 })
 
 describe('import failures', () => {
+  it('stays "processing" while a retry is coming, and is "failed" only after the last one', async () => {
+    const { max_retries } = /max_retries = (?<max_retries>\d+)/.exec(wranglerToml)!.groups!
+    const deliveries = Number(max_retries) + 1
+    const once = await ingest([simple('a')], { failUpserts: [1], deliveries })
+    expect(once.statuses.map((s) => s.status)).toEqual(['processing', 'completed'])
+    expect(once.statuses[0].errorMessage).toContain('VECTOR_UPSERT_ERROR')
+    expect(once.status.errorMessage).toBeUndefined()
+    // The conversation was stored by this upload, so it is not "already imported".
+    expect(once.status).toMatchObject({ indexedConversations: 1, skipped: { conversations: {} } })
+    const never = await ingest([simple('a')], { failUpserts: [1, 2, 3, 4], deliveries })
+    expect(never.statuses.map((s) => s.status)).toEqual(['processing', 'processing', 'processing', 'failed'])
+  })
+
+  it('marks a notebook job as failed when it will not be retried', async () => {
+    const job = { job_id: 'u1', workspace_id: 'w', notebook_id: 'n', source_id: 's1', r2_key: 'uploads/u1', parser_type: 'chat_export', content_hash: 'h' }
+    const rows = [{ id: 's1', title: 'Source', content_hash: '', status: 'pending' }]
+    const failed = (params: unknown[][]) => params.filter((p) => p[0] === 'failed').map((p) => p.at(-1))
+    expect(failed((await ingest('[]', { rows, job, deliveries: 3 })).writeParams)).toEqual([])
+    expect(failed((await ingest('[]', { rows, job, deliveries: 4 })).writeParams)).toEqual(['u1', 's1'])
+  })
+
   it.each(['conversations.json', 'export.ndjson'])('retries %s when a batch cannot be stored, instead of calling it a parse error', async (name) => {
     const items = many(250)
     const file = name.endsWith('ndjson') ? items.map((c) => JSON.stringify(c)).join('\n') : items

@@ -112,6 +112,18 @@ export async function processV2Ingestion(
   return { chunkCount: chunks.length }
 }
 
+/** Record that a job will not be tried again. */
+export async function failV2Job(
+  env: Env,
+  jobId: string,
+  sourceId: string | undefined,
+  errorMessage: string
+): Promise<void> {
+  const db = requireDb(env)
+  await setJobStatus(db, jobId, 'failed', errorMessage)
+  if (sourceId) await setSourceStatus(db, sourceId, 'failed')
+}
+
 function requireDb(env: Env): D1Database {
   if (!env.DB) throw new Error('D1 DB binding is required for v2 ingestion')
   return env.DB
