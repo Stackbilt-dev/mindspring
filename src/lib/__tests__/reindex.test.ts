@@ -57,6 +57,14 @@ describe('importing the stored uploads again', () => {
     })
   })
 
+  it.each(['[a link](https://example.test) and more', '{{ template }}', '[1] a footnote', [chat('a', turns(1))]])('does not call the notebook file %j damaged', async (text) => {
+    const app = deployment()
+    const { key } = app.store(text, 'notes.md')
+    app.all(`INSERT INTO notebooks (id, workspace_id, title, type, instructions, created_at, updated_at) VALUES ('n', 'w', 'N', 'dev_docs', '', '', '')`)
+    app.all(`INSERT INTO sources (id, workspace_id, notebook_id, title, type, r2_object_key, content_hash, status, created_at) VALUES ('s', 'w', 'n', 'S', 'markdown', ?, '', 'indexed', '')`, key)
+    expect(await reindex(app)).toMatchObject({ files: typeof text === 'string' ? { no_conversations: 1, failed: 0 } : { imported: 1 }, incomplete_files: [] })
+  })
+
   it.each([[[1, 2, 3]], [[1, 3, 2]], [[2, 1, 3]], [[2, 3, 1]], [[3, 1, 2]], [[3, 2, 1]]])(
     'ends with the last upload when a conversation changed back, with files named in order %j',
     async (order) => {
@@ -189,7 +197,7 @@ describe('when something fails', () => {
     app.store([chat('b', turns(1))])
     await start(app)
     await app.deliver(1)
-    expect(await status(app)).toMatchObject({ phase: 'files', problem: expect.stringContaining('VECTOR_UPSERT_ERROR') })
+    expect(await status(app)).toMatchObject({ phase: 'files', last_error: expect.stringContaining('VECTOR_UPSERT_ERROR') })
     await app.deliver()
     expect(await status(app)).toMatchObject({
       phase: 'finished', problem: null, files: { imported: 1, failed: 1 },
@@ -245,7 +253,8 @@ describe('when something fails', () => {
     app.env.UPLOADS_BUCKET.list = async () => { throw new Error('list: internal error (10001)') }
     await start(app)
     expect(await app.deliver(8)).toEqual({ messages: 8, deliveries: 8 })
-    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'listing', problem: expect.stringContaining('10001') })
+    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'listing', problem: expect.stringContaining('tries again') })
+    expect((await status(app)).last_error).toContain('10001')
     app.env.UPLOADS_BUCKET.list = list
     await app.deliver()
     expect(await status(app)).toMatchObject({ phase: 'finished', problem: null, files: { imported: 1 } })
@@ -289,8 +298,36 @@ describe('when something fails', () => {
     let singles = 0
     expect(await reindex(app)).toMatchObject({ copied_records: 59, incomplete_files: [{ file: 'conv:r10' }], files: { failed: 1 } })
     expect(singles).toBeGreaterThan(0)
-    // Three waits, two tries of the first page, one more wait, one try of the second page.
-    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([3600, 3600, 3600, 30, 600, 3600, 30])
+    // Three waits, two tries of the first page, two of r10 alone, one more wait, one try of the second page.
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([3600, 3600, 3600, 30, 600, 30, 600, 3600, 30])
+  })
+
+  it('copies every old record one by one within the 50 queries of the free plan', async () => {
+    const app = deployment()
+    for (let n = 10; n < 40; n++) oldRecord(app, `r${n}`, { upload_id: `gone-${n}` })
+    app.db.calls.limit = 50
+    await start(app)
+    await app.deliver(Infinity, () => void (app.db.calls.queries = 0))
+    app.db.calls.limit = Infinity
+    expect(await status(app)).toMatchObject({ phase: 'finished', copied_records: 30, files: { failed: 0 }, incomplete_files: [] })
+    // The whole page is too much, twice. After that, no run reaches the limit.
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 600])
+  })
+
+  it('tries a record again before giving up on it, and once more after a new start', async () => {
+    const app = deployment()
+    for (const id of ['a', 'b']) oldRecord(app, id)
+    // Two tries of the page, then b fails twice on its own.
+    app.failUpserts.push(1, 2, 4, 5)
+    expect(await reindex(app)).toMatchObject({ copied_records: 2, files: { failed: 0 } })
+
+    const other = deployment()
+    for (const id of ['a', 'b']) oldRecord(other, id)
+    other.failUpserts.push(1, 2, 4)
+    await start(other)
+    await other.deliver(3)
+    expect(await status(other)).toMatchObject({ phase: 'records', copied_records: 1 })
+    expect(await reindex(other)).toMatchObject({ copied_records: 2, files: { failed: 0 } })
   })
 
   it('goes on after an old record that kills the Worker every time', async () => {
@@ -480,6 +517,22 @@ describe('access and progress', () => {
       expect((await app.call(`${PATH}/cleanup`, {}, key)).status).toBe(403)
     }
     expect(app.sent).toEqual([])
+  })
+
+  it('names a file that is gone to an admin only', async () => {
+    const app = deployment()
+    const { key } = app.store([chat('a', turns(1))], 'my-secret-project.json')
+    const { get } = app.env.UPLOADS_BUCKET
+    app.env.UPLOADS_BUCKET.get = (async () => null) as unknown as typeof get
+    await start(app)
+    await app.deliver(1)
+    const shown = await app.call('/api/reindex')
+    expect(shown.body.problem).toContain('tries again')
+    expect(JSON.stringify(shown.body)).not.toContain('secret')
+    expect((await status(app)).last_error).toContain(key)
+    app.env.UPLOADS_BUCKET.get = get
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', problem: null, last_error: null })
   })
 
   it('shows progress to a read key, without file names', async () => {

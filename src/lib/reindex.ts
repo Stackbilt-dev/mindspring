@@ -21,6 +21,9 @@ const MAX_STARTS = 3
 const RETRY_SECONDS = [30, 600]
 /** After any other failure, for example when R2 cannot list the files. */
 const OUTAGE_SECONDS = 300
+/** A run copies this many old records one by one: the free plan allows 50 D1 queries, and each takes about 7. */
+const SINGLE_RECORDS_PER_RUN = 4
+const FAILED = 'Something failed. The import waits and tries again. An admin can see the error at GET /api/admin/reindex.'
 const STOPPED = 'The import stopped without an error, for example because it ran out of memory or CPU time.'
 
 /** Failures that say nothing about the file: wait and try again, however long it takes. */
@@ -31,10 +34,12 @@ const WAIT_SECONDS: Partial<Record<AiFailureCode, number>> = {
   model_not_available: 3600,
 }
 
-/** Stop this run and continue later. */
+/** Stop this run and continue later. Everyone who can search sees the message, so it must not name a file. */
 class Pause extends Error {
-  constructor(message: string, readonly delaySeconds: number) {
-    super(message)
+  readonly error: string
+  constructor(cause: unknown, readonly delaySeconds: number) {
+    super(cause instanceof AiModelError ? cause.message : FAILED)
+    this.error = String(cause)
   }
 }
 
@@ -81,7 +86,7 @@ export async function continueReindex(
   } catch (err) {
     // The reason has to be visible in the status. If it cannot be stored either, the queue tries again.
     if (!(err instanceof Pause)) console.error('Reindexing failed:', err)
-    pause = err instanceof Pause ? err : new Pause(String(err), OUTAGE_SECONDS)
+    pause = err instanceof Pause ? err : new Pause(err, OUTAGE_SECONDS)
   }
   if (state.phase !== 'finished') {
     // Sent first: if this message is delivered again after that, the extra one is ignored.
@@ -90,7 +95,7 @@ export async function continueReindex(
       pause ? { delaySeconds: pause.delaySeconds } : undefined
     )
   }
-  await store.endStep(run, step, pause?.message ?? null)
+  await store.endStep(run, step, pause?.message ?? null, pause?.error ?? null)
 }
 
 /** Do the next piece of work. Returns how many batches it counts for. */
@@ -114,37 +119,41 @@ async function advance(state: ReindexState, batches: number, store: ReindexStore
   }
 
   const { records, cursor } = await readOldRecords(env, env.DB!, store, state.cursor)
-  const failed = await store.failedRecords(records.map((r) => recordKey(r.record)))
+  const failed = await store.failedRecords(records.map((r) => recordKey(r.record)), MAX_STARTS)
   const missing = records.filter((r) => !r.inDatabase && !failed.has(recordKey(r.record))).map((r) => r.record)
-  await copyRecords(missing, state, store, env)
+  if (missing.length > 0 && state.starts >= RETRY_SECONDS.length) {
+    await copyOneByOne(missing.slice(0, SINGLE_RECORDS_PER_RUN), store, env)
+    // The next run reads this page again, and leaves out what is done or was given up.
+    if (missing.length > SINGLE_RECORDS_PER_RUN) return BATCHES_PER_RUN
+  } else if (missing.length > 0) await copyPage(missing, state, store, env)
   await store.move({ run, phase: cursor ? 'records' : 'finished', cursor })
   return 1
 }
 
-/** Copy a page of old records. If that keeps failing, copy them one by one and leave out what fails. */
-async function copyRecords(records: ConversationRecord[], { run, starts }: ReindexState, store: ReindexStore, env: Env): Promise<void> {
-  const copy = async (some: ConversationRecord[]) => {
-    for (const uploadId of new Set(some.map((r) => r.upload_id))) {
-      const conversations = some.filter((r) => r.upload_id === uploadId).map(asConversation)
-      await orPause(importConversations(conversations, { id: uploadId, uploaded_at: 0 }, env, new ImportReport()))
-    }
+async function copy(records: ConversationRecord[], env: Env): Promise<void> {
+  for (const uploadId of new Set(records.map((r) => r.upload_id))) {
+    const conversations = records.filter((r) => r.upload_id === uploadId).map(asConversation)
+    await orPause(importConversations(conversations, { id: uploadId, uploaded_at: 0 }, env, new ImportReport()))
   }
-  if (records.length === 0) return
+}
 
-  if (starts < RETRY_SECONDS.length) {
-    await store.countPageStart(run, starts + 1)
-    try {
-      return await copy(records)
-    } catch (err) {
-      if (err instanceof Pause) await store.countPageStart(run, 0)
-      throw err instanceof Pause ? err : new Pause(String(err), RETRY_SECONDS[starts])
-    }
+async function copyPage(records: ConversationRecord[], { run, starts }: ReindexState, store: ReindexStore, env: Env): Promise<void> {
+  await store.countPageStart(run, starts + 1)
+  try {
+    await copy(records, env)
+  } catch (err) {
+    if (err instanceof Pause) await store.countPageStart(run, 0)
+    throw err instanceof Pause ? err : new Pause(err, RETRY_SECONDS[starts])
   }
+}
+
+/** When a page keeps failing, this leaves out only the records that do. */
+async function copyOneByOne(records: ConversationRecord[], store: ReindexStore, env: Env): Promise<void> {
   for (const record of records) {
     const key = recordKey(record)
-    await store.failRecord(key, record.upload_id, STOPPED)
+    const starts = await store.failRecord(key, record.upload_id, STOPPED)
     try {
-      await copy([record])
+      await copy([record], env)
       await store.forgetRecord(key)
     } catch (err) {
       if (err instanceof Pause) {
@@ -153,6 +162,7 @@ async function copyRecords(records: ConversationRecord[], { run, starts }: Reind
       }
       console.error(`Copying ${key} failed:`, err)
       await store.noteError(key, String(err))
+      if (starts < MAX_STARTS) throw new Pause(err, RETRY_SECONDS[starts - 1])
     }
   }
 }
@@ -183,10 +193,15 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
     }
     console.error(`Reindexing ${file.upload_id} failed:`, err)
     await store.noteError(key, String(err))
-    throw new Pause(String(err), RETRY_SECONDS[file.starts] ?? 1)
+    throw new Pause(err, RETRY_SECONDS[file.starts] ?? 1)
   }
 
-  if (result.done) await store.finishFile(key, ...outcome(result))
+  if (result.done) {
+    const [status, details] = outcome(result)
+    // Notebook text can start like JSON does. It is not a damaged export.
+    const isText = status === 'failed' && (await store.inNotebook(key))
+    await store.finishFile(key, isText ? 'no_conversations' : status, isText ? {} : details)
+  }
   else await store.saveCheckpoint(key, result.checkpoint)
   return Math.max(result.batches, 1)
 }
@@ -205,6 +220,6 @@ async function orPause<T>(work: Promise<T>): Promise<T> {
     return await work
   } catch (err) {
     const seconds = err instanceof AiModelError ? WAIT_SECONDS[err.code] : undefined
-    throw seconds ? new Pause((err as Error).message, seconds) : err
+    throw seconds ? new Pause(err, seconds) : err
   }
 }

@@ -1311,8 +1311,12 @@ components:
       allOf:
         - $ref: '#/components/schemas/ReindexProgress'
         - type: object
-          required: [started_at, updated_at, indexed, copied_records, incomplete_files]
+          required: [last_error, started_at, updated_at, indexed, copied_records, incomplete_files]
           properties:
+            last_error:
+              type: string
+              nullable: true
+              description: The error behind `problem`. It can contain a file name, so only an admin sees it.
             started_at:
               type: string
               nullable: true

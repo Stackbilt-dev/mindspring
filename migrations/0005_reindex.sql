@@ -9,6 +9,7 @@ CREATE TABLE reindex (
     cursor TEXT,                     -- next page while listing files or reading old records
     starts INTEGER NOT NULL DEFAULT 0, -- of this page of old records, since the last one was done
     problem TEXT,                    -- why it is waiting, until it makes progress again
+    last_error TEXT,                 -- the error behind it, which can contain a file name
     started_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
