@@ -170,19 +170,19 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `POST` | `/api/v2/workspaces/:workspaceId/notebooks` | `read` | Create notebook |
+| `POST` | `/api/v2/workspaces/:workspaceId/notebooks` | `ingest` | Create notebook |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks` | `read` | List notebooks |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `read` | Get notebook |
-| `PATCH` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `read` | Update notebook metadata/instructions |
-| `DELETE` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `read` | Soft-delete notebook |
-| `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources` | `read` | Register source from uploaded file |
+| `PATCH` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `ingest` | Update notebook metadata/instructions |
+| `DELETE` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `admin` | Soft-delete notebook |
+| `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources` | `ingest` | Register source from uploaded file |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources` | `read` | List notebook sources |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources/:sourceId` | `read` | Get source detail |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/jobs/:jobId` | `read` | Poll ingestion job status |
 | `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/search` | `read` | Notebook-scoped semantic search |
 | `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/chat` | `read` | Notebook-scoped chat with citations |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/chunks` | `read` | Chunk diagnostics |
-| `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/artifacts` | `read` | Create artifact (`briefing_doc`, `faq_glossary`, `implementation_plan`, `world_bible`) |
+| `POST` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/artifacts` | `ingest` | Create artifact (`briefing_doc`, `faq_glossary`, `implementation_plan`, `world_bible`) |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/artifacts` | `read` | List artifacts |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId/artifacts/:artifactId` | `read` | Get artifact detail (includes `stale`) |
 
@@ -328,9 +328,11 @@ API keys have one of three scopes, with hierarchical access:
 
 | Scope | Access |
 |-------|--------|
-| `read` | Search, browse conversations, stats, health |
-| `ingest` | Everything in `read` + upload files and trigger ingestion |
-| `admin` | Everything in `ingest` + key management and telemetry |
+| `read` | Search, chat, browse conversations and notebooks, stats, health |
+| `ingest` | Everything in `read` + upload files, create and change notebooks, add sources, create artifacts |
+| `admin` | Everything in `ingest` + delete notebooks, manage keys, telemetry, maintenance |
+
+**One deployment is one trust boundary.** A key is not tied to a workspace: any `read` key can read every conversation and every workspace in the deployment. A workspace ID only groups notebooks. To keep people's data apart, give each their own deployment.
 
 Keys are stored in KV. The bootstrap key is created via `wrangler kv key put`; subsequent keys are managed through the `/api/auth/keys` endpoints.
 

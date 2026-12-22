@@ -19,8 +19,9 @@ export function d1() {
     const run = () => {
       const before = sqlite.prepare('SELECT total_changes() AS n').get().n
       const results = sqlite.prepare(sql).all(...params)
-      calls.writes += sqlite.prepare('SELECT total_changes() AS n').get().n - before
-      return { results, success: true }
+      const changes = sqlite.prepare('SELECT total_changes() AS n').get().n - before
+      calls.writes += changes
+      return { results, success: true, meta: { changes } }
     }
     const query = async (fn) => {
       calls.queries++

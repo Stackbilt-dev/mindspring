@@ -61,6 +61,21 @@ function extractApiKey(c: Context<{ Bindings: Env; Variables: AppVariables }>): 
   return null
 }
 
+/** POST routes that change nothing. They are POST only because of their body. */
+const NOTEBOOK_READS = /^\/api\/v2\/workspaces\/[^/]+\/(search|notebooks\/[^/]+\/(search|chat))$/
+
+/**
+ * Notebook routes: reading needs `read`, deleting needs `admin`, and anything
+ * else, also a route added later, needs `ingest`.
+ */
+export function requireNotebookAuth() {
+  return (c: Context<{ Bindings: Env; Variables: AppVariables }>, next: Next) => {
+    const { method, path } = c.req
+    const reads = method === 'GET' || method === 'HEAD' || (method === 'POST' && NOTEBOOK_READS.test(path))
+    return requireAuth(reads ? 'read' : method === 'DELETE' ? 'admin' : 'ingest')(c, next)
+  }
+}
+
 /**
  * Middleware factory: require authentication with a minimum scope.
  *

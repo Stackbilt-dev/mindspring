@@ -895,7 +895,7 @@ paths:
       summary: Create notebook
       operationId: createNotebookV2
       tags: [notebooks-v2]
-      x-auth-scope: read
+      x-auth-scope: ingest
       parameters:
         - $ref: '#/components/parameters/WorkspaceId'
       requestBody:
@@ -969,7 +969,7 @@ paths:
       summary: Register source upload
       operationId: registerSourceUploadV2
       tags: [notebooks-v2]
-      x-auth-scope: read
+      x-auth-scope: ingest
       parameters:
         - $ref: '#/components/parameters/WorkspaceId'
         - $ref: '#/components/parameters/NotebookId'
@@ -1033,7 +1033,7 @@ paths:
       summary: Update notebook
       operationId: updateNotebookV2
       tags: [notebooks-v2]
-      x-auth-scope: read
+      x-auth-scope: ingest
       parameters:
         - $ref: '#/components/parameters/WorkspaceId'
         - $ref: '#/components/parameters/NotebookId'
@@ -1052,7 +1052,7 @@ paths:
       summary: Soft-delete notebook
       operationId: deleteNotebookV2
       tags: [notebooks-v2]
-      x-auth-scope: read
+      x-auth-scope: admin
       parameters:
         - $ref: '#/components/parameters/WorkspaceId'
         - $ref: '#/components/parameters/NotebookId'
@@ -1165,7 +1165,7 @@ paths:
       summary: Build studio artifact
       operationId: buildArtifactV2
       tags: [notebooks-v2]
-      x-auth-scope: read
+      x-auth-scope: ingest
       parameters:
         - $ref: '#/components/parameters/WorkspaceId'
         - $ref: '#/components/parameters/NotebookId'
