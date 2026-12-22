@@ -59,7 +59,7 @@ paths:
       description: |
         Ask questions about your conversation history. Retrieves relevant
         conversations via semantic search, then generates a synthesized
-        answer using DeepSeek R1 reasoning model.
+        answer with the Workers AI model set in `CHAT_MODEL`.
       requestBody:
         required: true
         content:
@@ -95,25 +95,29 @@ paths:
                 properties:
                   answer:
                     type: string
-                    description: Synthesized response from the reasoning model
+                    description: Synthesized response from the chat model
                   sources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        id:
-                          type: string
-                        title:
-                          type: string
-                        score:
-                          type: number
-                          format: float
+                    $ref: '#/components/schemas/ChatSources'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '502':
+          description: The chat model failed. The search results are still returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code, sources]
+                properties:
+                  error:
+                    type: string
+                  code:
+                    $ref: '#/components/schemas/ChatFailureCode'
+                  sources:
+                    $ref: '#/components/schemas/ChatSources'
 
   /api/search:
     get:
@@ -803,7 +807,10 @@ paths:
               $ref: '#/components/schemas/NotebookChatRequest'
       responses:
         '200':
-          description: Chat response with citations
+          description: |
+            Chat response with citations. If the chat model fails, `response`
+            holds the reason and source excerpts, and `error` holds a `code`
+            and `message`.
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}:
     get:
@@ -1339,6 +1346,23 @@ components:
           type: string
         detail:
           type: string
+
+    ChatSources:
+      type: array
+      items:
+        type: object
+        properties:
+          id:
+            type: string
+          title:
+            type: string
+          score:
+            type: number
+            format: float
+
+    ChatFailureCode:
+      type: string
+      enum: [model_retired, model_not_available, ai_quota_exceeded, ai_busy, empty_response, model_error]
 
   responses:
     BadRequest:

@@ -260,7 +260,7 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
             </button>
           </div>
-          <div class="chat-input-hint">DeepSeek R1 reasoning model — analyzes across all your indexed conversations</div>
+          <div class="chat-input-hint">Answers are generated from the conversations that best match your question</div>
         </div>
       </div>`;
   }
@@ -319,9 +319,10 @@
     lastRenderedPage = null; // Force full re-render
     render();
 
+    let sources = [];
     try {
       const apiHistory = chatHistory
-        .filter(m => !m.sources)
+        .filter(m => !m.error)
         .map(m => ({ role: m.role, content: m.content }));
 
       const res = await fetch(API_BASE + '/api/chat', {
@@ -334,18 +335,16 @@
       });
 
       const data = await res.json();
+      sources = data.sources || []; // Sent even when the chat model fails
       if (!res.ok) throw new Error(data.error || `Chat failed (HTTP ${res.status})`);
 
-      chatHistory.push({
-        role: 'assistant',
-        content: data.answer,
-        sources: data.sources || [],
-      });
+      chatHistory.push({ role: 'assistant', content: data.answer, sources });
     } catch (err) {
       chatHistory.push({
         role: 'assistant',
         content: `Error: ${err.message}`,
-        sources: [],
+        sources,
+        error: true,
       });
       toast(err.message, 'error');
     }

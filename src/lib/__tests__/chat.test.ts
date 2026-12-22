@@ -1,0 +1,117 @@
+import { describe, expect, it, vi } from 'vitest'
+import worker from '../../index'
+import {
+  MODEL_WITH_CHOICES,
+  MODEL_WITH_RESPONSE,
+  READ_KEY,
+  choices,
+  fakeContext,
+  fakeEnv,
+  type FakeEnvOptions,
+} from './fake-env'
+
+const RETIRED = '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
+const vectors = [
+  { id: 'c1', score: 0.8, metadata: { id: 'c1', title: 'Garden plans', text_preview: 'Tomatoes need sun.' } },
+]
+const rows = [{ id: 'k1', source_id: 's1', content: 'Tomatoes  need\nsun.', title: 'Garden notes' }]
+
+async function post(path: string, body: unknown, options: FakeEnvOptions) {
+  const fake = fakeEnv(options)
+  const res = await worker.fetch(
+    new Request(`https://example.test${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${READ_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    fake.env,
+    fakeContext
+  )
+  const text = await res.text()
+  return { status: res.status, body: text.startsWith('{') ? JSON.parse(text) : text, ...fake }
+}
+
+const ask = (options: FakeEnvOptions = {}) =>
+  post('/api/chat', { question: 'What did I plan?' }, { vectors, ...options })
+const askNotebook = (options: FakeEnvOptions = {}) =>
+  post('/api/v2/workspaces/w/notebooks/n/chat', { message: 'What did I plan?' }, { rows, ...options })
+
+describe('POST /api/chat', () => {
+  it('answers with a current model by default', async () => {
+    const res = await ask()
+    expect(res.status).toBe(200)
+    expect(res.body.answer).toBe('An answer.')
+    expect(res.body.sources).toEqual([{ id: 'c1', title: 'Garden plans', score: 0.8 }])
+    expect(res.textCalls[0].model).toBe(MODEL_WITH_CHOICES)
+  })
+
+  it('uses CHAT_MODEL, and reads the older { response } reply', async () => {
+    const res = await ask({ vars: { CHAT_MODEL: MODEL_WITH_RESPONSE } })
+    expect(res.body.answer).toBe('An answer.')
+    expect(res.textCalls[0].model).toBe(MODEL_WITH_RESPONSE)
+  })
+
+  it('names a retired model and still returns the search results', async () => {
+    const res = await ask({ vars: { CHAT_MODEL: RETIRED } })
+    expect(res.status).toBe(502)
+    expect(res.body.code).toBe('model_retired')
+    expect(res.body.error).toContain(RETIRED)
+    expect(res.body.error).toContain('CHAT_MODEL')
+    expect(res.body.sources).toEqual([{ id: 'c1', title: 'Garden plans', score: 0.8 }])
+  })
+
+  it.each([
+    ['5007: No such model x or task', 'model_retired'],
+    ['3042: The model name is invalid', 'model_retired'],
+    ['3036: You have used up your daily free allocation', 'ai_quota_exceeded'],
+    ['3040: Capacity temporarily exceeded, please try again.', 'ai_busy'],
+    ['3007: Request timeout', 'ai_busy'],
+    ['5035: This model requires a Workers Paid plan', 'model_not_available'],
+    ['something internal at 10.0.0.1:5028', 'model_error'],
+  ])('maps "%s" to %s without leaking it', async (message, code) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const res = await ask({
+      textModel: () => {
+        throw new Error(message)
+      },
+    })
+    expect(res.status).toBe(502)
+    expect(res.body.code).toBe(code)
+    expect(JSON.stringify(res.body)).not.toContain(message)
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it.each([
+    ['no text', choices('')],
+    ['null text with reasoning only', choices(null, { reasoning: 'thinking...' })],
+    ['only a reasoning block', { response: '<think>thinking...</think>\n' }],
+    ['a reasoning block that never ends', { response: '<think>thinking...' }],
+    ['no choices', { choices: [] }],
+    ['nothing', undefined],
+  ])('reports an empty response: %s', async (_name, reply) => {
+    const res = await ask({ textModel: () => reply })
+    expect(res.status).toBe(502)
+    expect(res.body.code).toBe('empty_response')
+    expect(res.body.sources).toHaveLength(1)
+  })
+})
+
+describe('POST notebook chat', () => {
+  it('answers with citations', async () => {
+    const res = await askNotebook()
+    expect(res.body.response).toBe('An answer.')
+    expect(res.body.error).toBeUndefined()
+    expect(res.body.citations).toHaveLength(1)
+  })
+
+  it('says why the model failed and shows readable excerpts', async () => {
+    const res = await askNotebook({ vars: { CHAT_MODEL: RETIRED } })
+    expect(res.status).toBe(200)
+    expect(res.body.error).toMatchObject({ code: 'model_retired' })
+    expect(res.body.response).not.toContain('temporarily unavailable')
+    expect(res.body.response).toContain(RETIRED)
+    expect(res.body.response).toContain('\n1. Garden notes: Tomatoes need sun.')
+    expect(res.body.citations).toHaveLength(1)
+  })
+})

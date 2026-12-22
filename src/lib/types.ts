@@ -30,6 +30,7 @@ export interface Env {
   EMBEDDING_MODEL: string
   EMBEDDING_DIMENSION: string
   BATCH_SIZE: string
+  CHAT_MODEL?: string
 }
 
 // Queue message for ingestion jobs

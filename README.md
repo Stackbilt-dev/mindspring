@@ -69,7 +69,7 @@ MindSpring includes a vanilla HTML/CSS/JS single-page application served as stat
 **Pages:**
 
 - **Search** — Semantic search with debounced input, score bars, staggered card animations
-- **Chat** — RAG-powered conversational interface for asking questions about your conversation history. Uses DeepSeek R1 reasoning model to synthesize insights across multiple conversations, with collapsible reasoning blocks and source citations
+- **Chat** — RAG-powered conversational interface for asking questions about your conversation history. Uses a Workers AI model to synthesize insights across multiple conversations, with source citations
 - **Upload** — Drag-and-drop file upload with multipart chunking for large files (50MB chunks) and real-time progress
 - **Detail** — Full conversation view with message threading and similar conversation discovery
 - **Settings** — API key configuration and system health dashboard
@@ -182,7 +182,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
 | `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 100), `threshold` (0-1). |
-| `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...]}`. |
+| `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...]}`, or 502 with `{"error": "...", "code": "...", "sources": [...]}` if the chat model fails. |
 | `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |
 | `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). |
@@ -240,20 +240,20 @@ MindSpring is designed for large conversation archives (hundreds of MB to 1GB+):
 
 ## RAG Chat
 
-MindSpring includes a conversational RAG (Retrieval-Augmented Generation) interface powered by DeepSeek R1, a reasoning model running on Workers AI.
+MindSpring includes a conversational RAG (Retrieval-Augmented Generation) interface that runs on Workers AI. The model is set by the `CHAT_MODEL` variable.
 
 **How it works:**
 
 1. Your question is embedded and used to retrieve the top 8 most relevant conversations from Vectorize
 2. Retrieved conversations are packed into a context window (~4K tokens) as source material
-3. DeepSeek R1 (`@cf/deepseek-ai/deepseek-r1-distill-qwen-32b`) reasons across the retrieved conversations and synthesizes an answer
+3. The chat model reads the retrieved conversations and synthesizes an answer
 4. The response includes source citations linking back to specific conversations
 
 **What makes it useful:**
 
 - Surfaces **cross-conversation patterns** — recurring themes, evolving thinking, contradictions
 - Supports **multi-turn chat** — follow up on previous answers with up to 4 exchanges of history
-- **Collapsible reasoning blocks** — see the model's chain of thought or hide it for cleaner output
+- **Collapsible reasoning blocks** — shown when the chosen model puts its reasoning in `<think>` tags
 - Every answer cites its **source conversations** with relevance scores, clickable to view the full conversation
 
 ## Auth Model
@@ -330,7 +330,7 @@ src/
 │   ├── stream-parser.ts      — Zero-dep streaming JSON parser for large files
 │   ├── vectorize.ts          — Cloudflare Vectorize client (vectors + KV text hydration)
 │   ├── embeddings.ts         — Workers AI embedding generation
-│   ├── generate.ts           — Workers AI text generation (DeepSeek R1 for RAG chat)
+│   ├── generate.ts           — Workers AI text generation for RAG chat
 │   ├── extract.ts            — Conversation text extraction (GPT + Claude)
 │   └── __tests__/            — Unit tests
 ├── routes/
@@ -358,6 +358,7 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 | `EMBEDDING_MODEL` | `@cf/baai/bge-large-en-v1.5` | Workers AI embedding model |
 | `EMBEDDING_DIMENSION` | `1024` | Vector dimension (must match model) |
 | `BATCH_SIZE` | `100` | Conversations per ingestion batch |
+| `CHAT_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI text generation model used by chat. Cloudflare retires models, so check the [catalog](https://developers.cloudflare.com/workers-ai/models/) if chat reports that yours is gone |
 
 ### Cloudflare Bindings
 
