@@ -16,7 +16,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - The chat model is set by the new `CHAT_MODEL` variable. The default is `@cf/google/gemma-4-26b-a4b-it`.
 - CI uses Node 24 and also checks that the Worker bundles (`wrangler deploy --dry-run`). Wrangler now needs Node 22.19 or later.
-- Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale or a repo rule is broken.
+- Upgraded the Charter development tool from 0.12.1 to 3.0.3. `CLAUDE.md` and `AGENTS.md` are now compiled from `.ai/`, and CI fails when they are stale, a file is over its line limit, or a scanned file has a one-line empty `catch` or a Node built-in import.
 - Governance commit trailers are optional.
 
 ### Security

@@ -120,11 +120,12 @@ Open an issue on GitHub with:
 This is a public repository. Do not commit local/personal tooling artifacts.
 
 Blocked files and patterns:
-- `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`
+- `CLAUDE.local.md`, `AGENTS.override.md`, `GEMINI.md`, `copilot-instructions.md`, `*.instructions.md`
+- `.cursorrules`, `.cursor/rules/*`, `.windsurfrules`, `.clinerules`
 - any `CLAUDE.md` or `AGENTS.md` outside the repository root
 - `*.pre-adf-migrate.bak` and Charter backups
 - `.charter/telemetry/*`
-- `.env`, `.dev.vars`
+- `.env`, `.dev.vars` and variants such as `.env.production`, except `.env.example` and `.dev.vars.example`
 
 ## Agent Instructions
 
@@ -138,4 +139,4 @@ npm run verify:adf
 
 Keep personal notes in `CLAUDE.local.md`, which is gitignored.
 
-`npm run verify:adf` also runs in CI. It fails when the compiled files are stale, a file is over its line limit, or a TypeScript or JavaScript file contains a one-line empty `catch` or a common Node built-in import such as `from 'node:fs'`. It reads one line at a time, so review still has to catch multi-line empty catches and forms like `import('node:fs')`. To run Charter's checks before each commit, you can install its hook: `npx --no-install charter hook install --pre-commit`. This is optional.
+`npm run verify:adf` also runs in CI. It fails when the compiled files are stale, a file is over its line limit, or a `.ts`, `.tsx`, `.js` or `.jsx` file contains a one-line empty `catch` or a common Node built-in import such as `from 'node:fs'`. It does not scan `.mjs` files and reads one line at a time. Review still has to catch an empty `catch` that spans lines or holds only a comment, `.catch(() => {})`, and forms like `import('node:fs')`. To run Charter's checks before each commit, you can install its hook: `npx --no-install charter hook install --pre-commit`. This is optional.
