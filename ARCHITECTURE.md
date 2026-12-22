@@ -36,7 +36,7 @@
 1. request enters notebook scoped route
 2. embedding generated via Workers AI
 3. vector search in Vectorize
-4. notebook scope enforced via metadata filter + app-level guard
+4. notebook scope enforced via a metadata filter in Vectorize, then a check of each hit
 5. a failed search returns 502, and a failed model returns the citations with an `error`; neither falls back to unrelated chunks
 
 ## Deletion Model

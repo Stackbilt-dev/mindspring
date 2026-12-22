@@ -191,6 +191,9 @@ paths:
   /api/conversations:
     get:
       summary: Browse conversations
+      description: |
+        Notebook chunks are left out after a page is read, so a page can be
+        short or empty. Continue until there is no `next_cursor`.
       operationId: listConversations
       tags: [conversations]
       x-auth-scope: read

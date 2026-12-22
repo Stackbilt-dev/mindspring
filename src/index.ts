@@ -25,6 +25,8 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 
 app.onError((err, c) => {
   console.error(err)
+  // Log events drop an error's `cause`, so write it out.
+  if (err instanceof SearchFailedError) console.error(`Vectorize error: ${String(err.cause)}`)
   if (err instanceof SearchFailedError || err instanceof AiModelError) {
     return c.json({ error: err.message, code: err.code }, 502)
   }
@@ -132,6 +134,7 @@ app.get('/', (c) => {
       'GET /api/auth/keys': 'List API keys (admin)',
       'DELETE /api/auth/keys/:name': 'Revoke API key (admin)',
       'GET /api/telemetry': 'Query flow logs (admin)',
+      'POST /api/admin/notebook-vectors/rewrite': 'Make older notebook chunks searchable (admin)',
     },
   })
 })

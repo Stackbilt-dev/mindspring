@@ -91,6 +91,19 @@ describe('conversation search', () => {
     expect(similar.body).toMatchObject({ results: [{ id: 'c1' }], incomplete: true })
   })
 
+  it('keeps the threshold, the page size of similar, and incomplete on failed or empty chats', async () => {
+    const low = await client({ vectors: [conversation(1, 0.2)] })('/api/search?q=x&threshold=0.5')
+    expect(low.body.count).toBe(0)
+    const kv = { 'conv:c0': JSON.stringify({ id: 'c0', title: 'Chat 0', text: 'text' }) }
+    const similar = await client({ vectors: many(9, (n) => conversation(n, 0.9)), kv })('/api/conversations/c0/similar?limit=3')
+    expect(ids(similar.body)).toEqual(['c1', 'c2', 'c3'])
+    const crowd = many(60, (n) => chunk(n, 0.9))
+    expect((await client({ vectors: crowd })('/api/chat', { question: 'x' })).body.incomplete).toBe(true)
+    const textModel = () => { throw new Error('3040: busy') }
+    const failed = await client({ vectors: [conversation(1, 0.95), ...crowd], textModel })('/api/chat', { question: 'x' })
+    expect(failed).toMatchObject({ status: 502, body: { incomplete: true } })
+  })
+
   it('does not call a small library or a full page of results incomplete', async () => {
     const small = await client({ vectors: [chunk(1, 0.9), conversation(1, 0.8)] })('/api/search?q=x')
     expect(small.body).toMatchObject({ count: 1, incomplete: false })
@@ -114,6 +127,32 @@ describe('notebook search', () => {
     const chat = await call(`${notebook}/chat`, { message: 'x' })
     expect(chat.body.citations).toHaveLength(1)
     expect(chat.body.citations[0].score).toBe(0.4)
+  })
+
+  it('never returns another notebook, even if Vectorize ignores the filter', async () => {
+    const vectors = [chunk(1, 0.95, uuid(2)), conversation(1, 0.9), chunk(2, 0.4)]
+    const call = client({ vectors, rows: [notebookRow], filterIgnored: true })
+    expect(ids((await call(`${notebook}/search`, { query: 'x' })).body)).toEqual(['k2'])
+    expect(ids((await call('/api/v2/workspaces/w/search', { query: 'x' })).body)).toEqual(['k2'])
+    const chat = await call(`${notebook}/chat`, { message: 'x' })
+    expect(chat.body.citations.map((c: { chunkId: string }) => c.chunkId)).toEqual(['k2'])
+  })
+
+  it('answers from the full chunk, not its preview', async () => {
+    const fake: FakeEnvOptions = { vectors: [chunk(1, 0.9)], rows: [notebookRow], kv: { 'conv:k1': JSON.stringify({ id: 'k1', text: 'The full chunk' }) } }
+    const res = await client(fake)(`${notebook}/search`, { query: 'x' })
+    expect(res.body.results[0].text).toBe('The full chunk')
+  })
+
+  it('asks about the searched notebook when explaining an empty result', async () => {
+    const counts: unknown[][] = []
+    const rows = (sql: string, params: unknown[]) => {
+      if (sql.includes('COUNT(*) AS chunk_count') && sql.includes('COALESCE')) counts.push(params)
+      return [notebookRow]
+    }
+    await client({ rows })(`${notebook}/search`, { query: 'x' })
+    await client({ rows })(`${notebook}/chat`, { message: 'x' })
+    expect(counts).toEqual([['w', uuid(1)], ['w', uuid(1)]])
   })
 
   it('searches more notebooks than one filter can hold, best first', async () => {
@@ -198,6 +237,10 @@ describe('when search fails', () => {
       expect(res.status).toBe(502)
       expect(res.body.code).toBe(code)
       expect(JSON.stringify(res.body)).not.toContain('internal detail')
+      // Log events keep strings but drop an error's cause
+      const logged = vi.mocked(console.error).mock.calls.flat().map(String).join()
+      expect(logged).toContain('internal detail')
+      vi.mocked(console.error).mockClear()
     }
   })
 })

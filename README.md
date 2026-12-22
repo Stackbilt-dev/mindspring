@@ -184,8 +184,8 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
 | `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `error` and `code` when search cannot run. |
-| `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...]}`, or 502 with `{"error": "...", "code": "...", "sources": [...]}` if the chat model fails. |
-| `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. |
+| `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
+| `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. A page can be short or empty; continue until `next_cursor` is absent. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |
 | `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). |
 
@@ -208,6 +208,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke an API key by name. |
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
 | `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
+| `POST` | `/api/admin/notebook-vectors/rewrite` | `admin` | Make older notebook chunks searchable. See below. |
 
 ### Upgrading notebooks to v0.5
 
@@ -227,7 +228,7 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
      -d '{"cursor": ""}'
    ```
 
-`missing` lists chunks that Vectorize does not have. Add their source again to restore them. Until you finish, notebook search and chat can leave out older chunks without saying so. Conversation search does not need these steps.
+`missing` lists chunks that Vectorize does not have. Later runs list them again. To make their text searchable, add the source again; its other chunks are then stored twice. Until you finish, notebook search and chat can leave out older chunks without saying so. Conversation search does not need these steps.
 
 ### System
 
