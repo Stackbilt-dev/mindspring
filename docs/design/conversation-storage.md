@@ -20,20 +20,24 @@
 | `chunks` | first and last message position, text hash |
 | `stale_vectors` | vector IDs still to be deleted |
 
-**Chunks.** Whole messages are packed up to about 2,000 characters. Only a longer message is split, with overlap. A result links to `conversation + message position`. Vector IDs are `<32 hex characters>:<n>`, well under the 64-byte limit.
+**Chunks.** One chunk is one exchange: a user message and the replies to it. An exchange over about 1,500 characters is split, with overlap. A result links to `conversation + message position`. Vector IDs are `<32 hex characters>:<n>`, well under the 64-byte limit.
 
 **A separate vector index for conversations.** Notebooks stay in the current index with their current model, so they need no re-embedding. It also ends the compromise in #15 where notebook chunks can crowd out conversations.
 
-**Embedding model.** Both candidates accept far more than one chunk.
+**Embedding model: embeddinggemma-2 at 512 dimensions.** Compared on Workers AI on 2026-12-21 with 42 made-up questions over 84 passages. Each answer had a decoy on the same subject, and the questions avoid the original wording. In eight pairs the question and the passage are in different languages. The table counts how often the right passage came first.
 
-| | bge-m3 | embeddinggemma-2 |
-|---|---|---|
-| Price per million tokens | $0.012 | $0.0017 |
-| Dimensions | not on Cloudflare's page; 1,024 expected | 768, or 512 / 256 / 128 |
-| Vectors in the free 5 million dimensions | 4,882 at 1,024 | 6,510 at 768; 19,531 at 256 |
-| Languages | multilingual | not stated on Cloudflare's page |
+| Passage length | bge-large (today) | bge-m3 | gemma-2, 768 | gemma-2, 512 | gemma-2, 256 |
+|---|---|---|---|---|---|
+| one exchange, no filler | 30 | 32 | **40** | **40** | **40** |
+| about 380 characters, unrelated talk around it | **33** | 30 | 29 | 29 | 25 |
+| about 650 characters, same | **33** | 28 | 30 | 29 | 27 |
+| about 1,180 characters, same | **30** | 27 | 29 | 25 | 22 |
+| of those, the 8 across languages, by row | 1, 2, 2, 1 | 8, 7, 6, 7 | 8, 7, 7, 5 | 8, 6, 6, 5 | 8, 5, 5, 3 |
 
-I recommend a short comparison on synthetic conversations before choosing, and embeddinggemma-2 at 768 if it finds as much. Vector storage, not embedding price, is what a free account runs out of first.
+- What a chunk contains matters more than the model: mixing in unrelated talk cost gemma-2 about a quarter of its first places. So a chunk is one exchange.
+- With mixed chunks, today's model is the best for English. It finds little across languages, accepts only 512 tokens and costs $0.204 per million tokens, against $0.0017 for gemma-2 and $0.012 for bge-m3.
+- 512 dimensions did as well as 768 on single exchanges and lost less than 256 on mixed ones. The free 5 million stored dimensions hold 9,765 such vectors.
+- The test is small and synthetic, and real answers are longer. 6b repeats it with the finished chunker before release.
 
 **Search.** Vector results and FTS5 results are merged by reciprocal rank fusion, grouped by conversation. An exact-phrase match is a third list, so a pasted error message ranks first. `score` stays the vector similarity and is `null` for a keyword-only hit, which is a breaking change. FTS5's default tokenizer does not split Chinese or Japanese into words, so those rely on the vector side.
 
@@ -63,10 +67,10 @@ They must be released together: after 6a, new imports are not in the old search.
 ## Checked, and not checked
 
 - FTS5 on local SQLite, 5,000 filler rows and one error message: the message came first as a phrase and as separate words.
-- Not checked: bge-m3's dimensions, search quality of either model, how D1 bills the FTS5 index's own rows, and a large import on the free plan, whose CPU limit is 10 ms per request.
+- Not checked: search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan, whose CPU limit is 10 ms per request.
 
 ## Decisions needed
 
-1. May I run the model comparison on your Cloudflare account? It makes a few hundred embedding calls and creates nothing.
-2. Is a separate index for conversations fine?
+1. Is a separate index for conversations fine?
+2. Is embeddinggemma-2 at 512 dimensions fine? The model cannot be changed later without embedding everything again.
 3. Is it right that an older export never overwrites a newer conversation?
