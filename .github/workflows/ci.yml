@@ -36,16 +36,23 @@ jobs:
   smoke-v2-live:
     runs-on: ubuntu-latest
     needs: validate
-    # The `secrets` context is not available in a job-level `if`, and using it
-    # there makes GitHub reject the whole workflow. Map the secrets to `env` and
-    # check them per step, so forks and unconfigured clones skip cleanly.
+    # Pushes to main only: the smoke test writes to the deployed Worker, and it
+    # tests what is deployed, not the code in a pull request.
+    if: github.event_name == 'push'
+    # `secrets` is not available in a job-level `if`; using it there makes GitHub
+    # reject the whole workflow. Map the secrets to `env` and check them per step.
     env:
       MINDSPRING_BASE_URL: ${{ secrets.MINDSPRING_BASE_URL }}
       MINDSPRING_API_KEY: ${{ secrets.MINDSPRING_API_KEY }}
     steps:
-      - name: Skip without credentials
-        if: env.MINDSPRING_BASE_URL == '' || env.MINDSPRING_API_KEY == ''
-        run: echo "::notice::Live smoke test skipped, MINDSPRING_BASE_URL or MINDSPRING_API_KEY is not set"
+      - name: Check credentials
+        run: |
+          if [ -z "$MINDSPRING_BASE_URL" ] && [ -z "$MINDSPRING_API_KEY" ]; then
+            echo "::notice::Live smoke test skipped, no credentials are configured"
+          elif [ -z "$MINDSPRING_BASE_URL" ] || [ -z "$MINDSPRING_API_KEY" ]; then
+            echo "::error::Set both MINDSPRING_BASE_URL and MINDSPRING_API_KEY, or neither"
+            exit 1
+          fi
 
       - name: Checkout
         if: env.MINDSPRING_BASE_URL != '' && env.MINDSPRING_API_KEY != ''

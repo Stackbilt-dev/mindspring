@@ -7,7 +7,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 ### Fixed
 
 - CI runs again. GitHub rejected `ci.yml` because a job-level `if` used the `secrets` context, so type-check and tests had not been running on pushes or pull requests.
-- The live v2 smoke test skips cleanly when its credentials are not configured.
+- The live v2 smoke test runs only on pushes to `main`. It skips when no credentials are configured and fails when only one of the two is set.
 
 ### Changed
 
