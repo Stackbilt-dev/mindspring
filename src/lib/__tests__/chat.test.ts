@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import wranglerToml from '../../../wrangler.toml?raw'
 import worker from '../../index'
+import { DEFAULT_CHAT_MODEL } from '../generate'
 import {
   MODEL_WITH_CHOICES,
   MODEL_WITH_RESPONSE,
@@ -52,6 +54,18 @@ describe('POST /api/chat', () => {
     expect(res.textCalls[0].model).toBe(MODEL_WITH_CHOICES)
   })
 
+  it('sends the last 8 messages, the question and a response limit', async () => {
+    const history = Array.from({ length: 10 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `m${n}` }))
+    const { textCalls } = await post('/api/chat', { question: 'And now?', history }, { vectors })
+    const { messages, max_tokens } = textCalls[0].input as { messages: Array<{ content: string }>; max_tokens: number }
+    expect(messages.slice(1).map((m) => m.content)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'And now?'])
+    expect(max_tokens).toBe(4096)
+  })
+
+  it('deploys with the same model the code falls back to', () => {
+    expect(wranglerToml).toContain(`CHAT_MODEL = "${DEFAULT_CHAT_MODEL}"`)
+  })
+
   it('uses CHAT_MODEL, and reads the older { response } reply', async () => {
     const res = await ask({ vars: { CHAT_MODEL: MODEL_WITH_RESPONSE } })
     expect(res.body.answer).toBe('An answer.')
@@ -71,6 +85,7 @@ describe('POST /api/chat', () => {
     ['5007: No such model x or task', 'model_retired'],
     ['3042: The model name is invalid', 'model_retired'],
     ['3036: You have used up your daily free allocation', 'ai_quota_exceeded'],
+    ['4006: you have used up your daily free allocation of 10,000 neurons', 'ai_quota_exceeded'],
     ['3040: Capacity temporarily exceeded, please try again.', 'ai_busy'],
     ['3007: Request timeout', 'ai_busy'],
     ['3008: Request was aborted', 'ai_busy'],
@@ -109,6 +124,7 @@ describe('POST /api/chat', () => {
 
   it.each([
     ['3036: You have used up your daily free allocation', 'ai_quota_exceeded'],
+    ['4006: you have used up your daily free allocation of 10,000 neurons', 'ai_quota_exceeded'],
     ['5028: The model was deprecated', 'model_retired'],
   ])('reports "%s" when the embedding call already fails', async (aiError, code) => {
     const res = await ask({ aiError })
