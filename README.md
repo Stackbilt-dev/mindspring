@@ -104,6 +104,8 @@ wrangler r2 bucket create mindspring-uploads
 
 # Vectorize index for semantic search
 wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
+# Lets notebook search look inside one notebook. Create it before adding notebook content.
+wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
 
 # Queue for async ingestion
 wrangler queues create mindspring-ingestion
@@ -181,7 +183,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 100), `threshold` (0-1). |
+| `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `code: "search_failed"` when search cannot run. |
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...]}`, or 502 with `{"error": "...", "code": "...", "sources": [...]}` if the chat model fails. |
 | `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |
@@ -206,6 +208,26 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke an API key by name. |
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
 | `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
+
+### Upgrading notebooks to v0.5
+
+Only needed if you already have notebook content. Notebook search now filters inside Vectorize, and content added before the filter's index existed is not searchable until it is written again.
+
+1. Before deploying, create the index:
+
+   ```bash
+   wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
+   ```
+
+2. Deploy, then call this with an `admin` key. Each call handles 20 chunks. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
+
+   ```bash
+   curl -X POST "$MINDSPRING_URL/api/admin/notebook-vectors/rewrite" \
+     -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+     -d '{"cursor": ""}'
+   ```
+
+`missing` lists chunks that Vectorize does not have. Add their source again to restore them. Conversation search does not need this step.
 
 ### System
 

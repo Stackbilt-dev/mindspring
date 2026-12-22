@@ -27,11 +27,12 @@ function openChat(replies) {
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn },
     },
     fetch: async (_url, init) => {
-      requests.push(JSON.parse(init.body))
+      requests.push(init.body && JSON.parse(init.body))
       const { status, body } = replies.shift()
       return { ok: status < 400, status, json: async () => body }
     },
     setTimeout: () => 0,
+    clearTimeout() {},
     console,
   })
   ready()
@@ -40,6 +41,13 @@ function openChat(replies) {
   return {
     requests,
     html: () => byId('app-main').innerHTML,
+    results: () => byId('search-results').innerHTML,
+    async search(query) {
+      window._msNavigate('search')
+      byId('search-input').value = query
+      byId('search-input').listeners.keydown({ key: 'Enter' })
+      await new Promise((resolve) => setImmediate(resolve))
+    },
     async ask(question) {
       byId('chat-input').value = question
       byId('chat-send').listeners.click()
@@ -50,6 +58,32 @@ function openChat(replies) {
 
 const sources = [{ id: 'c1', title: 'Garden plans', score: 0.8 }]
 const ok = (answer) => ({ status: 200, body: { answer, sources } })
+
+describe('search page', () => {
+  const found = (incomplete, results) => ({ status: 200, body: { results, incomplete } })
+  const garden = { id: 'c1', title: 'Garden plans', text: 'Tomatoes', score: 0.8 }
+
+  it('replaces earlier results with the error when a search fails', async () => {
+    const page = openChat([found(false, [garden]), { status: 502, body: { error: 'Search <failed>.' } }])
+    await page.search('garden')
+    expect(page.results()).toContain('Garden plans')
+    await page.search('boats')
+    expect(page.results()).not.toContain('Garden plans')
+    expect(page.results()).toContain('Search &lt;failed&gt;.')
+    expect(page.results()).not.toContain('No conversations matched')
+  })
+
+  it('says when results may be missing', async () => {
+    const page = openChat([found(true, [garden]), found(true, []), found(false, [])])
+    await page.search('garden')
+    expect(page.results()).toContain('may be missing')
+    await page.search('boats')
+    expect(page.results()).toContain('may be missing')
+    expect(page.results()).not.toContain('No conversations matched')
+    await page.search('trains')
+    expect(page.results()).toContain('No conversations matched')
+  })
+})
 
 describe('chat page', () => {
   it('renders an answer that has no reasoning block', async () => {

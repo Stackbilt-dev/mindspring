@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import {
+  emptySearchNote,
   getNotebook,
   getSource,
   listNotebooks,
@@ -139,19 +140,20 @@ notebooksV2Manage.post('/:notebookId/search', async (c) => {
 
   const queryVector = await generateQueryEmbedding(body.query, c.env)
   const store = new VectorStore(c.env)
-  const limit = Math.min(Math.max(body.limit ?? 10, 1), 50)
-  const threshold = body.threshold ?? 0
-
-  const results = await store.search(queryVector, limit, threshold, {
-    hydrateFullText: true,
-    notebookId,
-  })
+  const { results, matched } = await store.searchNotebooks(
+    queryVector,
+    [notebookId],
+    body.limit ?? 10,
+    body.threshold ?? 0
+  )
+  const note = matched === 0 ? await emptySearchNote(c.env, workspaceId, notebookId) : null
 
   return c.json({
     query: body.query,
     notebookId,
     count: results.length,
     results,
+    ...(note ? { note } : {}),
   })
 })
 

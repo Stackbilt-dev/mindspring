@@ -10,6 +10,7 @@
 #
 #   3. Create Vectorize index:
 #        wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
+#        wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
 #
 #   4. Create Queues:
 #        wrangler queues create mindspring-ingestion

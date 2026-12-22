@@ -1,4 +1,5 @@
 import type { Env } from './types'
+import { SearchFailedError } from './search-error'
 
 /**
  * Generate embeddings via Cloudflare Workers AI.
@@ -50,6 +51,10 @@ export async function generateQueryEmbedding(
   query: string,
   env: Env
 ): Promise<number[]> {
-  const [embedding] = await generateEmbeddings([query], env)
-  return embedding
+  try {
+    const [embedding] = await generateEmbeddings([query], env)
+    return embedding
+  } catch (err) {
+    throw new SearchFailedError(err)
+  }
 }

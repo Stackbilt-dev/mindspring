@@ -181,6 +181,50 @@ export async function getNotebook(
   return row ?? null
 }
 
+export async function notebookExists(
+  env: Env,
+  workspaceId: string,
+  notebookId: string
+): Promise<boolean> {
+  const row = await requireDb(env)
+    .prepare('SELECT id FROM notebooks WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL')
+    .bind(workspaceId, notebookId)
+    .first<{ id: string }>()
+  return row !== null
+}
+
+export const NOT_SEARCHABLE_YET =
+  'This content is stored but not searchable yet. New content can take a few minutes. Content added before v0.5 needs the notebook upgrade steps in the README.'
+
+/**
+ * Why a notebook search with no hits at any score came back empty: a note when
+ * stored chunks are not searchable, or null when there are no chunks.
+ */
+export async function emptySearchNote(
+  env: Env,
+  workspaceId: string,
+  notebookId?: string
+): Promise<string | null> {
+  const row = await requireDb(env)
+    .prepare(
+      `SELECT COUNT(*) AS chunk_count
+       FROM chunks c JOIN notebooks n ON n.id = c.notebook_id
+       WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND n.id = COALESCE(?, n.id)`
+    )
+    .bind(workspaceId, notebookId ?? null)
+    .first<{ chunk_count: number }>()
+  return row && row.chunk_count > 0 ? NOT_SEARCHABLE_YET : null
+}
+
+/** One page of notebook chunk IDs in ID order, for work that must be resumable. */
+export async function listChunkIds(env: Env, after: string, limit: number): Promise<string[]> {
+  const rows = await requireDb(env)
+    .prepare('SELECT c.id FROM chunks c WHERE c.id > ? ORDER BY c.id LIMIT ?')
+    .bind(after, limit)
+    .all<{ id: string }>()
+  return rows.results.map((row) => row.id)
+}
+
 export async function patchNotebook(
   env: Env,
   workspaceId: string,

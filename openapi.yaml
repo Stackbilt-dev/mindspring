@@ -139,7 +139,8 @@ paths:
             type: integer
             default: 10
             minimum: 1
-            maximum: 100
+            maximum: 50
+          description: Larger values are treated as 50, the most Vectorize returns with metadata.
         - name: threshold
           in: query
           description: Minimum similarity score
@@ -151,12 +152,12 @@ paths:
             maximum: 1
       responses:
         '200':
-          description: Search results ranked by semantic similarity
+          description: Conversations ranked by semantic similarity. Notebook chunks are left out.
           content:
             application/json:
               schema:
                 type: object
-                required: [query, count, results]
+                required: [query, count, results, incomplete]
                 properties:
                   query:
                     type: string
@@ -166,12 +167,16 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/SearchResult'
+                  incomplete:
+                    $ref: '#/components/schemas/SearchIncomplete'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
 
   /api/conversations:
     get:
@@ -614,6 +619,47 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/admin/notebook-vectors/rewrite:
+    post:
+      summary: Make older notebook chunks searchable
+      description: |
+        Writes notebook vectors again, unchanged, so that a metadata index
+        created after them covers them. Handles 20 chunks per call. Send
+        `next_cursor` back until it is null. Repeating a call is harmless.
+      operationId: rewriteNotebookVectors
+      tags: [admin]
+      x-auth-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+      responses:
+        '200':
+          description: One page rewritten
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rewritten, missing, next_cursor]
+                properties:
+                  rewritten:
+                    type: integer
+                  missing:
+                    type: array
+                    description: Chunk IDs that Vectorize does not have
+                    items:
+                      type: string
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /api/telemetry:
     get:
       summary: Query flow logs
@@ -739,6 +785,15 @@ paths:
       responses:
         '200':
           description: Workspace-scoped search results with notebook attribution
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/SearchNote'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
     post:
       summary: Create notebook
       operationId: createNotebookV2
@@ -914,8 +969,17 @@ paths:
       responses:
         '200':
           description: Notebook scoped search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/SearchNote'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/chunks:
     get:
@@ -1347,6 +1411,16 @@ components:
         detail:
           type: string
 
+    SearchIncomplete:
+      type: boolean
+      description: |
+        True when notebook content filled the 50 closest matches, so matching
+        conversations further down may be missing.
+    SearchNote:
+      type: string
+      description: |
+        Present when nothing was found because the stored content is not
+        searchable yet, rather than because nothing matched.
     ChatSources:
       type: array
       items:
@@ -1383,6 +1457,19 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    SearchFailed:
+      description: Search could not run. This is not the same as finding nothing.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error:
+                type: string
+              code:
+                type: string
+                enum: [search_failed]
     RateLimited:
       description: Rate limit exceeded
       headers:
@@ -1423,6 +1510,8 @@ tags:
     description: Upload conversation exports and track ingestion
   - name: auth
     description: API key management (admin only)
+  - name: admin
+    description: Maintenance (admin only)
   - name: telemetry
     description: Structured flow logs (admin only)
   - name: system

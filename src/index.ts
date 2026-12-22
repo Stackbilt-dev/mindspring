@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { HTTPException } from 'hono/http-exception'
 import type { Env, AppVariables, IngestionMessage } from './lib/types'
+import { SearchFailedError } from './lib/search-error'
 import { requireAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
 import { rateLimit } from './lib/rate-limit'
@@ -8,6 +10,7 @@ import { validateBodySize, validateUpload, validateSearchParams } from './lib/va
 import { upload } from './routes/upload'
 import { search } from './routes/search'
 import { conversations } from './routes/conversations'
+import { admin } from './routes/admin'
 import { stats } from './routes/stats'
 import { auth } from './routes/auth'
 import { telemetry } from './routes/telemetry'
@@ -18,6 +21,15 @@ import { workspacesV2 } from './routes/workspaces-v2'
 import { handleIngestion } from './queue'
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
+
+app.onError((err, c) => {
+  console.error(err)
+  if (err instanceof SearchFailedError) {
+    return c.json({ error: err.message, code: err.code }, 502)
+  }
+  if (err instanceof HTTPException) return err.getResponse()
+  return c.text('Internal Server Error', 500)
+})
 
 // --- Global middleware ---
 
@@ -40,6 +52,10 @@ app.use('/api/*', async (c, next) => {
 
 // --- Auth management: admin only ---
 app.route('/api/auth', auth)
+
+// --- Maintenance: admin only ---
+app.use('/api/admin/*', requireAuth('admin'))
+app.route('/api/admin', admin)
 
 // --- Telemetry query: admin only ---
 app.use('/api/telemetry', requireAuth('admin'))

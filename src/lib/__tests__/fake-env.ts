@@ -21,14 +21,20 @@ export interface FakeVector {
   id: string
   score: number
   metadata: Record<string, unknown>
+  /** Upserted before the metadata index was created, so no filter matches it. */
+  notInMetadataIndex?: boolean
 }
+
+type Row = Record<string, unknown>
 
 export interface FakeEnvOptions {
   vectors?: FakeVector[]
+  vectorizeDown?: boolean
+  embeddingsDown?: boolean
   /** Replaces the text model's reply, or throws from it. */
   textModel?: (model: string, input: Record<string, unknown>) => unknown
-  /** Rows every D1 `.all()` returns. */
-  rows?: Array<Record<string, unknown>>
+  /** What D1 returns, for every query or per query. */
+  rows?: Row[] | ((sql: string, params: unknown[]) => Row[])
   vars?: Partial<Env>
 }
 
@@ -39,9 +45,27 @@ export interface FakeEnv {
 }
 
 export const READ_KEY = 'ms_test_read'
+export const INGEST_KEY = 'ms_test_ingest'
+export const ADMIN_KEY = 'ms_test_admin'
+
+/** https://developers.cloudflare.com/vectorize/reference/metadata-filtering/ */
+function matchesFilter(vector: FakeVector, filter?: VectorizeVectorMetadataFilter): boolean {
+  if (!filter) return true
+  if (JSON.stringify(filter).length >= 2048) throw new Error('VECTOR_QUERY_ERROR: filter too large')
+  if (vector.notInMetadataIndex) return false
+  return Object.entries(filter).every(([key, condition]) => {
+    const allowed = (condition as { $in?: unknown[] }).$in ?? [condition]
+    return allowed.includes(vector.metadata[key])
+  })
+}
 
 export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
-  const kv = new Map<string, string>([[`apikey:${READ_KEY}`, keyRecord('read')]])
+  const vectors = [...(options.vectors ?? [])]
+  const kv = new Map<string, string>([
+    [`apikey:${READ_KEY}`, keyRecord('read')],
+    [`apikey:${INGEST_KEY}`, keyRecord('ingest')],
+    [`apikey:${ADMIN_KEY}`, keyRecord('admin')],
+  ])
   const textCalls: FakeEnv['textCalls'] = []
 
   const env = {
@@ -49,10 +73,15 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       get: async (key: string) => kv.get(key) ?? null,
       put: async (key: string, value: string) => void kv.set(key, value),
       delete: async (key: string) => void kv.delete(key),
+      list: async ({ prefix }: KVNamespaceListOptions) => ({
+        keys: [...kv.keys()].filter((name) => name.startsWith(prefix ?? '')).map((name) => ({ name })),
+        list_complete: true,
+      }),
     },
     AI: {
       run: async (model: string, input: Record<string, unknown>) => {
         if (model === EMBEDDING_MODEL) {
+          if (options.embeddingsDown) throw new Error('3040: internal detail')
           return { data: (input.text as string[]).map(() => new Array(1024).fill(0.1)) }
         }
         textCalls.push({ model, input })
@@ -66,22 +95,43 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       },
     },
     VECTORIZE: {
-      query: async (_vector: number[], query: { topK?: number; returnMetadata?: string }) => {
+      query: async (_vector: number[], query: VectorizeQueryOptions) => {
+        if (options.vectorizeDown) throw new Error('VECTOR_QUERY_ERROR: internal detail')
         const topK = query.topK ?? 5
         const max = query.returnMetadata === 'all' ? MAX_TOP_K_WITH_METADATA : MAX_TOP_K
+        if (!Number.isInteger(topK) || topK < 1) throw new Error(`VECTOR_QUERY_ERROR: topK ${topK}`)
         if (topK > max) throw new Error(`VECTOR_QUERY_ERROR: topK ${topK} exceeds ${max}`)
-        const matches = [...(options.vectors ?? [])]
+        const matches = vectors
+          .filter((vector) => matchesFilter(vector, query.filter))
           .sort((a, b) => b.score - a.score)
           .slice(0, topK)
         return { matches, count: matches.length }
       },
+      getByIds: async (ids: string[]) =>
+        vectors
+          .filter((v) => ids.includes(v.id))
+          .map(({ id, metadata }) => ({ id, metadata, values: [0.1] })),
+      // A rewritten vector enters the metadata indexes that exist by then.
+      upsert: async (items: Array<{ id: string; metadata: Record<string, unknown> }>) => {
+        for (const { id, metadata } of items) {
+          const known = vectors.find((v) => v.id === id)
+          if (known) Object.assign(known, { metadata, notInMetadataIndex: false })
+          else vectors.push({ id, metadata, score: 0.5 })
+        }
+      },
     },
     DB: {
-      prepare: () => {
+      prepare: (sql: string) => {
+        let params: unknown[] = []
+        const rows = () =>
+          typeof options.rows === 'function' ? options.rows(sql, params) : (options.rows ?? [])
         const statement = {
-          bind: () => statement,
-          all: async () => ({ results: options.rows ?? [] }),
-          first: async () => options.rows?.[0] ?? null,
+          bind: (...values: unknown[]) => {
+            params = values
+            return statement
+          },
+          all: async () => ({ results: rows() }),
+          first: async () => rows()[0] ?? null,
           run: async () => ({ success: true }),
         }
         return statement

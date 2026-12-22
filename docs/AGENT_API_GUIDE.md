@@ -96,6 +96,8 @@ curl -sS -X POST "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/noteb
   -d '{"query":"What are recurring ingestion themes?","limit":10,"threshold":0.0}'
 ```
 
+An empty result with a `note` means the content is stored but not searchable yet. Without a `note`, nothing matched. A 502 with `code: "search_failed"` means the search did not run. `limit` is at most 50.
+
 ### 6) Notebook-scoped chat
 
 ```bash

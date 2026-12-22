@@ -14,12 +14,12 @@ search.get('/', async (c) => {
     return c.json({ error: 'Query parameter "q" is required' }, 400)
   }
 
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '10'), 100)
+  const limit = parseInt(c.req.query('limit') ?? '10')
   const threshold = parseFloat(c.req.query('threshold') ?? '0.3')
 
   const store = new VectorStore(c.env)
   const queryVector = await generateQueryEmbedding(query, c.env)
-  const results = await store.search(queryVector, limit, threshold, {
+  const { results, incomplete } = await store.searchConversations(queryVector, limit, threshold, {
     hydrateFullText: false,
   })
 
@@ -27,6 +27,7 @@ search.get('/', async (c) => {
     query,
     count: results.length,
     results,
+    incomplete,
   })
 })
 

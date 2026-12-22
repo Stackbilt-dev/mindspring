@@ -92,12 +92,19 @@
   // ── Search Page ─────────────────────────────
 
   function renderSearchResults() {
+    if (searchResults._error) {
+      return `<div class="empty-state"><p>Search did not run.</p><p class="hint">${escapeHTML(searchResults._error)}</p></div>`;
+    }
+    const incomplete = searchResults._incomplete
+      ? '<p class="hint">Notebook content took up part of this search, so some matching conversations may be missing. Try a more specific search.</p>'
+      : '';
     if (searchResults.length > 0) {
       return `<div class="search-meta">
            <span class="search-count"><strong>${searchResults.length}</strong> conversations found</span>
-         </div>
+         </div>${incomplete}
          <div class="results-list">${searchResults.map(renderResultCard).join('')}</div>`;
     }
+    if (incomplete) return `<div class="empty-state">${incomplete}</div>`;
     if (searchResults._searched) {
       return `<div class="empty-state"><p>No conversations matched your query.</p><p class="hint">Try different keywords or lower the similarity threshold.</p></div>`;
     }
@@ -181,11 +188,13 @@
       const data = await api(`/api/search?q=${encodeURIComponent(query)}&limit=20&threshold=0.2`);
       searchResults = data.results;
       searchResults._searched = true;
-      searchResults._query = query;
-      render();
+      searchResults._incomplete = data.incomplete;
     } catch (err) {
-      toast(err.message, 'error');
+      searchResults = []; // Results of an earlier query must not look like matches
+      searchResults._error = err.message;
     }
+    searchResults._query = query;
+    render();
   }
 
   async function openConversation(id) {
@@ -406,8 +415,9 @@
       container.querySelectorAll('.result-card').forEach(card => {
         card.addEventListener('click', () => openConversation(card.dataset.id));
       });
-    } catch {
-      document.getElementById('similar-list').innerHTML = '';
+    } catch (err) {
+      const container = document.getElementById('similar-list');
+      if (container) container.innerHTML = `<div class="empty-state"><p>Could not load similar conversations.</p><p class="hint">${escapeHTML(err.message)}</p></div>`;
     }
   }
 

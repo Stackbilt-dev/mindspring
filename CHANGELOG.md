@@ -4,8 +4,18 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Upgrade steps
+
+- If you have notebook content, create the `notebook_id` metadata index and run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat find nothing in older content.
+
 ### Fixed
 
+- Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
+- Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
+- Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
+- When search cannot run, every search and chat endpoint returns 502 with `code: "search_failed"`. The search page shows the error instead of leaving earlier results on screen.
+- Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches.
+- Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - Chat works again. It used a model that Cloudflare retired on 2026-11-20.
 - When the chat model fails or returns nothing, `/api/chat` returns 502 with the reason, a `code` and the search results, and the chat page shows both. Notebook chat adds an `error` field and gives the real reason instead of "temporarily unavailable".
 - The chat page sends earlier answers with a follow-up question. It had been sending only the questions.
