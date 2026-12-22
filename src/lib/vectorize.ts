@@ -136,7 +136,8 @@ export class VectorStore {
   }
 
   /**
-   * Semantic search inside the given notebooks, scoped by Vectorize itself.
+   * Semantic search inside the given notebooks. Vectorize applies the filter, and
+   * each hit is checked again so that no other notebook's content can get out.
    *
    * Needs a metadata index on `notebook_id`. Vectors written before that index
    * existed never match, so `matched` (hits at any score) lets callers tell
@@ -149,6 +150,7 @@ export class VectorStore {
     scoreThreshold: number
   ): Promise<{ results: NotebookSearchResult[]; matched: number }> {
     const topK = clampLimit(limit)
+    const allowed = new Set(notebookIds)
     const batches: string[][] = []
     for (let i = 0; i < notebookIds.length; i += NOTEBOOKS_PER_FILTER) {
       batches.push(notebookIds.slice(i, i + NOTEBOOKS_PER_FILTER))
@@ -158,7 +160,9 @@ export class VectorStore {
       await Promise.all(
         batches.map((ids) => this.query(queryVector, topK, { notebook_id: { $in: ids } }))
       )
-    ).flat()
+    )
+      .flat()
+      .filter((m) => allowed.has(metadataOf(m)?.notebook_id ?? ''))
     const found = matches
       .filter((m) => m.score >= scoreThreshold)
       .sort((a, b) => b.score - a.score)

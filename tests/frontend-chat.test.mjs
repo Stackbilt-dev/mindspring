@@ -11,7 +11,7 @@ function openChat(replies) {
     innerHTML: '', value: '', style: {}, dataset: {}, listeners: {},
     classList: { toggle() {}, add() {}, remove() {} },
     addEventListener(type, fn) { this.listeners[type] = fn },
-    appendChild() {}, focus() {}, remove() {},
+    appendChild() {}, focus() {}, remove() {}, querySelectorAll: () => [],
   })
   const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id)
   const requests = []
@@ -29,7 +29,7 @@ function openChat(replies) {
     },
     fetch: async (_url, init) => {
       requests.push(typeof init.body === 'string' && JSON.parse(init.body))
-      const { status, body } = replies.shift()
+      const { status, body } = await replies.shift()
       return { ok: status < 400, status, json: async () => body }
     },
     setTimeout: (fn) => timers.push(fn),
@@ -88,6 +88,18 @@ describe('search page', () => {
     expect(page.results()).not.toContain('Garden plans')
     expect(page.results()).toContain('Search &lt;failed&gt;.')
     expect(page.results()).not.toContain('No conversations matched')
+  })
+
+  it('ignores a slow reply to an earlier search', async () => {
+    let fail
+    const slow = new Promise((resolve) => { fail = () => resolve({ status: 502, body: { error: 'Old failure' } }) })
+    const page = openChat([slow, found(false, [garden])])
+    await page.search('boats')
+    await page.search('garden')
+    fail()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(page.results()).toContain('Garden plans')
+    expect(page.results()).not.toContain('Old failure')
   })
 
   it('says when results may be missing', async () => {
@@ -185,5 +197,7 @@ describe('similar conversations', () => {
     expect(failed).toContain('Search &lt;failed&gt;.')
     const incomplete = await openChat([{ status: 200, body: { results: [], incomplete: true } }]).similar()
     expect(incomplete).toContain('may be missing')
+    const some = await openChat([{ status: 200, body: { results: [{ id: 'c2', title: 'B', text: '', score: 0.5 }], incomplete: true } }]).similar()
+    expect(some).toContain('may be missing')
   })
 })

@@ -173,7 +173,10 @@
     bindResultCardClicks();
   }
 
+  let latestSearch = 0;
+
   async function doSearch(query) {
+    const thisSearch = ++latestSearch; // A slow reply must not replace a newer one
     if (!query.trim()) {
       searchResults = [];
       searchResults._query = '';
@@ -185,10 +188,12 @@
 
     try {
       const data = await api(`/api/search?q=${encodeURIComponent(query)}&limit=20&threshold=0.2`);
+      if (thisSearch !== latestSearch) return;
       searchResults = data.results;
       searchResults._searched = true;
       searchResults._incomplete = data.incomplete;
     } catch (err) {
+      if (thisSearch !== latestSearch) return;
       searchResults = []; // Results of an earlier query must not look like matches
       searchResults._error = err.message;
     }
