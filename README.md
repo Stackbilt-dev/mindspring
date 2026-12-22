@@ -185,7 +185,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 |--------|------|-------|-------------|
 | `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `error` and `code` when search cannot run. |
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
-| `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. A page can be short or empty; continue until `next_cursor` is absent. |
+| `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. A page can be short or empty; continue until `next_cursor` is null. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |
 | `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). |
 

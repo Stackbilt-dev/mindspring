@@ -104,6 +104,15 @@ describe('conversation search', () => {
     expect(failed).toMatchObject({ status: 502, body: { incomplete: true } })
   })
 
+  it.each(['abc', '-5', '0', ''])('answers limit=%j with 400 instead of an empty result', async (limit) => {
+    const kv = { 'conv:c0': JSON.stringify({ id: 'c0', title: 'Chat 0', text: 'text' }) }
+    const call = client({ vectors: many(9, (n) => conversation(n, 0.9)), kv })
+    for (const path of ['/api/search?q=x&', '/api/conversations?', '/api/conversations/c0/similar?']) {
+      expect((await call(`${path}limit=${limit}`)).status).toBe(400)
+      expect((await call(`${path}limit=${limit}`, undefined, 'ms_unknown')).status).toBe(401)
+    }
+  })
+
   it('does not call a small library or a full page of results incomplete', async () => {
     const small = await client({ vectors: [chunk(1, 0.9), conversation(1, 0.8)] })('/api/search?q=x')
     expect(small.body).toMatchObject({ count: 1, incomplete: false })
