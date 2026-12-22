@@ -5,29 +5,36 @@ import { describe, expect, it } from 'vitest'
 const source = readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8')
 
 /** Runs the real frontend/app.js against a minimal DOM and a scripted fetch. */
-function openChat(replies) {
+function openChat(replies, hash = '') {
   const elements = new Map()
-  const element = () => ({
-    innerHTML: '', value: '', style: {}, dataset: {}, listeners: {},
+  const element = (id) => ({
+    scrollIntoView: () => scrolled.push(id), innerHTML: '', value: '', style: {}, dataset: {}, listeners: {},
     classList: { toggle() {}, add() {}, remove() {} },
     addEventListener(type, fn) { this.listeners[type] = fn },
     appendChild() {}, focus() {}, remove() {}, querySelectorAll: () => [],
   })
-  const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id)
+  const byId = (id) => elements.get(id) ?? elements.set(id, element(id)).get(id)
   const requests = []
   const timers = []
-  const window = {}
+  const listeners = {}
+  const window = { addEventListener: (type, fn) => { listeners[type] = fn } }
+  const location = { hash, pathname: '/', search: '' }
+  const urls = []
+  const scrolled = []
   let ready
 
   vm.runInNewContext(source, {
     window,
+    location,
+    history: { replaceState: () => { location.hash = '' } },
     localStorage: { getItem: (key) => (key === 'ms_api_key' ? 'k' : ''), setItem() {} },
     document: {
       getElementById: byId, querySelectorAll: () => [], querySelector: () => element(),
       createElement: element, body: element(),
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn },
     },
-    fetch: async (_url, init) => {
+    fetch: async (url, init) => {
+      urls.push(url)
       requests.push(typeof init.body === 'string' && JSON.parse(init.body))
       const { status, body } = await replies.shift()
       return { ok: status < 400, status, json: async () => body }
@@ -37,15 +44,25 @@ function openChat(replies) {
     console,
   })
   ready()
-  window._msNavigate('chat')
+  if (!hash) window._msNavigate('chat')
 
   return {
     requests,
+    urls,
+    scrolled,
+    location,
+    /** Follows a link in the page. */
+    async follow(link) {
+      location.hash = link
+      listeners.hashchange()
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    go: (page) => window._msNavigate(page),
     html: () => byId('app-main').innerHTML,
     results: () => byId('search-results').innerHTML,
     /** Opens a conversation and returns its "similar" list. */
     async similar() {
-      window._msNavigate('detail', { id: 'c1', title: 'T', text: 'x' })
+      window._msNavigate('detail', { id: 'c1', title: 'T', messages: [] })
       await new Promise((resolve) => setImmediate(resolve))
       return byId('similar-list').innerHTML
     },
@@ -140,8 +157,64 @@ describe('upload page', () => {
 describe('conversation page', () => {
   it('shows tool output as its own message', () => {
     const page = openChat([])
-    page.open({ title: 'T', text: 'Title: T\n\nassistant: print(1)\ntool: 1\nTool: hammer' })
+    const message = (role, position, text) => ({ role, position, text })
+    page.open({ title: 'T', messages: [message('assistant', 0, 'print(1)'), message('tool', 1, '1\nTool: hammer')] })
     expect(page.html().match(/message-role">\w+/g)).toEqual(['message-role">assistant', 'message-role">tool'])
+  })
+})
+
+describe('links to messages', () => {
+  const messages = [0, 1, 2].map((position) => ({ position, role: 'user', text: `<b>${position}` }))
+  const reply = (id) => ({ status: 200, body: { id, title: id, messages } })
+  const none = { status: 200, body: { results: [] } }
+
+  it('opens a shared link at its message', async () => {
+    const page = openChat([reply('a/b'), none], '#/conversation/a%2Fb/2')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(page.urls[0]).toMatch(/\/api\/conversations\/a%2Fb$/)
+    expect(page.scrolled).toEqual(['message-2'])
+    expect(page.html()).toMatch(/id="message-2" class="message-block user linked"/)
+    expect(page.html()).toContain('&lt;b&gt;2')
+  })
+
+  it('links results and chat sources to the message, and shows keyword matches without a percentage', async () => {
+    const hit = { id: 'a"b', title: 'T', text: 'x', score: null, position: 4 }
+    const page = openChat([{ status: 200, body: { results: [hit] } }, { status: 200, body: { answer: 'A', sources: [hit] } }])
+    await page.search('x')
+    expect(page.results()).toContain('data-link="#/conversation/a%22b/4"')
+    expect(page.results()).toContain('keyword')
+    expect(page.results()).not.toMatch(/NaN|null|0%/)
+    page.go('chat')
+    await page.ask('x')
+    expect(page.html()).toContain('href="#/conversation/a%22b/4"')
+  })
+
+  it('goes back to search, and can open the same link again', async () => {
+    const page = openChat([reply('c1'), none, reply('c1'), none])
+    await page.follow('#/conversation/c1/1')
+    expect(page.html()).toContain('message-1')
+    page.go('search')
+    expect(page.location.hash).toBe('')
+    await page.follow('#/conversation/c1/1')
+    expect(page.html()).toContain('message-1')
+    await page.follow('')
+    expect(page.html()).toContain('search-input')
+  })
+
+  it('does not open a slow conversation after the user moved on', async () => {
+    let arrive
+    const page = openChat([new Promise((resolve) => { arrive = () => resolve(reply('c1')) })])
+    await page.follow('#/conversation/c1/1')
+    page.go('upload')
+    arrive()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(page.html()).not.toContain('message-1')
+  })
+
+  it('says when a link is not valid', async () => {
+    const page = openChat([])
+    await page.follow('#/conversation/%E0%A4%A/1')
+    expect(page.urls).toEqual([])
   })
 })
 

@@ -40,6 +40,10 @@ const PREVIEW_CHARS = 300
 
 /** Vector IDs may be 64 bytes long: 32 characters, a colon and a number. */
 export const vectorId = ({ conversation_key, n }: ChunkRef) => `${conversation_key}:${n}`
+export function parseVectorId(id: string): ChunkRef {
+  const [conversation_key, n] = id.split(':')
+  return { conversation_key, n: Number(n) }
+}
 export const conversationKey = async (id: string) => (await sha256Hex(id)).slice(0, 32)
 
 const KEYS = 'IN (SELECT value FROM json_each(?))'

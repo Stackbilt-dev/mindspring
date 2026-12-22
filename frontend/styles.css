@@ -461,6 +461,8 @@ input, button, textarea { font-family: inherit; font-size: inherit; }
   border-left: 3px solid var(--purple);
 }
 
+.message-block.linked { outline: 1px solid var(--cyan); }
+
 .message-role {
   font-family: var(--font-mono);
   font-size: 0.7rem;

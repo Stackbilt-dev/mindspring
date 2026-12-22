@@ -2,13 +2,13 @@ import type {
   Env,
   ConversationMetadata,
   ConversationRecord,
-  ConversationSummaryRecord,
   SearchResult,
 } from './types'
 import { SearchFailedError } from './search-error'
 
 /**
- * Cloudflare Vectorize client — wraps the VECTORIZE binding.
+ * Notebook chunks: vectors in the VECTORIZE index, text in KV. Conversations are
+ * in D1 and CONVERSATION_INDEX (conversation-search.ts).
  *
  * Vectorize has a 10KB metadata limit per vector. Conversation text
  * can be much larger, so we split storage:
@@ -49,7 +49,7 @@ export class VectorStore {
   }
 
   /**
-   * Upsert conversations: store vectors in Vectorize, full text in KV.
+   * Upsert chunks: store vectors in Vectorize, full text in KV.
    */
   async upsert(
     items: Array<{
@@ -64,20 +64,6 @@ export class VectorStore {
     await Promise.all(
       items.map((item) =>
         this.kv.put(`conv:${item.id}`, JSON.stringify(item.record))
-      )
-    )
-    await Promise.all(
-      items.map((item) =>
-        this.kv.put(
-          `convmeta:${item.id}`,
-          JSON.stringify({
-            id: item.record.id,
-            title: item.record.title,
-            text_preview: item.record.text.slice(0, TEXT_PREVIEW_LENGTH),
-            create_time: item.record.create_time,
-            source: item.record.source,
-          } satisfies ConversationSummaryRecord)
-        )
       )
     )
 
@@ -105,34 +91,6 @@ export class VectorStore {
     }))
 
     await this.vectorize.upsert(vectors)
-  }
-
-  /**
-   * Semantic search across conversations, leaving out notebook chunks.
-   *
-   * Notebook chunks share the index and are dropped after the query: filtering
-   * inside Vectorize would hide every conversation stored before the filter's
-   * metadata index existed. `incomplete` is true when the dropped chunks took
-   * places that further matching conversations could have had.
-   */
-  async searchConversations(
-    queryVector: number[],
-    limit: number,
-    scoreThreshold: number,
-    options: { hydrateFullText?: boolean } = {}
-  ): Promise<{ results: SearchResult[]; incomplete: boolean }> {
-    const wanted = clampLimit(limit)
-    const matches = await this.query(queryVector, MAX_SEARCH_LIMIT)
-    const found = matches
-      .filter((m) => !metadataOf(m)?.notebook_id && m.score >= scoreThreshold)
-      .slice(0, wanted)
-    const lowestScore = matches[matches.length - 1]?.score ?? 0
-    const incomplete =
-      found.length < wanted &&
-      matches.length === MAX_SEARCH_LIMIT &&
-      lowestScore >= scoreThreshold
-
-    return { results: await this.toResults(found, options.hydrateFullText ?? true), incomplete }
   }
 
   /**
@@ -168,7 +126,7 @@ export class VectorStore {
       .sort((a, b) => b.score - a.score)
       .slice(0, topK)
 
-    return { results: await this.toResults(found, true), matched: matches.length }
+    return { results: await this.toResults(found), matched: matches.length }
   }
 
   /**
@@ -206,14 +164,13 @@ export class VectorStore {
   }
 
   private toResults(
-    matches: VectorizeMatch[],
-    hydrateFullText: boolean
+    matches: VectorizeMatch[]
   ): Promise<NotebookSearchResult[]> {
     return Promise.all(
       matches.map(async (match) => {
         const meta = metadataOf(match)
         const id = meta?.id ?? match.id
-        const full = hydrateFullText ? await this.getById(id) : null
+        const full = await this.getById(id)
         return {
           id,
           title: full?.title ?? meta?.title ?? 'Untitled',
@@ -228,75 +185,12 @@ export class VectorStore {
   }
 
   /**
-   * Get a single conversation by ID from KV.
+   * Get a single chunk by ID from KV.
    */
   async getById(id: string): Promise<ConversationRecord | null> {
     const raw = await this.kv.get(`conv:${id}`)
     return raw ? JSON.parse(raw) : null
   }
 
-  /**
-   * List conversations from KV (paginated via cursor). Notebook chunks share
-   * the prefix and are left out, so a page can hold fewer than `limit` items.
-   */
-  async list(
-    limit: number = 20,
-    cursor?: string
-  ): Promise<{
-    conversations: ConversationSummaryRecord[]
-    cursor: string | null
-  }> {
-    let list = await this.kv.list({
-      prefix: 'convmeta:',
-      limit,
-      cursor,
-    })
 
-    // Backward compatibility: older deployments only have conv:* keys.
-    if (!cursor && list.keys.length === 0) {
-      list = await this.kv.list({
-        prefix: 'conv:',
-        limit,
-      })
-    }
-
-    const conversations = await Promise.all(
-      list.keys.map(async (key) => {
-        const raw = await this.kv.get(key.name)
-        if (!raw) return null
-
-        if (key.name.startsWith('convmeta:')) {
-          return JSON.parse(raw) as ConversationSummaryRecord
-        }
-
-        const record = JSON.parse(raw) as ConversationRecord
-        return {
-          id: record.id,
-          title: record.title,
-          text_preview: record.text.slice(0, TEXT_PREVIEW_LENGTH),
-          create_time: record.create_time,
-          source: record.source,
-        } satisfies ConversationSummaryRecord
-      })
-    )
-
-    return {
-      conversations: conversations.filter(
-        (value): value is ConversationSummaryRecord =>
-          value !== null && value.source !== 'doc'
-      ),
-      cursor: list.list_complete ? null : list.cursor,
-    }
-  }
-
-  /**
-   * Get index info (Vectorize doesn't expose detailed stats,
-   * so we return what's available).
-   */
-  async getStats(): Promise<{
-    description: VectorizeIndexDetails
-  }> {
-    const info = await this.vectorize.describe()
-    return { description: info }
-  }
 }

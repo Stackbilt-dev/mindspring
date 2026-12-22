@@ -26,7 +26,7 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 app.onError((err, c) => {
   console.error(err)
   // Log events drop an error's `cause`, so write it out.
-  if (err instanceof SearchFailedError) console.error(`Vectorize error: ${String(err.cause)}`)
+  if (err instanceof SearchFailedError) console.error(`Search error: ${String(err.cause)}`)
   if (err instanceof SearchFailedError || err instanceof AiModelError) {
     return c.json({ error: err.message, code: err.code }, 502)
   }

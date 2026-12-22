@@ -28,7 +28,8 @@ interface ConversationContext {
   id: string
   title: string
   text: string
-  score: number
+  /** Null when only keywords matched. */
+  score: number | null
 }
 
 /** Shown in place of a generated answer: the reason, then the retrieved text. */
@@ -62,7 +63,8 @@ function buildSystemPrompt(contexts: ConversationContext[]): string {
   let totalChars = 0
 
   for (const ctx of contexts) {
-    const entry = `\n---\n[${ctx.title}] (relevance: ${Math.round(ctx.score * 100)}%)\n${ctx.text}`
+    const relevance = ctx.score === null ? 'keyword match' : `relevance: ${Math.round(ctx.score * 100)}%`
+    const entry = `\n---\n[${ctx.title}] (${relevance})\n${ctx.text}`
     if (totalChars + entry.length > MAX_CONTEXT_CHARS) {
       // Truncate this entry to fit
       const remaining = MAX_CONTEXT_CHARS - totalChars
@@ -75,7 +77,7 @@ function buildSystemPrompt(contexts: ConversationContext[]): string {
     totalChars += entry.length
   }
 
-  return `You are MindSpring, an insight engine that analyzes a user's AI conversation history. You have access to relevant conversations retrieved by semantic search.
+  return `You are MindSpring, an insight engine that analyzes a user's AI conversation history. You have access to relevant conversations retrieved by search.
 
 Your role:
 - Synthesize insights ACROSS multiple conversations, not just summarize one

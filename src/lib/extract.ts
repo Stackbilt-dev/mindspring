@@ -104,7 +104,13 @@ export function extractConversation(item: unknown): ExtractedConversation | null
 }
 
 /** The whole conversation as text: title, then one block per message. */
-export function conversationText({ title, messages }: ExtractedConversation): string {
+export function conversationText({
+  title,
+  messages,
+}: {
+  title: string
+  messages: Array<{ role: string; text: string }>
+}): string {
   return `Title: ${title}\n\n${messages.map((m) => `${m.role}: ${m.text}`).join('\n')}`
 }
 

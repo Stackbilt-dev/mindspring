@@ -43,19 +43,46 @@
   let currentPage = 'search';
   let searchResults = [];
   let currentConversation = null;
-  const INCOMPLETE_HINT = '<p class="hint">Notebook content took up part of this search, so some matching conversations may be missing. Try a more specific search.</p>';
+  const INCOMPLETE_HINT = '<p class="hint">Some matching conversations may be missing. Try a more specific search.</p>';
   let uploadStatus = null;
   let chatHistory = [];
   let chatLoading = false;
 
   // ── Router ──────────────────────────────────
 
+  const LINK = /^#\/conversation\/([^/]+)(?:\/(\d+))?$/;
+
+  let latestOpen = 0;
+
   function navigate(page, data) {
     currentPage = page;
+    latestOpen++; // A conversation still loading must not replace this page
+    // Leaving a conversation: its link must open it again when clicked again.
+    if (page !== 'detail' && LINK.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (data) {
       if (page === 'detail') currentConversation = data;
     }
     render();
+  }
+
+  /** Open the conversation a link points to: #/conversation/<id>/<message position> */
+  function openLink() {
+    const link = LINK.exec(location.hash);
+    if (!link) {
+      if (currentPage === 'detail') navigate('search'); // The browser's Back button
+      return;
+    }
+    let id;
+    try { id = decodeURIComponent(link[1]); } catch { toast('This link is not valid', 'error'); return; }
+    openConversation(id, link[2] === undefined ? null : Number(link[2]));
+  }
+
+  function linkTo(id, position) {
+    return `#/conversation/${encodeURIComponent(id)}${Number.isInteger(position) ? `/${position}` : ''}`;
+  }
+
+  function renderScore(score) {
+    return Number.isFinite(score) ? `${Math.round(score * 100)}%` : 'keyword';
   }
 
   // ── Rendering ───────────────────────────────
@@ -114,7 +141,7 @@
     return `
       <div class="search-hero">
         <h1>Navigate your <span class="accent">mind</span></h1>
-        <p>Semantic search across your AI conversation history</p>
+        <p>Search your AI conversation history by meaning or by exact words</p>
         <div class="search-container">
           <input type="text" class="search-input" id="search-input"
                  placeholder="What were we talking about..."
@@ -126,17 +153,16 @@
   }
 
   function renderResultCard(r, i) {
-    const scorePercent = Math.round(r.score * 100);
-    const preview = stripPrefix(r.text).slice(0, 280);
+    const preview = (r.text || '').slice(0, 280);
     const date = formatDate(r.create_time);
 
     return `
-      <div class="result-card" data-id="${escapeAttr(r.id)}" style="animation-delay: ${i * 60}ms">
+      <div class="result-card" data-link="${escapeAttr(linkTo(r.id, r.position))}" style="animation-delay: ${i * 60}ms">
         <div class="result-header">
           <div class="result-title">${escapeHTML(r.title)}</div>
           <div class="result-score">
-            <div class="score-bar"><div class="score-bar-fill" style="width: ${scorePercent}%"></div></div>
-            <span class="score-value">.${String(scorePercent).padStart(2, '0')}</span>
+            ${Number.isFinite(r.score) ? `<div class="score-bar"><div class="score-bar-fill" style="width: ${Math.round(r.score * 100)}%"></div></div>` : ''}
+            <span class="score-value">${renderScore(r.score)}</span>
           </div>
         </div>
         <div class="result-preview">${escapeHTML(preview)}</div>
@@ -149,7 +175,7 @@
 
   function bindResultCardClicks() {
     document.querySelectorAll('.result-card').forEach(card => {
-      card.addEventListener('click', () => openConversation(card.dataset.id));
+      card.addEventListener('click', () => { location.hash = card.dataset.link; });
     });
   }
 
@@ -201,10 +227,12 @@
     render();
   }
 
-  async function openConversation(id) {
+  async function openConversation(id, position) {
+    const thisOpen = ++latestOpen;
     try {
-      const data = await api(`/api/conversations/${id}`);
-      navigate('detail', data);
+      const data = await api(`/api/conversations/${encodeURIComponent(id)}`);
+      if (thisOpen !== latestOpen) return;
+      navigate('detail', { ...data, position });
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -219,7 +247,7 @@
       ? `<div class="chat-sources">
            <span class="chat-sources-label">Sources:</span>
            ${msg.sources.map(s =>
-             `<a href="#" class="chat-source-link" data-id="${escapeAttr(s.id)}">${escapeHTML(s.title)} <span class="score-value">.${String(Math.round(s.score * 100)).padStart(2, '0')}</span></a>`
+             `<a href="${escapeAttr(linkTo(s.id, s.position))}" class="chat-source-link">${escapeHTML(s.title)} <span class="score-value">${renderScore(s.score)}</span></a>`
            ).join('')}
          </div>`
       : '';
@@ -305,14 +333,6 @@
       btn.addEventListener('click', () => sendChatMessage(btn.dataset.q));
     });
 
-    // Source links
-    document.querySelectorAll('.chat-source-link').forEach(link => {
-      link.addEventListener('click', (e) => {
-        e.preventDefault();
-        openConversation(link.dataset.id);
-      });
-    });
-
     // Scroll to bottom
     const messages = document.getElementById('chat-messages');
     if (messages) messages.scrollTop = messages.scrollHeight;
@@ -378,7 +398,6 @@
   function renderDetailPage() {
     if (!currentConversation) return '<p>No conversation selected.</p>';
     const c = currentConversation;
-    const messages = parseMessages(c.text);
     const date = formatDate(c.create_time);
 
     return `
@@ -390,10 +409,10 @@
           <span class="meta-date">${date}</span>
         </div>
         <div class="detail-content">
-          ${messages.map(m => `
-            <div class="message-block ${m.role === 'assistant' ? 'assistant' : 'user'}">
+          ${c.messages.map(m => `
+            <div id="message-${Number(m.position)}" class="message-block ${m.role === 'assistant' ? 'assistant' : 'user'}${m.position === c.position ? ' linked' : ''}">
               <span class="message-role">${escapeHTML(m.role)}</span>
-              ${escapeHTML(m.content)}
+              ${escapeHTML(m.text)}
             </div>
           `).join('')}
         </div>
@@ -406,13 +425,16 @@
 
   function bindDetailEvents() {
     document.getElementById('detail-back')?.addEventListener('click', () => navigate('search'));
+    if (Number.isInteger(currentConversation?.position)) {
+      document.getElementById(`message-${currentConversation.position}`)?.scrollIntoView({ block: 'start' });
+    }
     loadSimilar();
   }
 
   async function loadSimilar() {
     if (!currentConversation) return;
     try {
-      const data = await api(`/api/conversations/${currentConversation.id}/similar?limit=4`);
+      const data = await api(`/api/conversations/${encodeURIComponent(currentConversation.id)}/similar?limit=4`);
       const container = document.getElementById('similar-list');
       if (!container) return;
 
@@ -424,7 +446,7 @@
 
       container.innerHTML = `${incomplete}<div class="results-list">${data.results.map(renderResultCard).join('')}</div>`;
       container.querySelectorAll('.result-card').forEach(card => {
-        card.addEventListener('click', () => openConversation(card.dataset.id));
+        card.addEventListener('click', () => { location.hash = card.dataset.link; });
       });
     } catch (err) {
       const container = document.getElementById('similar-list');
@@ -479,7 +501,8 @@
   function indexedText(s) {
     const total = s.totalConversations ?? s.processedConversations;
     const indexed = s.indexedConversations ?? total;
-    return indexed === total ? `Indexed ${total} conversations` : `Indexed ${indexed} of ${total} conversations`;
+    const text = indexed === total ? `Indexed ${total} conversations` : `Indexed ${indexed} of ${total} conversations`;
+    return indexed > 0 ? `${text}. Search by meaning finds them after a short delay` : text;
   }
 
   function renderSkipped(skipped) {
@@ -867,29 +890,6 @@
     return escapeHTML(str);
   }
 
-  function stripPrefix(text) {
-    return (text || '').replace(/^Title:.*\n\n?/, '');
-  }
-
-  function parseMessages(text) {
-    if (!text) return [];
-    const lines = stripPrefix(text).split('\n');
-    const messages = [];
-    let current = null;
-
-    for (const line of lines) {
-      const match = line.match(/^(user|assistant|system|human|tool|unknown):\s*(.*)/);
-      if (match) {
-        if (current) messages.push(current);
-        current = { role: match[1], content: match[2] };
-      } else if (current) {
-        current.content += '\n' + line;
-      }
-    }
-    if (current) messages.push(current);
-    return messages;
-  }
-
   function formatDate(ts) {
     if (!ts) return '';
     try {
@@ -953,6 +953,8 @@
       }
     });
 
+    window.addEventListener('hashchange', openLink);
     render();
+    openLink();
   });
 })();

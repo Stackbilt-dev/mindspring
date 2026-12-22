@@ -1,17 +1,20 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
-import { VectorStore } from '../lib/vectorize'
-import { generateQueryEmbedding } from '../lib/embeddings'
+import { searchPassages, type SearchOutcome } from '../lib/conversation-search'
+import { toResult } from '../lib/search-result'
 import { aiFailure } from '../lib/ai-error'
 import { generateChatResponse } from '../lib/generate'
 
 const chat = new Hono<{ Bindings: Env }>()
 
+const MAX_SOURCES = 8
+const MIN_SCORE = 0.2
+
 /**
  * POST /api/chat — RAG chat endpoint.
  *
  * Accepts a question and optional conversation history.
- * Retrieves relevant conversations via semantic search,
+ * Retrieves relevant passages by meaning and by keyword,
  * then generates a synthesized response using Workers AI.
  *
  * Body:
@@ -26,7 +29,7 @@ const chat = new Hono<{ Bindings: Env }>()
  * Response:
  *   {
  *     "answer": "...",
- *     "sources": [{ "id": "...", "title": "...", "score": 0.87 }],
+ *     "sources": [{ "id": "...", "title": "...", "score": 0.87, "position": 4, "url": "..." }],
  *     "incomplete": false
  *   }
  *
@@ -49,46 +52,33 @@ chat.post('/', async (c) => {
     return c.json({ error: 'question must be under 2000 characters' }, 400)
   }
 
-  // 1. Embed the question
-  let queryVector: number[]
+  // 1. Retrieve relevant passages
+  let found: SearchOutcome
   try {
-    queryVector = await generateQueryEmbedding(question, c.env)
+    found = await searchPassages(question, MAX_SOURCES, MIN_SCORE, c.env)
   } catch (err) {
     const { code, message } = aiFailure(err)
     return c.json({ error: message, code, sources: [] }, 502)
   }
-
-  // 2. Retrieve relevant conversations
-  const store = new VectorStore(c.env)
-  const { results, incomplete } = await store.searchConversations(queryVector, 8, 0.2)
+  const { results, incomplete } = found
 
   if (results.length === 0) {
     return c.json({
-      answer: incomplete
-        ? 'The closest matches to your question were all notebook content, which this chat leaves out. Conversations that match less closely may exist. Try a more specific question.'
-        : "I couldn't find any conversations relevant to your question. Try uploading more conversation exports, or rephrase your question.",
+      answer:
+        "I couldn't find any conversations relevant to your question. Try uploading more conversation exports, or rephrase your question.",
       sources: [],
       incomplete,
     })
   }
 
-  // 3. Build context and generate response
-  const contexts = results.map((r) => ({
-    id: r.id,
-    title: r.title,
-    text: r.text,
-    score: r.score,
-  }))
+  const sources = results.map((hit) => {
+    const { id, title, score, position, url } = toResult(hit, c.req.url)
+    return { id, title, score, position, url }
+  })
 
-  const sources = results.map((r) => ({
-    id: r.id,
-    title: r.title,
-    score: r.score,
-  }))
-
-  // 4. Return the answer with source citations, or the reason there is none
+  // 2. Return the answer with source citations, or the reason there is none
   try {
-    const answer = await generateChatResponse(question, contexts, history, c.env)
+    const answer = await generateChatResponse(question, results, history, c.env)
     return c.json({ answer, sources, incomplete })
   } catch (err) {
     const { code, message } = aiFailure(err)

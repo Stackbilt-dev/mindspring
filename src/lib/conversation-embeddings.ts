@@ -1,3 +1,4 @@
+import { toAiModelError } from './ai-error'
 import type { Env } from './types'
 
 /** Changing either means a new Vectorize index and embedding everything again. */
@@ -21,6 +22,16 @@ export async function embedDocuments(inputs: string[], env: Env): Promise<number
     vectors.push(...results.flat())
   }
   return vectors
+}
+
+/** Throws AiModelError, which is safe to report, when the model fails. */
+export async function embedQuery(query: string, env: Env): Promise<number[]> {
+  try {
+    const [vector] = await embed([`task: search result | query: ${query}`], env)
+    return vector
+  } catch (err) {
+    throw toAiModelError(err, 'embedding', MODEL)
+  }
 }
 
 async function embed(input: string[], env: Env): Promise<number[][]> {
