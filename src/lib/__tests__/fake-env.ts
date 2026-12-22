@@ -128,10 +128,12 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
           .slice(0, topK)
         return { matches, count: matches.length }
       },
-      getByIds: async (ids: string[]) =>
-        vectors
+      getByIds: async (ids: string[]) => {
+        if (options.vectorizeDown) throw new Error('VECTOR_GET_ERROR: internal detail')
+        return vectors
           .filter((v) => ids.includes(v.id))
-          .map(({ id, metadata }) => ({ id, metadata, values: [0.1] })),
+          .map(({ id, metadata }) => ({ id, metadata, values: [0.1] }))
+      },
       // A rewritten vector enters the metadata indexes that exist by then.
       upsert: async (items: Array<{ id: string; metadata: Record<string, unknown> }>) => {
         if (options.failUpserts?.includes(++upserts)) throw new Error('VECTOR_UPSERT_ERROR')

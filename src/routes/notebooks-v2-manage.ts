@@ -16,6 +16,7 @@ import {
   listNotebookChunks,
 } from '../lib/v2-artifacts-store'
 import { generateQueryEmbedding } from '../lib/embeddings'
+import { isThreshold } from '../lib/validate'
 import { VectorStore } from '../lib/vectorize'
 
 const notebooksV2Manage = new Hono<{ Bindings: Env }>()
@@ -133,6 +134,9 @@ notebooksV2Manage.post('/:notebookId/search', async (c) => {
 
   if (!body.query?.trim()) {
     return c.json({ error: 'query is required' }, 400)
+  }
+  if (!isThreshold(body.threshold ?? 0)) {
+    return c.json({ error: 'threshold must be a number between 0 and 1' }, 400)
   }
 
   const notebook = await getNotebook(c.env, workspaceId, notebookId)

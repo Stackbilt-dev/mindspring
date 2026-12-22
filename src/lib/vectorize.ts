@@ -173,8 +173,13 @@ export class VectorStore {
    */
   async rewrite(ids: string[]): Promise<{ rewritten: number; missing: string[] }> {
     if (ids.length === 0) return { rewritten: 0, missing: [] }
-    const vectors = await this.vectorize.getByIds(ids)
-    if (vectors.length > 0) await this.vectorize.upsert(vectors)
+    let vectors: VectorizeVector[]
+    try {
+      vectors = await this.vectorize.getByIds(ids)
+      if (vectors.length > 0) await this.vectorize.upsert(vectors)
+    } catch (err) {
+      throw new SearchFailedError(err, 'Vectorize failed. Send the same cursor again. The Worker logs have the details.')
+    }
     const found = new Set(vectors.map((v) => v.id))
     return { rewritten: vectors.length, missing: ids.filter((id) => !found.has(id)) }
   }

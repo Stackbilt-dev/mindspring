@@ -15,9 +15,11 @@ const REWRITE_PAGE_SIZE = 20
  * Repeating a page is harmless: it writes the same vectors again.
  */
 admin.post('/notebook-vectors/rewrite', async (c) => {
-  const { cursor = '' } = await c.req.json<{ cursor?: unknown }>()
+  const body: unknown = await c.req.json().catch(() => null)
+  const isObject = typeof body === 'object' && body !== null && !Array.isArray(body)
+  const cursor = isObject ? ((body as { cursor?: unknown }).cursor ?? '') : null
   if (typeof cursor !== 'string') {
-    return c.json({ error: 'cursor must be a string' }, 400)
+    return c.json({ error: 'Send a JSON object. cursor must be a string.' }, 400)
   }
 
   const ids = await listChunkIds(c.env, cursor, REWRITE_PAGE_SIZE)

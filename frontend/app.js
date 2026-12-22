@@ -43,6 +43,7 @@
   let currentPage = 'search';
   let searchResults = [];
   let currentConversation = null;
+  const INCOMPLETE_HINT = '<p class="hint">Notebook content took up part of this search, so some matching conversations may be missing. Try a more specific search.</p>';
   let uploadStatus = null;
   let chatHistory = [];
   let chatLoading = false;
@@ -95,9 +96,7 @@
     if (searchResults._error) {
       return `<div class="empty-state"><p>Search did not run.</p><p class="hint">${escapeHTML(searchResults._error)}</p></div>`;
     }
-    const incomplete = searchResults._incomplete
-      ? '<p class="hint">Notebook content took up part of this search, so some matching conversations may be missing. Try a more specific search.</p>'
-      : '';
+    const incomplete = searchResults._incomplete ? INCOMPLETE_HINT : '';
     if (searchResults.length > 0) {
       return `<div class="search-meta">
            <span class="search-count"><strong>${searchResults.length}</strong> conversations found</span>
@@ -209,6 +208,7 @@
   // ── Chat Page (RAG) ────────────────────────
 
   function renderChatMessage(msg) {
+    const incomplete = msg.incomplete && msg.sources?.length ? INCOMPLETE_HINT : '';
     const isUser = msg.role === 'user';
     const sourcesHTML = msg.sources?.length
       ? `<div class="chat-sources">
@@ -227,7 +227,7 @@
       <div class="chat-message ${isUser ? 'chat-user' : 'chat-assistant'}">
         <div class="chat-message-role">${isUser ? 'You' : 'MindSpring'}</div>
         <div class="chat-message-content">${formattedContent}</div>
-        ${sourcesHTML}
+        ${sourcesHTML}${incomplete}
       </div>`;
   }
 
@@ -330,6 +330,7 @@
     render();
 
     let sources = [];
+    let incomplete = false;
     try {
       const apiHistory = chatHistory
         .filter(m => !m.error)
@@ -346,15 +347,17 @@
 
       const data = await res.json();
       sources = data.sources || []; // Sent even when the chat model fails
+      incomplete = data.incomplete === true;
       if (!res.ok) throw new Error(data.error || `Chat failed (HTTP ${res.status})`);
 
-      chatHistory.push({ role: 'assistant', content: data.answer, sources });
+      chatHistory.push({ role: 'assistant', content: data.answer, sources, incomplete });
     } catch (err) {
       asked.error = true; // Some models reject two user messages in a row
       chatHistory.push({
         role: 'assistant',
         content: `Error: ${err.message}`,
         sources,
+        incomplete,
         error: true,
       });
       toast(err.message, 'error');
@@ -408,12 +411,13 @@
       const container = document.getElementById('similar-list');
       if (!container) return;
 
+      const incomplete = data.incomplete ? INCOMPLETE_HINT : '';
       if (data.results.length === 0) {
-        container.innerHTML = '<div class="empty-state"><p>No similar conversations found.</p></div>';
+        container.innerHTML = `<div class="empty-state"><p>No similar conversations found.</p>${incomplete}</div>`;
         return;
       }
 
-      container.innerHTML = `<div class="results-list">${data.results.map(renderResultCard).join('')}</div>`;
+      container.innerHTML = `${incomplete}<div class="results-list">${data.results.map(renderResultCard).join('')}</div>`;
       container.querySelectorAll('.result-card').forEach(card => {
         card.addEventListener('click', () => openConversation(card.dataset.id));
       });

@@ -133,3 +133,8 @@ export function validateSearchParams() {
     await next()
   }
 }
+
+/** A usable score threshold in a JSON body. */
+export function isThreshold(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 1
+}

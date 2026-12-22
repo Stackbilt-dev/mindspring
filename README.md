@@ -211,15 +211,15 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 ### Upgrading notebooks to v0.5
 
-Only needed if you already have notebook content. Notebook search now filters inside Vectorize, and content added before the filter's index existed is not searchable until it is written again.
+Notebook search now filters inside Vectorize, which needs a metadata index. Content added before that index exists is not searchable until it is written again.
 
-1. Before deploying, create the index:
+1. Before deploying, create the index. Do this even if you have no notebooks yet, or the first one you add will not be searchable:
 
    ```bash
    wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
    ```
 
-2. Deploy, then call this with an `admin` key. Each call handles 20 chunks. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
+2. Deploy. If you already have notebook content, call this with an `admin` key. Each call handles 20 chunks. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
 
    ```bash
    curl -X POST "$MINDSPRING_URL/api/admin/notebook-vectors/rewrite" \
@@ -227,7 +227,7 @@ Only needed if you already have notebook content. Notebook search now filters in
      -d '{"cursor": ""}'
    ```
 
-`missing` lists chunks that Vectorize does not have. Add their source again to restore them. Conversation search does not need this step.
+`missing` lists chunks that Vectorize does not have. Add their source again to restore them. Until you finish, notebook search and chat can leave out older chunks without saying so. Conversation search does not need these steps.
 
 ### System
 
