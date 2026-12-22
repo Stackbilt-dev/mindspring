@@ -40,7 +40,7 @@ export async function handleIngestion(
       }
       const uploadId = maybeUploadId
       const r2Key = maybeR2Key
-      await logIngestionEvent(env, { uploadId, action: 'started' })
+      await logFailure('telemetry', () => logIngestionEvent(env, { uploadId, action: 'started' }))
       if (
         message.body.job_id &&
         message.body.workspace_id &&
@@ -61,11 +61,13 @@ export async function handleIngestion(
       } else {
         await importUpload(message.body, uploadId, r2Key, env)
       }
-      await logIngestionEvent(env, {
-        uploadId,
-        action: 'completed',
-        durationMs: Date.now() - startTime,
-      })
+      await logFailure('telemetry', () =>
+        logIngestionEvent(env, {
+          uploadId,
+          action: 'completed',
+          durationMs: Date.now() - startTime,
+        })
+      )
       message.ack()
     } catch (err) {
       console.error(`Ingestion failed for ${maybeUploadId ?? 'unknown'}:`, err)

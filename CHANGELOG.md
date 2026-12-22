@@ -39,7 +39,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
 - Importing a newer export updates the conversations that changed, removes what is gone from them, and writes nothing for the others. It used to skip every conversation it knew.
-- An older export never replaces a newer conversation. The upload status counts it as `older_version`.
+- An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`. One rare case is missed: a conversation changed and changed back, the exports have equal update times, and the queue delivers them out of order.
 - Imports run one at a time (`max_concurrency = 1`), and a long one continues in new queue messages.
 - The upload status has `indexedConversations` and `skipped`, with counts by reason for everything left out, and the upload page shows them. A `chat_export` source lists what it left out in its job's `errorMessage`, also when the job completed.
 - Messages that ChatGPT hides, model reasoning, and Claude tool calls and results are not indexed.

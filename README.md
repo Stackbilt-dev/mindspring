@@ -51,7 +51,8 @@ Browser (SPA) → Hono API (Cloudflare Worker)
                     ├── R2 (raw file storage)
                     ├── Workers AI (embeddings + text generation)
                     ├── Queue (async ingestion pipeline)
-                    └── KV (state, auth, conversation text, telemetry)
+                    ├── D1 (conversations, messages, full-text index, notebooks)
+                    └── KV (state, auth, notebook text, telemetry)
 ```
 
 **Key design constraints:**
@@ -266,7 +267,7 @@ MindSpring is designed for large conversation archives (hundreds of MB to 1GB+):
 3. **Batches**: Conversations are stored 100 at a time, and a long import continues in a new queue message. If the Worker crashes, the queue redelivers the message. What was already stored is recognized as unchanged, so nothing is lost or duplicated.
 4. **Embeddings**: Each exchange (a message of yours and the replies to it) becomes one vector, or several if it is longer than 1,500 characters. The model is `@cf/google/embeddinggemma-2` on Workers AI, with 512 dimensions.
 5. **Storage**: Conversations and messages are stored in D1, with a full-text index. Vectorize holds the vectors.
-6. **Re-import**: Importing a newer export updates the conversations that changed and writes nothing for the others. An older export never replaces a newer conversation.
+6. **Re-import**: Importing a newer export updates the conversations that changed and writes nothing for the others. An older export does not replace a newer conversation, judged by update time and then by upload time.
 
 ## RAG Chat
 

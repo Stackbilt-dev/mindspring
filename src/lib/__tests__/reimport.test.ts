@@ -130,6 +130,20 @@ describe('importing again', () => {
     expect(app.conversationVectors.size).toBe(5)
   })
 
+  it('moves chunks to their new messages and updates times', async () => {
+    const app = deployment()
+    await app.upload([chat('a', turns(2))])
+    const next = chat('a', turns(2), 2)
+    // One more reply in the first exchange shifts the second one.
+    next.chat_messages.splice(2, 0, { uuid: 'extra', sender: 'assistant', text: 'More.' })
+    await app.upload([{ ...next, created_at: '2025-12-31T00:00:00Z' }])
+    expect(app.state().chunks.map((c) => [c.first_position, c.last_position, c.preview])).toEqual([
+      [0, 2, 'user: Question 0?\nassistant: Answer 0.\nassistant: More.'],
+      [3, 4, 'user: Question 1?\nassistant: Answer 1.'],
+    ])
+    expect(app.all('SELECT create_time FROM conversations')).toEqual([{ create_time: Date.UTC(2025, 11, 31) / 1000 }])
+  })
+
   it('embeds every chunk again when the title changes', async () => {
     const app = deployment()
     await app.upload([chat('a', turns(2))])
@@ -249,6 +263,22 @@ describe('which version wins', () => {
   })
 })
 
+/** Run with setTimeout firing at once, for pauses the import makes. */
+async function withoutPauses<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    let done = false
+    const result = run().finally(() => void (done = true))
+    while (!done) {
+      await vi.advanceTimersByTimeAsync(1100)
+      await new Response('x').text() // Lets streams make progress
+    }
+    return await result
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 describe('limits of the platform', () => {
   it.each([1000, 2000])('finishes an NDJSON file whose last line ends a run (%i lines)', async (count) => {
     const lines = Array.from({ length: count }, (_, n) => JSON.stringify(chat(`c${n}`, turns(1))))
@@ -276,26 +306,43 @@ describe('limits of the platform', () => {
   })
 
   it('waits and tries again when KV refuses the final status, and retries if it keeps refusing', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] })
-    try {
-      const app = deployment()
-      const put = app.env.KV.put.bind(app.env.KV)
-      let refusals = 2
-      app.env.KV.put = (async (key: string, value: string) => {
-        if (key.startsWith('upload:') && refusals-- > 0) throw new Error('KV PUT failed: 429 Too Many Requests')
-        return put(key, value)
-      }) as typeof put
-      const run = async () => {
-        const result = app.upload([chat('a', turns(1))])
-        for (let n = 0; n < 200; n++) await vi.advanceTimersByTimeAsync(1100)
-        return result
-      }
-      expect(await run()).toMatchObject({ deliveries: 1, status: { status: 'completed' } })
-      refusals = 6 // The status of the first delivery, and the one that says why it failed
-      expect(await run()).toMatchObject({ deliveries: 2, status: { status: 'completed' } })
-    } finally {
-      vi.useRealTimers()
-    }
+    const app = deployment()
+    const put = app.env.KV.put.bind(app.env.KV)
+    let refusals = 2
+    app.env.KV.put = (async (key: string, value: string) => {
+      if (key.startsWith('upload:') && refusals-- > 0) throw new Error('KV PUT failed: 429 Too Many Requests')
+      return put(key, value)
+    }) as typeof put
+    const run = () => withoutPauses(() => app.upload([chat('a', turns(1))]))
+    expect(await run()).toMatchObject({ deliveries: 1, status: { status: 'completed' } })
+    refusals = 6 // The status of the first delivery, and the one that says why it failed
+    expect(await run()).toMatchObject({ deliveries: 2, status: { status: 'completed' } })
+  })
+
+  it('completes an import although logging and progress cannot be stored', async () => {
+    const app = deployment()
+    const put = app.env.KV.put.bind(app.env.KV)
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 6000)) // Every batch is due to store progress
+    app.env.KV.put = (async (key: string, value: string) => {
+      const final = key.startsWith('upload:') && JSON.parse(value).status === 'completed'
+      if (!final) throw new Error('KV is down')
+      return put(key, value)
+    }) as typeof put
+    const items = Array.from({ length: 150 }, (_, n) => chat(`c${n}`, turns(1)))
+    const result = await withoutPauses(() => app.upload(items))
+    expect(result).toMatchObject({ deliveries: 1, status: { status: 'completed', indexedConversations: 150 } })
+  })
+
+  it('still retries when the reason for a failure cannot be logged', async () => {
+    const app = deployment()
+    const put = app.env.KV.put.bind(app.env.KV)
+    app.env.KV.put = (async (key: string, value: string) => {
+      if (!key.startsWith('upload:')) throw new Error('KV is down')
+      return put(key, value)
+    }) as typeof put
+    app.failUpserts.push(1)
+    expect(await app.upload([chat('a', turns(1))])).toMatchObject({ deliveries: 2, status: { status: 'completed' } })
   })
 
   it('starts a new batch after 8 MB', async () => {
@@ -309,8 +356,10 @@ describe('limits of the platform', () => {
 
   it('fails when Workers AI returns too few vectors', async () => {
     const app = deployment()
-    app.env.AI.run = (async () => ({ data: [] })) as unknown as Ai['run']
-    expect((await app.upload([chat('a', turns(1))])).status.status).toBe('failed')
+    const vector = { embedding: new Array(512).fill(0.1) }
+    app.env.AI.run = (async () => ({ data: [vector] })) as unknown as Ai['run']
+    const { status } = await app.upload([chat('a', turns(2))])
+    expect(status).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('returned 1 vectors for 2 texts') })
   })
 
   it('ignores a second delivery of a completed upload', async () => {
@@ -348,6 +397,13 @@ describe('large imports', () => {
       status: 'completed', totalConversations: 2150, indexedConversations: 2145,
       skipped: { conversations: { unrecognized_format: 5 } },
     })
+  })
+
+  it('continues a file whose root is an object', async () => {
+    const items = Object.fromEntries(Array.from({ length: 1500 }, (_, n) => [`key:${n}`, n === 999 ? 7 : chat(`c${n}`, turns(1))])) // A run ends at the 7
+    const { messages, status } = await deployment().upload(items)
+    expect(messages).toBe(2)
+    expect(status).toMatchObject({ status: 'completed', totalConversations: 1500, indexedConversations: 1499, skipped: { conversations: { unrecognized_format: 1 } } })
   })
 
   it('stores a message larger than a D1 row, and finds a phrase near its end', async () => {

@@ -7,7 +7,7 @@
 - Data planes:
   - Vectorize: embeddings + lightweight metadata
   - KV: fast hydration + request telemetry + v1 progress states
-  - D1: v2 relational notebook/source/chunk/job state
+  - D1: conversations, messages and their full-text index; v2 notebook/source/chunk/job state
   - R2: raw uploaded source files
 
 ## v1 vs v2 Boundaries
