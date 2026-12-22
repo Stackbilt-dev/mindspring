@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { embedQuery } from '../lib/conversation-embeddings'
 import { ConversationReader } from '../lib/conversation-reader'
-import { reindexStore } from '../lib/reindex'
+import { reindexStatus } from '../lib/reindex'
 import type { Env } from '../lib/types'
 
 const stats = new Hono<{ Bindings: Env }>()
@@ -29,7 +29,7 @@ stats.get('/stats', async (c) => {
  * finished, search does not cover everything.
  */
 stats.get('/reindex', async (c) => {
-  const { phase, files, problem } = await reindexStore(c.env).status()
+  const { phase, files, problem } = await reindexStatus(c.env)
   return c.json({ phase, files, problem })
 })
 

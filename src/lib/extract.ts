@@ -143,32 +143,29 @@ function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): J
     }
     return ids
   }
-  const isSaid = ({ author, role }: Json) => ['user', 'assistant'].includes((isObject(author) ? author.role : role) as string)
+  const isSaid = (message: Json) => {
+    const { role, content } = readGptMessage(message)
+    return (role === 'user' || role === 'assistant') && content.text !== ''
+  }
   let branch = branchTo(currentNode)
-  if (!messagesOf(branch).some(isSaid)) branch = branchTo(newestLeaf(nodes, parentOf))
+  if (!messagesOf(branch).some(isSaid)) {
+    const others = newestLeaves(nodes, parentOf).map(branchTo)
+    branch = others.find((ids) => messagesOf(ids).some(isSaid)) ?? (branch.size > 0 ? branch : (others[0] ?? branch))
+  }
 
   messagesOf([...nodes.keys()].filter((key) => !branch.has(key))).forEach(onOther)
   return messagesOf([...branch].reverse())
 }
 
-/** Stand-in for a missing `current_node`. In a cycle every node counts as a leaf. */
-function newestLeaf(
-  nodes: Map<string, Json>,
-  parentOf: (id: string) => string | null
-): string | null {
+/** The ends of all branches, newest first. In a cycle every node counts as one. */
+function newestLeaves(nodes: Map<string, Json>, parentOf: (id: string) => string | null): string[] {
   const parents = new Set([...nodes.keys()].map(parentOf))
   const leaves = [...nodes.keys()].filter((id) => !parents.has(id))
-  let newest: string | null = null
-  let newestTime = -Infinity
-  for (const id of leaves.length > 0 ? leaves : nodes.keys()) {
+  const timeOf = (id: string) => {
     const message = nodes.get(id)?.message
-    const time = (isObject(message) ? readTime(message.create_time) : null) ?? 0
-    if (time >= newestTime) {
-      newest = id
-      newestTime = time
-    }
+    return (isObject(message) ? readTime(message.create_time) : null) ?? 0
   }
-  return newest
+  return (leaves.length > 0 ? leaves : [...nodes.keys()]).reverse().sort((a, b) => timeOf(b) - timeOf(a))
 }
 
 function readGptMessage(message: Json): RawMessage {

@@ -45,6 +45,18 @@ describe('importing the stored uploads again', () => {
     app.checkIndex()
   })
 
+  it('does not treat a damaged file as imported', async () => {
+    const app = deployment()
+    const whole = JSON.stringify([chat('a', turns(1)), chat('b', turns(1))])
+    app.store(whole.slice(0, -30))
+    app.store(JSON.stringify([chat('c', turns(1))]).slice(0, -30))
+    for (const [id, upload_id] of [['b', 'u1'], ['c', 'u2']]) oldRecord(app, id, { upload_id })
+    expect(await reindex(app)).toMatchObject({
+      files: { imported: 0, partial: 1, no_conversations: 0, failed: 1 }, copied_records: 2,
+      incomplete_files: [{ file: 'uploads/u2/conversations.json', error: expect.stringContaining('could be read') }, { file: 'uploads/u1/conversations.json' }],
+    })
+  })
+
   it.each([[[1, 2, 3]], [[1, 3, 2]], [[2, 1, 3]], [[2, 3, 1]], [[3, 1, 2]], [[3, 2, 1]]])(
     'ends with the last upload when a conversation changed back, with files named in order %j',
     async (order) => {
@@ -183,7 +195,7 @@ describe('when something fails', () => {
       phase: 'finished', problem: null, files: { imported: 1, failed: 1 },
       incomplete_files: [{ file: 'uploads/u1/conversations.json', status: 'failed', error: expect.stringContaining('VECTOR_UPSERT_ERROR') }],
     })
-    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 30, 30])
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 600, 1])
     // Starting again tries the failed file again.
     expect((await reindex(app)).files).toMatchObject({ imported: 2, failed: 0 })
   })
@@ -224,6 +236,91 @@ describe('when something fails', () => {
       phase: 'finished', files: { imported: 2, failed: 1 },
       incomplete_files: [{ file: always, error: expect.stringContaining('without an error') }],
     })
+  })
+
+  it('says why it waits while files cannot be listed, for as long as that lasts', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(1))])
+    const list = app.env.UPLOADS_BUCKET.list
+    app.env.UPLOADS_BUCKET.list = async () => { throw new Error('list: internal error (10001)') }
+    await start(app)
+    expect(await app.deliver(8)).toEqual({ messages: 8, deliveries: 8 })
+    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'listing', problem: expect.stringContaining('10001') })
+    app.env.UPLOADS_BUCKET.list = list
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', problem: null, files: { imported: 1 } })
+  })
+
+  it('leaves out only the old record that keeps failing, and names it', async () => {
+    const app = deployment()
+    for (const id of ['a', 'b', 'c']) oldRecord(app, id)
+    const run = app.env.AI.run
+    app.env.AI.run = (async (model: string, input: { input: string[] }) => {
+      if (input.input.some((text) => text.includes('Old words of b'))) throw new Error('5006: bad input')
+      return run.call(app.env.AI, model as never, input as never)
+    }) as unknown as Ai['run']
+    await start(app)
+    await app.deliver(1)
+    expect(await status(app)).toMatchObject({ phase: 'records', problem: expect.stringContaining('embedding model') })
+    await app.deliver()
+    expect(await status(app)).toMatchObject({
+      phase: 'finished', copied_records: 2, files: { failed: 1 },
+      incomplete_files: [{ file: 'conv:b', status: 'failed', error: expect.stringContaining('embedding model') }],
+    })
+    expect((await app.call(`${PATH}/cleanup`, {}, ADMIN_KEY)).body).toMatchObject({ deleted: 2, kept: 1 })
+    app.env.AI.run = run
+    expect(await reindex(app)).toMatchObject({ copied_records: 3, files: { failed: 0 } })
+  })
+
+  it('blames no record for a passing failure or a used-up allowance', async () => {
+    const app = deployment()
+    for (let n = 10; n < 70; n++) oldRecord(app, `r${n}`) // Two pages
+    const { run } = app.env.AI
+    const quota = '4006: daily allocation used up'
+    // r10 always fails.
+    const once: Array<[id: string, error: string]> = [['r11', quota], ['r11', quota], ['r11', quota], ['r65', '5006: hiccup']]
+    app.env.AI.run = (async (model: string, input: { input: string[] }) => {
+      const has = (id: string) => input.input.some((text) => text.includes(`Old words of ${id}`))
+      if (once.length > 0 && has(once[0][0])) throw new Error(once.shift()![1])
+      if (has('r10')) throw new Error('5006: bad input')
+      if (input.input.length === 1 && has('r12') && singles++ === 0) throw new Error(quota)
+      return run.call(app.env.AI, model as never, input as never)
+    }) as unknown as Ai['run']
+    let singles = 0
+    expect(await reindex(app)).toMatchObject({ copied_records: 59, incomplete_files: [{ file: 'conv:r10' }], files: { failed: 1 } })
+    expect(singles).toBeGreaterThan(0)
+    // Three waits, two tries of the first page, one more wait, one try of the second page.
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([3600, 3600, 3600, 30, 600, 3600, 30])
+  })
+
+  it('goes on after an old record that kills the Worker every time', async () => {
+    const app = deployment()
+    for (const id of ['a', 'b', 'c']) oldRecord(app, id)
+    const { run } = app.env.AI
+    const db = app.env.DB!
+    const { prepare, batch } = db
+    app.env.AI.run = (async (model: string, input: { input: string[] }) => {
+      if (!input.input.some((text) => text.includes('Old words of b'))) return run.call(app.env.AI, model as never, input as never)
+      db.prepare = db.batch = () => { throw new Error('killed') }
+      throw new Error('killed')
+    }) as unknown as Ai['run']
+    await start(app)
+    // A new Worker run can use the database again.
+    await app.deliver(Infinity, () => Object.assign(db, { prepare, batch }))
+    Object.assign(db, { prepare, batch })
+    expect(await status(app)).toMatchObject({ phase: 'finished', copied_records: 2, incomplete_files: [{ file: 'conv:b' }] })
+  })
+
+  it('says so when nothing has happened for hours', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(1))])
+    await start(app)
+    expect((await status(app)).problem).toBeNull()
+    app.all(`UPDATE reindex SET updated_at = '2026-01-01T00:00:00Z'`)
+    expect((await app.call('/api/reindex')).body.problem).toContain('2026-01-01T00:00:00Z')
+    await app.deliver()
+    app.all(`UPDATE reindex SET updated_at = '2026-01-01T00:00:00Z'`)
+    expect((await status(app)).problem).toBeNull() // It has finished
   })
 
   it('waits when the daily AI allowance is used up, without giving up on a file', async () => {
@@ -352,6 +449,7 @@ describe('cleaning up', () => {
     await app.deliver()
 
     app.all(`UPDATE conversations SET ready = 0 WHERE id = 'gone'`)
+    expect((await status(app)).copied_records).toBe(0)
     expect((await cleanup(app)).body).toEqual({ deleted: 2, kept: 1, next_cursor: null })
     expect(app.vectors.map((v) => v.id)).toEqual(['gone', 'chunk'])
     expect([...app.kv.keys()].filter((key) => key.startsWith('conv:'))).toHaveLength(4)
@@ -386,7 +484,9 @@ describe('access and progress', () => {
 
   it('shows progress to a read key, without file names', async () => {
     const app = deployment()
-    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'not_started' })
+    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'not_started', problem: null })
+    app.kv.set('processed:a', '1') // Only versions before v0.5 wrote this
+    expect((await app.call('/api/reindex')).body.problem).toContain('earlier version')
     expect((await app.call('/api/reindex', undefined, 'wrong')).status).toBe(401)
     for (let n = 0; n < 25; n++) app.store([chat(`a${n}`, turns(1))])
     await start(app)

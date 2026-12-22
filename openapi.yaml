@@ -1293,10 +1293,10 @@ components:
         problem:
           type: string
           nullable: true
-          description: Why it is waiting
+          description: Why it is waiting, stands still or still has to be started
         files:
           type: object
-          description: Number of files by state
+          description: Number of files by state. `failed` also counts old records that could not be copied.
           required: [pending, imported, partial, no_conversations, failed]
           properties:
             pending: { type: integer }
@@ -1327,7 +1327,7 @@ components:
               description: Conversations that exist only as a copy of an old record
             incomplete_files:
               type: array
-              description: The first 50 files that failed or were imported in part
+              description: The first 50 files that failed or were imported in part, and old records that could not be copied
               items:
                 type: object
                 properties:

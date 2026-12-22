@@ -1,6 +1,6 @@
 import { Hono, type HonoRequest } from 'hono'
 import { readOldRecords } from '../lib/old-records'
-import { reindexStore, startReindex } from '../lib/reindex'
+import { reindexStatus, reindexStore, startReindex } from '../lib/reindex'
 import type { Env } from '../lib/types'
 import { listChunkIds } from '../lib/v2-store'
 import { VectorStore } from '../lib/vectorize'
@@ -36,11 +36,11 @@ admin.post('/notebook-vectors/rewrite', async (c) => {
  */
 admin.post('/reindex', async (c) => {
   await startReindex(c.env)
-  return c.json(await reindexStatus(c.env), 202)
+  return c.json(await fullStatus(c.env), 202)
 })
 
 /** GET /api/admin/reindex — how far it is, and which files are incomplete. */
-admin.get('/reindex', async (c) => c.json(await reindexStatus(c.env)))
+admin.get('/reindex', async (c) => c.json(await fullStatus(c.env)))
 
 /**
  * POST /api/admin/reindex/cleanup — delete the vectors from before v0.5 of
@@ -72,9 +72,8 @@ async function readCursor(req: HonoRequest): Promise<string | null> {
   return typeof cursor === 'string' ? cursor : null
 }
 
-async function reindexStatus(env: Env) {
-  const store = reindexStore(env)
-  const [status, details] = await Promise.all([store.status(), store.details()])
+async function fullStatus(env: Env) {
+  const [status, details] = await Promise.all([reindexStatus(env), reindexStore(env).details()])
   return { ...status, ...details }
 }
 

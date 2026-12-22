@@ -8,6 +8,7 @@ export interface ReindexState {
   step: number
   phase: ReindexPhase
   cursor: string | null
+  starts: number
 }
 
 export interface ReindexFile {
@@ -27,6 +28,8 @@ export interface ReindexStatus {
 }
 
 const MAX_FAILURES_SHOWN = 50
+/** Longer than any wait between two steps, which is at most an hour, and a run. */
+const STALLED_AFTER_MS = 2 * 3600 * 1000
 const now = () => new Date().toISOString()
 
 /** Where a reindex is, in D1. */
@@ -34,7 +37,7 @@ export class ReindexStore {
   constructor(private readonly db: D1Database) {}
 
   state(): Promise<ReindexState | null> {
-    return this.db.prepare('SELECT run, step, phase, cursor FROM reindex').first<ReindexState>()
+    return this.db.prepare('SELECT run, step, phase, cursor, starts FROM reindex').first<ReindexState>()
   }
 
   /** Begin, or continue one that has not finished. Returns the new run's name. */
@@ -44,7 +47,7 @@ export class ReindexStore {
     if (state && state.phase !== 'finished') {
       // Pages are read again from the first one, because an old cursor may no longer work.
       await this.db
-        .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, problem = NULL, updated_at = ?')
+        .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, starts = 0, problem = NULL, updated_at = ?')
         .bind(run, now())
         .run()
       return run
@@ -64,7 +67,7 @@ export class ReindexStore {
   /** Does nothing if another run has started since. */
   async move({ run, phase, cursor }: Pick<ReindexState, 'run' | 'phase' | 'cursor'>): Promise<void> {
     await this.db
-      .prepare('UPDATE reindex SET phase = ?, cursor = ?, problem = NULL, updated_at = ? WHERE run = ?')
+      .prepare('UPDATE reindex SET phase = ?, cursor = ?, starts = 0, problem = NULL, updated_at = ? WHERE run = ?')
       .bind(phase, cursor, now(), run)
       .run()
   }
@@ -74,6 +77,31 @@ export class ReindexStore {
       .prepare('UPDATE reindex SET step = ?, problem = ?, updated_at = ? WHERE run = ?')
       .bind(step + 1, problem, now(), run)
       .run()
+  }
+
+  /** Count a start of the page of old records before the work, or forget the count. */
+  countPageStart(run: string, starts: number): Promise<unknown> {
+    return this.db.prepare('UPDATE reindex SET starts = ? WHERE run = ?').bind(starts, run).run()
+  }
+
+  /** Write down that a record failed, before trying it: a run that is killed cannot do it afterwards. */
+  failRecord(key: string, uploadId: string, error: string): Promise<unknown> {
+    return this.db
+      .prepare(`INSERT OR REPLACE INTO reindex_files (r2_key, upload_id, uploaded_at, status, error) VALUES (?, ?, 0, 'failed', ?)`)
+      .bind(key, uploadId, error)
+      .run()
+  }
+
+  forgetRecord(key: string): Promise<unknown> {
+    return this.db.prepare('DELETE FROM reindex_files WHERE r2_key = ?').bind(key).run()
+  }
+
+  async failedRecords(keys: string[]): Promise<Set<string>> {
+    const { results } = await this.db
+      .prepare(`SELECT r2_key FROM reindex_files WHERE status = 'failed' AND r2_key IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(keys))
+      .all<{ r2_key: string }>()
+    return new Set(results.map((row) => row.r2_key))
   }
 
   async addFiles(files: Array<{ r2_key: string; upload_id: string; uploaded_at: number }>): Promise<void> {
@@ -114,7 +142,7 @@ export class ReindexStore {
     return this.file(key, 'checkpoint = ?, indexed = ?, starts = 0, error = NULL', JSON.stringify(checkpoint), checkpoint.indexed)
   }
 
-  finishFile(key: string, status: FileOutcome, { indexed = 0, error = null as string | null } = {}): Promise<unknown> {
+  finishFile(key: string, status: FileOutcome, { indexed = 0, error = null }: { indexed?: number; error?: string | null } = {}): Promise<unknown> {
     return this.file(key, 'status = ?, indexed = max(indexed, ?), error = ?, checkpoint = NULL', status, indexed, error)
   }
 
@@ -137,7 +165,10 @@ export class ReindexStore {
       .prepare('SELECT status, COUNT(*) AS n FROM reindex_files GROUP BY status')
       .all<{ status: keyof typeof files; n: number }>()
     for (const { status, n } of results) files[status] = n
-    return { ...row, files }
+    const stalled = row.phase !== 'finished' && Date.now() - Date.parse(row.updated_at!) > STALLED_AFTER_MS
+    if (!stalled) return { ...row, files }
+    const note = `Nothing has happened since ${row.updated_at}. An admin can continue it with POST /api/admin/reindex.`
+    return { ...row, files, problem: row.problem ? `${row.problem} ${note}` : note }
   }
 
   /** What only an administrator needs to see. */
@@ -145,7 +176,7 @@ export class ReindexStore {
     const counts = await this.db
       .prepare(
         `SELECT (SELECT COALESCE(SUM(indexed), 0) FROM reindex_files) AS indexed,
-                (SELECT COUNT(*) FROM conversations WHERE uploaded_at = 0) AS copied_records`
+                (SELECT COUNT(*) FROM conversations WHERE uploaded_at = 0 AND ready = 1) AS copied_records`
       )
       .first<{ indexed: number; copied_records: number }>()
     const { results } = await this.db

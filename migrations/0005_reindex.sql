@@ -7,11 +7,13 @@ CREATE TABLE reindex (
     step INTEGER NOT NULL,           -- queue messages for an earlier step are ignored
     phase TEXT NOT NULL CHECK (phase IN ('listing', 'files', 'records', 'finished')),
     cursor TEXT,                     -- next page while listing files or reading old records
+    starts INTEGER NOT NULL DEFAULT 0, -- of this page of old records, since the last one was done
     problem TEXT,                    -- why it is waiting, until it makes progress again
     started_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
+-- Also holds old KV records that could not be copied, under their KV key.
 CREATE TABLE reindex_files (
     r2_key TEXT PRIMARY KEY,
     upload_id TEXT NOT NULL,

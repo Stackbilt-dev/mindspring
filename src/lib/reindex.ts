@@ -2,9 +2,9 @@ import { AiModelError, type AiFailureCode } from './ai-error'
 import { importConversations } from './conversation-import'
 import { BATCHES_PER_RUN, importFile, type FileImport } from './import-file'
 import { ImportReport, UnusableFileError } from './import-report'
-import { asConversation, readOldRecords } from './old-records'
-import { ReindexStore, type FileOutcome, type ReindexState } from './reindex-store'
-import type { Env, IngestionMessage } from './types'
+import { asConversation, readOldRecords, recordKey } from './old-records'
+import { ReindexStore, type FileOutcome, type ReindexState, type ReindexStatus } from './reindex-store'
+import type { ConversationRecord, Env, IngestionMessage } from './types'
 
 /**
  * Imports every stored upload again, one file at a time, oldest first, and then
@@ -17,7 +17,11 @@ import type { Env, IngestionMessage } from './types'
  */
 
 const MAX_STARTS = 3
-const RETRY_SECONDS = 30
+/** Before the second and the third try. After that there is nothing to wait for. */
+const RETRY_SECONDS = [30, 600]
+/** After any other failure, for example when R2 cannot list the files. */
+const OUTAGE_SECONDS = 300
+const STOPPED = 'The import stopped without an error, for example because it ran out of memory or CPU time.'
 
 /** Failures that say nothing about the file: wait and try again, however long it takes. */
 const WAIT_SECONDS: Partial<Record<AiFailureCode, number>> = {
@@ -37,6 +41,16 @@ class Pause extends Error {
 export async function startReindex(env: Env): Promise<void> {
   const run = await reindexStore(env).start()
   await env.INGESTION_QUEUE.send({ reindex: { run, step: 0 } })
+}
+
+/** How far it is. `problem` says why it waits, stands still or still has to be started. */
+export async function reindexStatus(env: Env): Promise<ReindexStatus> {
+  const status = await reindexStore(env).status()
+  if (status.phase !== 'not_started') return status
+  // Only versions before v0.5 wrote these keys.
+  const { keys } = await env.KV.list({ prefix: 'processed:', limit: 1 })
+  const problem = 'Conversations from an earlier version still have to be imported again. An admin can start this with POST /api/admin/reindex.'
+  return keys.length > 0 ? { ...status, problem } : status
 }
 
 export function reindexStore(env: Env): ReindexStore {
@@ -65,8 +79,9 @@ export async function continueReindex(
       state = next
     }
   } catch (err) {
-    if (!(err instanceof Pause)) throw err
-    pause = err
+    // The reason has to be visible in the status. If it cannot be stored either, the queue tries again.
+    if (!(err instanceof Pause)) console.error('Reindexing failed:', err)
+    pause = err instanceof Pause ? err : new Pause(String(err), OUTAGE_SECONDS)
   }
   if (state.phase !== 'finished') {
     // Sent first: if this message is delivered again after that, the extra one is ignored.
@@ -99,13 +114,47 @@ async function advance(state: ReindexState, batches: number, store: ReindexStore
   }
 
   const { records, cursor } = await readOldRecords(env, env.DB!, store, state.cursor)
-  const missing = records.filter((r) => !r.inDatabase).map((r) => r.record)
-  for (const uploadId of new Set(missing.map((r) => r.upload_id))) {
-    const conversations = missing.filter((r) => r.upload_id === uploadId).map(asConversation)
-    await orPause(importConversations(conversations, { id: uploadId, uploaded_at: 0 }, env, new ImportReport()))
-  }
+  const failed = await store.failedRecords(records.map((r) => recordKey(r.record)))
+  const missing = records.filter((r) => !r.inDatabase && !failed.has(recordKey(r.record))).map((r) => r.record)
+  await copyRecords(missing, state, store, env)
   await store.move({ run, phase: cursor ? 'records' : 'finished', cursor })
   return 1
+}
+
+/** Copy a page of old records. If that keeps failing, copy them one by one and leave out what fails. */
+async function copyRecords(records: ConversationRecord[], { run, starts }: ReindexState, store: ReindexStore, env: Env): Promise<void> {
+  const copy = async (some: ConversationRecord[]) => {
+    for (const uploadId of new Set(some.map((r) => r.upload_id))) {
+      const conversations = some.filter((r) => r.upload_id === uploadId).map(asConversation)
+      await orPause(importConversations(conversations, { id: uploadId, uploaded_at: 0 }, env, new ImportReport()))
+    }
+  }
+  if (records.length === 0) return
+
+  if (starts < RETRY_SECONDS.length) {
+    await store.countPageStart(run, starts + 1)
+    try {
+      return await copy(records)
+    } catch (err) {
+      if (err instanceof Pause) await store.countPageStart(run, 0)
+      throw err instanceof Pause ? err : new Pause(String(err), RETRY_SECONDS[starts])
+    }
+  }
+  for (const record of records) {
+    const key = recordKey(record)
+    await store.failRecord(key, record.upload_id, STOPPED)
+    try {
+      await copy([record])
+      await store.forgetRecord(key)
+    } catch (err) {
+      if (err instanceof Pause) {
+        await store.forgetRecord(key)
+        throw err
+      }
+      console.error(`Copying ${key} failed:`, err)
+      await store.noteError(key, String(err))
+    }
+  }
 }
 
 /** Returns null when no file is left. */
@@ -114,8 +163,7 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
   if (!file) return null
   const key = file.r2_key
   if (file.starts >= MAX_STARTS) {
-    const error = file.error ?? 'The import stopped without an error, for example because it ran out of memory or CPU time.'
-    await store.finishFile(key, 'failed', { error })
+    await store.finishFile(key, 'failed', { error: file.error ?? STOPPED })
     return 1
   }
 
@@ -135,18 +183,21 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
     }
     console.error(`Reindexing ${file.upload_id} failed:`, err)
     await store.noteError(key, String(err))
-    throw new Pause(String(err), RETRY_SECONDS)
+    throw new Pause(String(err), RETRY_SECONDS[file.starts] ?? 1)
   }
 
-  if (result.done) await store.finishFile(key, outcome(result), { indexed: result.checkpoint.indexed })
+  if (result.done) await store.finishFile(key, ...outcome(result))
   else await store.saveCheckpoint(key, result.checkpoint)
   return Math.max(result.batches, 1)
 }
 
-function outcome({ foundConversation, checkpoint }: FileImport): FileOutcome {
-  if (!foundConversation) return 'no_conversations'
-  const { unreadable_json, unrecognized_format } = checkpoint.skipped.conversations
-  return unreadable_json || unrecognized_format ? 'partial' : 'imported'
+function outcome({ foundConversation, checkpoint }: FileImport): [FileOutcome, { indexed: number; error?: string }] {
+  const { indexed, skipped } = checkpoint
+  const { unreadable_json, unrecognized_format } = skipped.conversations
+  if (!foundConversation) {
+    return unreadable_json ? ['failed', { indexed, error: 'Nothing in this file could be read. It may be damaged.' }] : ['no_conversations', { indexed }]
+  }
+  return [unreadable_json || unrecognized_format ? 'partial' : 'imported', { indexed }]
 }
 
 async function orPause<T>(work: Promise<T>): Promise<T> {

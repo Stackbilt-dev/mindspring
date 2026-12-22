@@ -44,7 +44,7 @@ export function deployment(options: FakeEnvOptions = {}) {
     return { uploadId, key }
   }
   /** Deliver every queued message until none is left, or `max` of them. */
-  const deliver = async (max = Infinity) => {
+  const deliver = async (max = Infinity, beforeRun = () => {}) => {
     let deliveries = 0
     let messages = 0
     for (let next: IngestionMessage | undefined; messages < max && (next = fake.sent.shift()); ) {
@@ -53,6 +53,7 @@ export function deployment(options: FakeEnvOptions = {}) {
         retry = false
         deliveries++
         fake.nextDelivery()
+        beforeRun()
         const message = { body: structuredClone(next), attempts: attempt + 1, ack: () => undefined, retry: () => void (retry = true) }
         await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
       }

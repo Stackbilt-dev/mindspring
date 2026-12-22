@@ -7,6 +7,8 @@ import type { ConversationRecord, Env } from './types'
 const RECORDS_PER_PAGE = 50
 const PREFIX = 'conv:'
 
+export const recordKey = ({ id }: ConversationRecord) => PREFIX + id
+
 export interface OldRecord {
   record: ConversationRecord
   /** Its conversation is in D1, complete or from a file. */
@@ -59,7 +61,8 @@ function parse(name: string, value: string | null): ConversationRecord | null {
   }
   const isConversation = (record?.source === 'gpt' || record?.source === 'claude') && !record.notebook_id
   if (!isConversation || typeof record?.text !== 'string') return null
-  return { ...(record as ConversationRecord), id: name.slice(PREFIX.length) }
+  const { title = 'Untitled Conversation', upload_id = '' } = record
+  return { ...(record as ConversationRecord), title, upload_id, id: name.slice(PREFIX.length) }
 }
 
 /**

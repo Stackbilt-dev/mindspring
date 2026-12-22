@@ -170,10 +170,12 @@
       text = `Importing your earlier files again: ${total - files.pending} of ${total} done.`;
     } else if (phase === 'records') {
       text = 'Copying earlier conversations whose file is gone.';
+    } else if (phase === 'not_started' && problem) {
+      return `<p class="hint">${escapeHTML(problem)} Until then, search does not find them.</p>`;
     } else {
-      return files.failed > 0 ? `<p class="hint">${Number(files.failed)} of your earlier files could not be imported again. An admin key can see why at /api/admin/reindex.</p>` : '';
+      return files.failed > 0 ? `<p class="hint">${Number(files.failed)} of your earlier files or conversations could not be imported again. An admin key can see why at /api/admin/reindex.</p>` : '';
     }
-    return `<p class="hint">${escapeHTML(text)} Search does not cover everything yet.${problem ? ` Waiting: ${escapeHTML(problem)}` : ''}</p>`;
+    return `<p class="hint">${escapeHTML(text)} Search does not cover everything yet.${problem ? ` Problem: ${escapeHTML(problem)}` : ''}</p>`;
   }
 
   async function loadReindex() {

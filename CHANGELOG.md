@@ -22,7 +22,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
-- ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation. If nothing is said on that branch, the newest one is imported.
+- ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation. If nothing is said on that branch, the newest one on which something is said is imported.
 - Claude imports read text blocks when a message has no `text`, and include the text of attachments, labeled `[Attachment: name]`.
 - A failure to embed or store a batch now makes the queue retry the import. It used to be logged as a JSON parse error, and the import finished as `completed` without up to 100 conversations.
 - An upload that will be retried stays `processing`, with the reason in `errorMessage`. It is `failed` only when no retry is left. A notebook job that runs out of retries is now marked `failed` too.

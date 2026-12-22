@@ -175,14 +175,18 @@ describe('importing stored files again', () => {
     const running = await shown({ phase: 'files', files, problem: 'No <b>allowance</b> left.' })
     expect(running).toContain('7 of 10 done')
     expect(running).toContain('Search does not cover everything yet')
-    expect(running).toContain('Waiting: No &lt;b&gt;allowance&lt;/b&gt; left.')
+    expect(running).toContain('Problem: No &lt;b&gt;allowance&lt;/b&gt; left.')
     expect(await shown({ phase: 'records', files, problem: null })).toContain('Search does not cover everything yet')
   })
 
   it('names failed files when finished, and says nothing when all is well', async () => {
-    expect(await shown({ phase: 'finished', files, problem: null })).toContain('1 of your earlier files could not')
+    expect(await shown({ phase: 'finished', files, problem: null })).toContain('1 of your earlier files or conversations could not')
     expect(await shown({ phase: 'finished', files: { ...files, failed: 0 }, problem: null })).toBe('')
     expect(await shown({ phase: 'not_started', files: { ...files, failed: 0 }, problem: null })).toBe('')
+  })
+
+  it('says when earlier conversations still have to be imported', async () => {
+    expect(await shown({ phase: 'not_started', files, problem: 'Start <it>.' })).toContain('Start &lt;it&gt;.')
   })
 
   it('says when it could not find out', async () => {

@@ -30,7 +30,7 @@ export async function handleIngestion(
         message.ack()
       } catch (err) {
         console.error('Reindexing failed:', err)
-        message.retry({ delaySeconds: 30 })
+        message.retry({ delaySeconds: 30 * 10 ** (message.attempts - 1) })
       }
       continue
     }

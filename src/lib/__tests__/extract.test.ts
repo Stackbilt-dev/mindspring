@@ -60,8 +60,9 @@ describe('extractConversation', () => {
       old: said('old', 'q', 'assistant', 'Old answer', 2),
       new: said('new', 'q', 'assistant', 'New answer', 3),
     }
-    for (const current_node of ['root', 'system']) {
-      const conversation = extractConversation({ id: 'x', mapping, current_node })
+    const empty = { ...mapping, blank: said('blank', 'root', 'user', '', 9), late: said('late', 'root', 'system', 'Setup', 10) }
+    for (const current_node of ['root', 'system', 'blank', 'late', undefined]) {
+      const conversation = extractConversation({ id: 'x', mapping: empty, current_node })
       expect(conversation?.messages.map((m) => m.text)).toEqual(['Question', 'New answer'])
     }
     expect(extractConversation({ id: 'x', mapping, current_node: 'old' })?.messages.at(-1)?.text).toBe('Old answer')
