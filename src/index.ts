@@ -111,6 +111,7 @@ app.route('/api/v2/workspaces/:workspaceId/notebooks', notebooksV2Manage)
 // --- Stats: requires 'read' scope ---
 app.use('/api/stats', requireAuth('read'))
 app.use('/api/health', requireAuth('read'))
+app.use('/api/reindex', requireAuth('read'))
 app.route('/api', stats)
 
 // --- Public root ---
@@ -132,11 +133,15 @@ app.get('/', (c) => {
       'GET /api/conversations/:id/similar': 'Find similar conversations',
       'GET /api/stats': 'Collection statistics',
       'GET /api/health': 'Service health check',
+      'GET /api/reindex': 'Progress of importing stored uploads again',
       'POST /api/auth/keys': 'Create API key (admin)',
       'GET /api/auth/keys': 'List API keys (admin)',
       'DELETE /api/auth/keys/:name': 'Revoke API key (admin)',
       'GET /api/telemetry': 'Query flow logs (admin)',
       'POST /api/admin/notebook-vectors/rewrite': 'Make older notebook chunks searchable (admin)',
+      'POST /api/admin/reindex': 'Import every stored upload again (admin)',
+      'GET /api/admin/reindex': 'Progress, and which files are incomplete (admin)',
+      'POST /api/admin/reindex/cleanup': 'Delete conversation vectors from before v0.5 (admin)',
     },
   })
 })

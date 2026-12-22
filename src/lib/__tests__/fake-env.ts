@@ -42,6 +42,8 @@ export interface FakeEnvOptions {
   rows?: Row[] | ((sql: string, params: unknown[]) => Row[])
   /** Objects in the upload bucket. */
   files?: Record<string, string>
+  /** When they were uploaded. */
+  uploadedAt?: Record<string, Date>
   kv?: Record<string, string>
   /** Upsert calls to the conversation index that fail, counted from 1. */
   failUpserts?: number[]
@@ -64,6 +66,8 @@ export interface FakeEnv {
   /** Texts embedded for the conversation index. */
   embedded: string[]
   sent: IngestionMessage[]
+  /** The delay of each message sent, in seconds. */
+  delays: number[]
   nextDelivery: () => void
 }
 
@@ -118,11 +122,24 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   const lastPut = new Map<string, number>()
   const writeParams: unknown[][] = []
 
+  const uploadedAt = (key: string) => options.uploadedAt?.[key] ?? new Date(Date.UTC(2026, 5, 1))
+  const delays: number[] = []
+
+  /** https://developers.cloudflare.com/kv/platform/limits/ */
+  let kvCalls = 0
+  const countKvCall = () => {
+    if (++kvCalls > 1000) throw new Error('Too many API requests by single Worker invocation')
+  }
+
   const env = {
     KV: {
-      get: async (key: string) => kv.get(key) ?? null,
+      get: async (key: string) => {
+        countKvCall()
+        return kv.get(key) ?? null
+      },
       // One write per second to a key. Only checked where the import writes.
       put: async (key: string, value: string) => {
+        countKvCall()
         if (key.startsWith('upload:')) {
           if (Date.now() - (lastPut.get(key) ?? -Infinity) < 1000) throw new Error('KV PUT failed: 429 Too Many Requests')
           lastPut.set(key, Date.now())
@@ -130,10 +147,14 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         kv.set(key, value)
       },
       delete: async (key: string) => void kv.delete(key),
-      list: async ({ prefix }: KVNamespaceListOptions) => ({
-        keys: [...kv.keys()].filter((name) => name.startsWith(prefix ?? '')).map((name) => ({ name })),
-        list_complete: true,
-      }),
+      list: async ({ prefix, limit = 1000, cursor }: KVNamespaceListOptions) => {
+        countKvCall()
+        const names = [...kv.keys()].filter((name) => name.startsWith(prefix ?? '') && name > (cursor ?? '')).sort()
+        const keys = names.slice(0, limit).map((name) => ({ name }))
+        return names.length > limit
+          ? { keys, list_complete: false, cursor: keys[limit - 1].name }
+          : { keys, list_complete: true }
+      },
     },
     UPLOADS_BUCKET: {
       get: async (key: string, { range }: { range?: { offset: number } } = {}) => {
@@ -142,7 +163,14 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         const bytes = new TextEncoder().encode(file)
         const offset = range?.offset ?? 0
         if (offset > 0 && offset >= bytes.length) throw new Error('get: The requested range is not satisfiable (10039)')
-        return { size: bytes.length, body: new Response(bytes.slice(offset)).body }
+        return { size: bytes.length, uploaded: uploadedAt(key), body: new Response(bytes.slice(offset)).body }
+      },
+      // In the order of the keys, 1,000 at most. Two here, so that a test needs few files for a second page.
+      list: async ({ prefix = '', cursor }: R2ListOptions) => {
+        const keys = Object.keys(options.files ?? {}).filter((key) => key.startsWith(prefix) && key > (cursor ?? '')).sort()
+        const page = keys.slice(0, 2)
+        const objects = page.map((key) => ({ key, uploaded: uploadedAt(key) }))
+        return keys.length > 2 ? { objects, truncated: true, cursor: page[1] } : { objects, truncated: false }
       },
     },
     AI: {
@@ -193,6 +221,9 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
           else vectors.push({ id, metadata, score: 0.5 })
         }
       },
+      deleteByIds: async (ids: string[]) => {
+        for (let i = vectors.length - 1; i >= 0; i--) if (ids.includes(vectors[i].id)) vectors.splice(i, 1)
+      },
     },
     CONVERSATION_INDEX: {
       upsert: async (items: VectorizeVector[]) => {
@@ -227,7 +258,9 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       deleteByIds: async (ids: string[]) => ids.forEach((id) => conversationVectors.delete(id)),
     },
     INGESTION_QUEUE: {
-      send: async (message: IngestionMessage) => {
+      send: async (message: IngestionMessage, { delaySeconds = 0 }: QueueSendOptions = {}) => {
+        if (delaySeconds > 86_400) throw new Error('Queue delay too long')
+        delays.push(delaySeconds)
         if (JSON.stringify(message).length > 128_000) throw new Error('Queue message too large')
         sent.push(structuredClone(message))
       },
@@ -256,10 +289,13 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...options.vars,
   } as unknown as Env
 
-  /** The queue delivers a message again later, not within the same second. */
-  const nextDelivery = () => lastPut.clear()
+  /** A new Worker run. The queue delivers a message again later, not within the same second. */
+  const nextDelivery = () => {
+    lastPut.clear()
+    kvCalls = 0
+  }
 
-  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent, nextDelivery }
+  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent, delays, nextDelivery }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */

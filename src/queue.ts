@@ -1,23 +1,17 @@
-import type { Env, IngestionMessage, UploadProgress } from './lib/types'
-import { importItems } from './lib/conversation-import'
-import { ImportReport, UnusableFileError } from './lib/import-report'
-import { parseJsonItems, parseNdjsonItems } from './lib/stream-parser'
+import type { Env, ImportCheckpoint, IngestionMessage, UploadProgress } from './lib/types'
+import { importFile } from './lib/import-file'
+import { UnusableFileError } from './lib/import-report'
+import { continueReindex } from './lib/reindex'
 import { logIngestionEvent } from './lib/telemetry'
 import { failV2Job, processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
 
 /**
  * Queue consumer: imports uploaded conversation files and notebook sources.
  *
- * A Worker has 128 MB of memory, so a file is parsed as a stream and handled in
- * batches. A run also has limits on time, CPU and calls to other services, so a
- * long import continues in a new message that says where to start reading. If a
+ * A long import continues in a new message that says where to start reading. If a
  * run fails, the queue delivers its message again; what it had already stored is
  * recognized as unchanged. Everything left out is counted in the upload status.
  */
-
-const BATCH_ITEMS = 100
-const BATCH_BYTES = 8 * 1024 * 1024
-const BATCHES_PER_RUN = 10
 
 /** How often a run stores its progress. */
 const PROGRESS_INTERVAL_MS = 5000
@@ -30,6 +24,17 @@ export async function handleIngestion(
   env: Env
 ): Promise<void> {
   for (const message of batch.messages) {
+    if (message.body.reindex) {
+      try {
+        await continueReindex(message.body.reindex, message.attempts, env)
+        message.ack()
+      } catch (err) {
+        console.error('Reindexing failed:', err)
+        message.retry({ delaySeconds: 30 })
+      }
+      continue
+    }
+
     const maybeUploadId = message.body.uploadId ?? message.body.job_id
     const maybeR2Key = message.body.r2Key ?? message.body.r2_key
     const startTime = Date.now()
@@ -105,70 +110,43 @@ async function importUpload(message: IngestionMessage, uploadId: string, r2Key: 
   if (!progress) throw new Error(`No progress record for upload ${uploadId}`)
   if (progress.status === 'completed') return
 
-  const { resume } = message
-  const offset = resume?.position.offset ?? 0
-  const object = await env.UPLOADS_BUCKET.get(r2Key, offset > 0 ? { range: { offset } } : undefined)
-  if (!object) throw new Error(`R2 object not found: ${r2Key}`)
-
-  const parse = progress.fileName.toLowerCase().endsWith('.ndjson') ? parseNdjsonItems : parseJsonItems
-  const report = new ImportReport(resume)
-  let position = resume?.position
-  let batch: unknown[] = []
-  let batchStart = offset
-  let batches = 0
   let progressAt = Date.now()
-  const upload = { id: uploadId, uploaded_at: Date.parse(progress.createdAt) / 1000 || 0 }
-
-  const storeBatch = async () => {
-    await importItems(batch, upload, env, report)
-    batch = []
-    batches++
-    if (Date.now() - progressAt >= PROGRESS_INTERVAL_MS) await showProgress()
-  }
+  const { done, checkpoint, foundConversation } = await importFile({ r2Key, uploadId, fileName: progress.fileName }, env, {
+    resume: message.resume,
+    onBatch: async (position, counts) => {
+      if (Date.now() - progressAt < PROGRESS_INTERVAL_MS) return
+      progressAt = Date.now()
+      await showProgress({ position, ...counts })
+    },
+  })
   // Only for display, so a failure to store it does not stop the import.
-  const showProgress = async () => {
-    progressAt = Date.now()
+  async function showProgress({ position, indexed, skipped }: ImportCheckpoint): Promise<void> {
     await logFailure('progress', () =>
       updateProgress(env, uploadId, {
-        processedConversations: position?.index ?? 0,
-        lastCheckpointIndex: position?.index ?? 0,
-        indexedConversations: report.counts.indexed,
-        skipped: report.counts.skipped,
+        processedConversations: position.index,
+        lastCheckpointIndex: position.index,
+        indexedConversations: indexed,
+        skipped,
       })
     )
   }
 
-  for await (const { index, value, next } of parse(object.body, position)) {
-    position = next
-    if ('error' in value) {
-      report.skipConversation(null, 'unreadable_json')
-      console.warn(`Unreadable item ${index} in ${uploadId}: ${value.error.name}`)
-    } else {
-      batch.push(value.item)
-    }
-    if (batch.length < BATCH_ITEMS && next.offset - batchStart < BATCH_BYTES) continue
-
-    await storeBatch()
-    batchStart = next.offset
-    // At the end of the file there is nothing to continue with, and R2 rejects such a range.
-    if (batches >= BATCHES_PER_RUN && next.offset < object.size) {
-      await showProgress()
-      await env.INGESTION_QUEUE.send({ uploadId, r2Key, resume: { position: next, ...report.counts } })
-      return
-    }
+  if (!done) {
+    await showProgress(checkpoint)
+    await env.INGESTION_QUEUE.send({ uploadId, r2Key, resume: checkpoint })
+    return
   }
-  if (batch.length > 0) await storeBatch()
 
-  const total = position?.index ?? 0
+  const total = checkpoint.position.index
   await updateProgress(env, uploadId, {
-    status: report.foundConversation ? 'completed' : 'failed',
+    status: foundConversation ? 'completed' : 'failed',
     errorMessage: undefined,
     totalConversations: total,
     processedConversations: total,
-    indexedConversations: report.counts.indexed,
-    skipped: report.counts.skipped,
+    indexedConversations: checkpoint.indexed,
+    skipped: checkpoint.skipped,
   })
-  if (!report.foundConversation) {
+  if (!foundConversation) {
     throw new UnusableFileError(
       'No conversations found in this file. Upload conversations.json from a ChatGPT or Claude export.'
     )

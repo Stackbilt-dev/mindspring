@@ -117,7 +117,8 @@ export function conversationText({
 /**
  * ChatGPT keeps every edited prompt and regenerated reply as a branch.
  * `current_node` is the end of the branch the user kept: follow it up through
- * `parent`. Calls `onOther` for each message on another branch.
+ * `parent`. When nothing is said on that branch, take the newest one. Calls
+ * `onOther` for each message on another branch.
  */
 function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): Json[] {
   const nodes = new Map(
@@ -133,15 +134,18 @@ function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): J
   // Without any links there are no branches to tell apart.
   if (![...nodes.keys()].some(parentOf)) return messagesOf(nodes.keys())
 
-  let id: string | null =
-    typeof currentNode === 'string' && nodes.has(currentNode)
-      ? currentNode
-      : newestLeaf(nodes, parentOf)
-  const branch = new Set<string>()
-  while (id !== null && nodes.has(id) && !branch.has(id)) {
-    branch.add(id)
-    id = parentOf(id)
+  const branchTo = (leaf: unknown): Set<string> => {
+    const ids = new Set<string>()
+    let id = typeof leaf === 'string' ? leaf : null
+    while (id !== null && nodes.has(id) && !ids.has(id)) {
+      ids.add(id)
+      id = parentOf(id)
+    }
+    return ids
   }
+  const isSaid = ({ author, role }: Json) => ['user', 'assistant'].includes((isObject(author) ? author.role : role) as string)
+  let branch = branchTo(currentNode)
+  if (!messagesOf(branch).some(isSaid)) branch = branchTo(newestLeaf(nodes, parentOf))
 
   messagesOf([...nodes.keys()].filter((key) => !branch.has(key))).forEach(onOther)
   return messagesOf([...branch].reverse())

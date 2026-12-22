@@ -1,4 +1,6 @@
-import { Hono } from 'hono'
+import { Hono, type HonoRequest } from 'hono'
+import { readOldRecords } from '../lib/old-records'
+import { reindexStore, startReindex } from '../lib/reindex'
 import type { Env } from '../lib/types'
 import { listChunkIds } from '../lib/v2-store'
 import { VectorStore } from '../lib/vectorize'
@@ -15,12 +17,8 @@ const REWRITE_PAGE_SIZE = 20
  * Repeating a page is harmless: it writes the same vectors again.
  */
 admin.post('/notebook-vectors/rewrite', async (c) => {
-  const body: unknown = await c.req.json().catch(() => null)
-  const isObject = typeof body === 'object' && body !== null && !Array.isArray(body)
-  const cursor = isObject ? ((body as { cursor?: unknown }).cursor ?? '') : null
-  if (typeof cursor !== 'string') {
-    return c.json({ error: 'Send a JSON object. cursor must be a string.' }, 400)
-  }
+  const cursor = await readCursor(c.req)
+  if (cursor === null) return c.json({ error: CURSOR_ERROR }, 400)
 
   const ids = await listChunkIds(c.env, cursor, REWRITE_PAGE_SIZE)
   const { rewritten, missing } = await new VectorStore(c.env).rewrite(ids)
@@ -31,5 +29,53 @@ admin.post('/notebook-vectors/rewrite', async (c) => {
     next_cursor: ids.length === REWRITE_PAGE_SIZE ? ids[ids.length - 1] : null,
   })
 })
+
+/**
+ * POST /api/admin/reindex — import every stored upload again, or continue if
+ * that has not finished. Repeating the call is harmless.
+ */
+admin.post('/reindex', async (c) => {
+  await startReindex(c.env)
+  return c.json(await reindexStatus(c.env), 202)
+})
+
+/** GET /api/admin/reindex — how far it is, and which files are incomplete. */
+admin.get('/reindex', async (c) => c.json(await reindexStatus(c.env)))
+
+/**
+ * POST /api/admin/reindex/cleanup — delete the vectors from before v0.5 of
+ * conversations that the new index has. The old text stays in KV.
+ *
+ * Handles one page per call. Send the returned `next_cursor` until it is null.
+ */
+admin.post('/reindex/cleanup', async (c) => {
+  const cursor = await readCursor(c.req)
+  if (cursor === null) return c.json({ error: CURSOR_ERROR }, 400)
+  const store = reindexStore(c.env)
+  if ((await store.status()).phase !== 'finished') {
+    return c.json({ error: 'The reindex has not finished. Start it, or wait for it, before cleaning up.' }, 409)
+  }
+
+  const page = await readOldRecords(c.env, c.env.DB!, store, cursor || null)
+  const ids = page.records.filter((r) => r.replaced).map((r) => r.record.id)
+  if (ids.length > 0) await c.env.VECTORIZE.deleteByIds(ids)
+  return c.json({ deleted: ids.length, kept: page.records.length - ids.length, next_cursor: page.cursor })
+})
+
+const CURSOR_ERROR = 'Send a JSON object. cursor must be a string.'
+
+/** The cursor in the body, '' for the first page, or null if the body is invalid. */
+async function readCursor(req: HonoRequest): Promise<string | null> {
+  const body: unknown = await req.json().catch(() => null)
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+  const cursor = (body as { cursor?: unknown }).cursor ?? ''
+  return typeof cursor === 'string' ? cursor : null
+}
+
+async function reindexStatus(env: Env) {
+  const store = reindexStore(env)
+  const [status, details] = await Promise.all([store.status(), store.details()])
+  return { ...status, ...details }
+}
 
 export { admin }

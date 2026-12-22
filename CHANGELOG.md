@@ -8,7 +8,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 - Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
-- **Do not deploy this state yet.** Search, chat and browse now read only the new storage, so conversations imported before are missing until their files are imported again. The next change rebuilds them from the stored uploads.
+- After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Upgrading conversations to v0.5" in the README.
 
 ### Fixed
 
@@ -22,7 +22,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
-- ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation.
+- ChatGPT imports follow the branch you kept. Regenerated replies and earlier versions of edited prompts used to be indexed as if they were part of the conversation. If nothing is said on that branch, the newest one is imported.
 - Claude imports read text blocks when a message has no `text`, and include the text of attachments, labeled `[Attachment: name]`.
 - A failure to embed or store a batch now makes the queue retry the import. It used to be logged as a JSON parse error, and the import finished as `completed` without up to 100 conversations.
 - An upload that will be retried stays `processing`, with the reason in `errorMessage`. It is `failed` only when no retry is left. A notebook job that runs out of retries is now marked `failed` too.
@@ -36,6 +36,10 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - CI now runs. GitHub had rejected `ci.yml` since it was added, because a job-level `if` used the `secrets` context, so type-check and tests had not been running on pushes or pull requests.
 - The live v2 smoke test runs only on pushes to `main`. It skips when no credentials are configured and fails when only one of the two is set.
 
+### Added
+
+- `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
+
 ### Changed
 
 - Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.
@@ -47,8 +51,9 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - `/api/stats` counts conversations and messages. Its `description` is now that of the conversation index.
 - Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
 - Importing a newer export updates the conversations that changed, removes what is gone from them, and writes nothing for the others. It used to skip every conversation it knew.
-- An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`. One rare case is missed: a conversation changed and changed back, the exports have equal update times, and the queue delivers them out of order.
+- An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`. One rare case is missed: a conversation changed and changed back, the exports have equal update times, and the queue delivers them out of order. Importing the stored uploads again corrects it.
 - Imports run one at a time (`max_concurrency = 1`), and a long one continues in new queue messages.
+- When Workers AI fails during an import, the upload status gives the same reasons as search and chat.
 - The upload status has `indexedConversations` and `skipped`, with counts by reason for everything left out, and the upload page shows them. A `chat_export` source lists what it left out in its job's `errorMessage`, also when the job completed.
 - Messages that ChatGPT hides, model reasoning, and Claude tool calls and results are not indexed.
 - The chat model is set by the new `CHAT_MODEL` variable. The default is `@cf/google/gemma-4-26b-a4b-it`.

@@ -216,6 +216,40 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
 | `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
 | `POST` | `/api/admin/notebook-vectors/rewrite` | `admin` | Make older notebook chunks searchable. See below. |
+| `POST` | `/api/admin/reindex` | `admin` | Import every stored upload again, or continue doing so. See below. |
+| `GET` | `/api/admin/reindex` | `admin` | Progress, and the files that failed or were imported in part. |
+| `POST` | `/api/admin/reindex/cleanup` | `admin` | Delete the conversation vectors from before v0.5. See below. |
+
+### Upgrading conversations to v0.5
+
+Conversations are now stored in D1 and in a new Vectorize index. Those from earlier versions have to be imported again, from the uploads that are still in R2. You need the D1 database for this, also if you had left it out before.
+
+1. Before deploying, create the index and the tables:
+
+   ```bash
+   wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
+   wrangler d1 migrations apply mindspring-db --remote
+   ```
+
+2. Deploy, then start the import with an `admin` key:
+
+   ```bash
+   curl -X POST "$MINDSPRING_URL/api/admin/reindex" -H "Authorization: Bearer $ADMIN_KEY"
+   ```
+
+   It runs in the background, one file at a time, oldest first. Until it has finished, search does not cover everything, and the search page says so. New uploads wait their turn in between.
+
+3. Check progress with a `GET` to the same address. `problem` says why it is waiting. If `updated_at` stays the same for more than an hour, send the `POST` again: it continues where it was. When `phase` is `finished`, look at `incomplete_files`. A new `POST` then goes through all files again and tries failed ones again, without storing or embedding unchanged conversations a second time.
+
+4. When you are satisfied, delete the old vectors. Each call handles 50 records. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
+
+   ```bash
+   curl -X POST "$MINDSPRING_URL/api/admin/reindex/cleanup" \
+     -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+     -d '{"cursor": ""}'
+   ```
+
+A conversation whose file is no longer in R2 is copied from its old record, as one plain-text message. Importing a file that contains it replaces the copy. The old records stay in KV. Conversations in which only hidden messages, model reasoning, tool output or empty prompts are left are not imported.
 
 ### Upgrading notebooks to v0.5
 
@@ -243,6 +277,7 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
 |--------|------|-------|-------------|
 | `GET` | `/api/stats` | `read` | Number of conversations and messages, and the conversation index statistics. |
 | `GET` | `/api/health` | `read` | Service health check (D1, both Vectorize indexes, Workers AI). |
+| `GET` | `/api/reindex` | `read` | Progress of importing the stored uploads again. |
 | `GET` | `/` | public | Service info and endpoint listing (or frontend UI if assets are deployed). |
 
 The full OpenAPI 3.1 specification is in [`openapi.yaml`](openapi.yaml).

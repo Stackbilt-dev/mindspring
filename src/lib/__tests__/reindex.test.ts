@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chat, deployment, turns } from './deployment'
+import { ADMIN_KEY, INGEST_KEY, READ_KEY } from './fake-env'
+
+beforeEach(() => {
+  for (const method of ['error', 'warn', 'log'] as const) vi.spyOn(console, method).mockImplementation(() => undefined)
+})
+afterEach(() => void vi.restoreAllMocks())
+
+type App = ReturnType<typeof deployment>
+const PATH = '/api/admin/reindex'
+const start = (app: App) => app.call(PATH, {}, ADMIN_KEY)
+const status = async (app: App) => (await app.call(PATH, undefined, ADMIN_KEY)).body
+const reindex = async (app: App) => {
+  expect((await start(app)).status).toBe(202)
+  await app.deliver()
+  return status(app)
+}
+/** Same update time in every version, so only the upload time tells them apart. */
+const version = (id: string, count: number) => chat(id, turns(count), 1)
+const messagesOf = (app: App, id: string) => app.all('SELECT m.text FROM messages m JOIN conversations c ON c.key = m.conversation_key WHERE c.id = ?', id).length
+
+/** What versions before v0.5 stored for a conversation. */
+const oldRecord = (app: App, id: string, record: Record<string, unknown> = {}) => {
+  const value = { id, title: `Chat ${id}`, text: `Title: Chat ${id}\n\nhuman: Old words of ${id}`, create_time: 1000, update_time: 9e9, source: 'claude', upload_id: 'gone', ...record }
+  app.kv.set(`conv:${id}`, JSON.stringify(value))
+  app.vectors.push({ id, score: 0.9, metadata: {} })
+}
+
+describe('importing the stored uploads again', () => {
+  it('imports every file, and says what it left out', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(2))])
+    app.store('# Notes for a notebook', 'notes.md')
+    app.store([chat('b', turns(1)), { odd: true }])
+    app.store([chat('c', turns(1))].map((c) => JSON.stringify(c)).join('\n'), 'threads.ndjson')
+    app.store('[]')
+    const result = await reindex(app)
+    expect(result).toMatchObject({
+      phase: 'finished', problem: null, indexed: 3, copied_records: 0,
+      files: { pending: 0, imported: 2, partial: 1, no_conversations: 2, failed: 0 },
+      incomplete_files: [{ file: 'uploads/u3/conversations.json', status: 'partial' }],
+    })
+    expect(app.state().conversations.map((c) => [c.id, c.ready]).sort()).toEqual([['a', 1], ['b', 1], ['c', 1]])
+    app.checkIndex()
+  })
+
+  it.each([[[1, 2, 3]], [[1, 3, 2]], [[2, 1, 3]], [[2, 3, 1]], [[3, 1, 2]], [[3, 2, 1]]])(
+    'ends with the last upload when a conversation changed back, with files named in order %j',
+    async (order) => {
+      const app = deployment()
+      // Upload 1 and 3 are the same version, so an import in the order 1, 3, 2 would end with 2.
+      for (const n of order) app.store([version('a', n === 2 ? 5 : 2)], undefined, n)
+      await reindex(app)
+      expect(messagesOf(app, 'a')).toBe(4)
+    }
+  )
+
+  it('ends with the newest version after any history of uploads', async () => {
+    let seed = 1
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+    for (let history = 0; history < 80; history++) {
+      const app = deployment()
+      const files = Array.from({ length: 2 + random(4) }, (_, n) => ({ size: 1 + random(2), day: 1 + random(2), order: n + 1 }))
+      // Some were imported before the reindex, in any order.
+      for (const file of [...files].sort(() => random(3) - 1)) {
+        if (random(2)) await app.upload([chat('a', turns(file.size), file.day)], undefined, file.order)
+        else app.store([chat('a', turns(file.size), file.day)], undefined, file.order)
+      }
+      await reindex(app)
+      const newest = files.reduce((a, b) => (b.day >= a.day ? b : a))
+      expect(messagesOf(app, 'a'), JSON.stringify(files)).toBe(2 * newest.size)
+    }
+  }, 20_000)
+
+  it('includes files uploaded while it runs, in their place', async () => {
+    const app = deployment()
+    app.store([version('a', 2)])
+    app.store([version('a', 5)])
+    await start(app)
+    await app.deliver(0)
+    const [reindexMessage] = app.sent.splice(0)
+    // The third upload is imported first. It has the version of the first one.
+    await app.upload([version('a', 2)])
+    expect(messagesOf(app, 'a')).toBe(4)
+    app.sent.push(reindexMessage)
+    await app.deliver()
+    expect(messagesOf(app, 'a')).toBe(4)
+    expect((await status(app)).files.imported).toBe(3)
+  })
+
+  it('finds a file that was uploaded after the list was made', async () => {
+    const app = deployment()
+    for (let n = 0; n < 12; n++) app.store([chat(`a${n}`, turns(1))])
+    await start(app)
+    await app.deliver(1)
+    expect((await status(app)).phase).toBe('files')
+    app.store([chat('late', turns(1))])
+    await app.deliver()
+    expect((await status(app)).files.imported).toBe(13)
+    expect(messagesOf(app, 'late')).toBe(2)
+  })
+
+  it('writes no conversation and embeds nothing the second time', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(3))])
+    app.store([chat('a', turns(4), 2), chat('b', turns(1))])
+    oldRecord(app, 'c')
+    await reindex(app)
+    const [before, embedded] = [app.state(), app.embedded.length]
+    // Any write to these tables fails from here on.
+    for (const table of ['conversations', 'messages', 'conversation_chunks', 'stale_vectors'])
+      for (const change of ['INSERT', 'UPDATE', 'DELETE'])
+        app.all(`CREATE TRIGGER no_${change}_${table} BEFORE ${change} ON ${table} BEGIN SELECT RAISE(FAIL, 'written'); END`)
+    expect(await reindex(app)).toMatchObject({ phase: 'finished', files: { imported: 2, failed: 0 } })
+    expect(app.state()).toEqual(before)
+    expect(app.embedded).toHaveLength(embedded)
+  })
+
+  it('continues a long file in the next message, and other uploads get their turn', async () => {
+    const app = deployment()
+    const many = Array.from({ length: 1050 }, (_, n) => chat(`m${n}`, turns(1)))
+    app.store(many)
+    await start(app)
+    await app.deliver(1)
+    expect(await status(app)).toMatchObject({ phase: 'files', indexed: 900 })
+    expect(app.sent).toHaveLength(1)
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', indexed: 1050 })
+    expect(app.state().conversations).toHaveLength(1050)
+  })
+})
+
+describe('when something fails', () => {
+  it('ends the same after a crash at any database or queue call', async () => {
+    const prepare = () => {
+      const app = deployment()
+      app.store([chat('a', turns(5))])
+      for (let n = 0; n < 9; n++) app.store('# Notes', 'notes.md') // More than one message can do
+      app.store([chat('a', turns(2), 2), chat('b', turns(3))])
+      oldRecord(app, 'old')
+      return app
+    }
+    const clean = prepare()
+    await reindex(clean)
+    let crashes = 0
+    for (let at = 1; ; at++) {
+      const app = prepare()
+      await start(app)
+      let calls = 0
+      const failOnce = <T extends object>(target: T, method: keyof T) => {
+        const original = target[method] as (...args: unknown[]) => unknown
+        target[method] = ((...args: unknown[]) => {
+          if (++calls === at) throw new Error('connection lost')
+          return original.apply(target, args)
+        }) as T[keyof T]
+      }
+      failOnce(app.env.DB!, 'prepare')
+      failOnce(app.env.DB!, 'batch')
+      failOnce(app.env.INGESTION_QUEUE, 'send')
+      failOnce(app.env.UPLOADS_BUCKET, 'list')
+      failOnce(app.env.KV, 'list')
+      await app.deliver()
+      if (calls < at) break
+      crashes++
+      expect((await status(app)).phase, `call ${at}`).toBe('finished')
+      expect((await status(app)).files, `call ${at}`).toEqual({ pending: 0, imported: 2, partial: 0, no_conversations: 9, failed: 0 })
+      expect(app.state(), `call ${at}`).toEqual(clean.state())
+    }
+    expect(crashes).toBeGreaterThan(80)
+  }, 20_000)
+
+  it('marks a file that fails three times as failed, and goes on', async () => {
+    const app = deployment()
+    app.failUpserts.push(1, 2, 3)
+    app.store([chat('a', turns(1))])
+    app.store([chat('b', turns(1))])
+    await start(app)
+    await app.deliver(1)
+    expect(await status(app)).toMatchObject({ phase: 'files', problem: expect.stringContaining('VECTOR_UPSERT_ERROR') })
+    await app.deliver()
+    expect(await status(app)).toMatchObject({
+      phase: 'finished', problem: null, files: { imported: 1, failed: 1 },
+      incomplete_files: [{ file: 'uploads/u1/conversations.json', status: 'failed', error: expect.stringContaining('VECTOR_UPSERT_ERROR') }],
+    })
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 30, 30])
+    // Starting again tries the failed file again.
+    expect((await reindex(app)).files).toMatchObject({ imported: 2, failed: 0 })
+  })
+
+  it('goes on after a file that kills the Worker every time', async () => {
+    const app = deployment()
+    const once = app.store([chat('a', turns(1))]).key
+    const always = app.store([chat('b', turns(1))]).key
+    app.store([chat('c', turns(1))])
+    await start(app)
+    let kills = 0
+    const bucket = app.env.UPLOADS_BUCKET
+    const get = bucket.get
+    // Out of memory: nothing after this call runs, so D1 cannot be written either.
+    const db = app.env.DB!
+    const dbPrepare = db.prepare
+    bucket.get = (async (name: string) => {
+      db.prepare = dbPrepare
+      if (name !== always && (name !== once || kills > 0)) return get(name)
+      kills++
+      db.prepare = () => { throw new Error('killed') }
+      throw new Error('killed')
+    }) as typeof get
+    const { sent } = app
+    for (let next = sent.shift(), message = 0; next && message < 20; next = sent.shift(), message++) {
+      for (let attempts = 1, retry = true; retry && attempts <= 4; attempts++) {
+        retry = false
+        db.prepare = dbPrepare
+        const { default: worker } = await import('../../index')
+        await worker.queue(
+          { messages: [{ body: next, attempts, ack: () => undefined, retry: () => void (retry = true) }] } as never,
+          app.env
+        )
+      }
+    }
+    db.prepare = dbPrepare
+    expect(await status(app)).toMatchObject({
+      phase: 'finished', files: { imported: 2, failed: 1 },
+      incomplete_files: [{ file: always, error: expect.stringContaining('without an error') }],
+    })
+  })
+
+  it('waits when the daily AI allowance is used up, without giving up on a file', async () => {
+    const app = deployment({ aiError: '4006: you have used up your daily free allocation of 10,000 neurons' })
+    app.store([chat('a', turns(1))])
+    await start(app)
+    await app.deliver(6)
+    expect(await status(app)).toMatchObject({ phase: 'files', problem: expect.stringContaining('allowance'), files: { pending: 1, failed: 0 } })
+    expect(app.delays.slice(1)).toEqual([3600, 3600, 3600, 3600, 3600, 3600])
+    app.settings.aiError = undefined
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', problem: null, files: { imported: 1 } })
+  })
+
+  it('lists from the first page when started again, because the old cursor may not work', async () => {
+    const app = deployment()
+    for (let n = 0; n < 25; n++) app.store([chat(`a${n}`, turns(1))])
+    await start(app)
+    await app.deliver(1)
+    expect((await status(app)).phase).toBe('listing')
+    const list = app.env.UPLOADS_BUCKET.list.bind(app.env.UPLOADS_BUCKET)
+    const cursors: Array<string | undefined> = []
+    app.env.UPLOADS_BUCKET.list = (options) => {
+      cursors.push(options?.cursor)
+      return list(options)
+    }
+    await start(app)
+    await app.deliver()
+    expect(cursors[0]).toBeUndefined()
+    expect((await status(app)).files.imported).toBe(25)
+  })
+
+  it('ignores a message that is delivered twice, or belongs to an earlier start', async () => {
+    const app = deployment()
+    for (let n = 0; n < 25; n++) app.store([chat(`a${n}`, turns(1))])
+    await start(app)
+    const first = structuredClone(app.sent[0])
+    await app.deliver(1)
+    app.sent.push(first)
+    await app.deliver(2)
+    expect(app.sent).toHaveLength(1)
+
+    const { files } = await status(app)
+    await start(app)
+    expect((await status(app)).files).toEqual(files) // Continues, and does not begin again
+    expect(app.sent).toHaveLength(2)
+    await app.deliver(1) // The message of the earlier start
+    expect((await status(app)).files).toEqual(files)
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', files: { imported: 25 } })
+  })
+})
+
+describe('conversations whose file is gone', () => {
+  it('copies them as one message that can be found', async () => {
+    const app = deployment()
+    oldRecord(app, 'a')
+    oldRecord(app, 'g', { source: 'gpt', upload_id: 'gone-too' })
+    expect(await reindex(app)).toMatchObject({ phase: 'finished', copied_records: 2 })
+    const { body } = await app.call('/api/conversations/a')
+    expect(body).toMatchObject({ title: 'Chat a', source: 'claude', create_time: 1000, update_time: 0 })
+    expect(body.messages).toMatchObject([{ position: 0, text: 'human: Old words of a' }])
+    expect((await app.call('/api/search?q=old+words+of+a')).body.results[0].id).toBe('a')
+  })
+
+  it('leaves out notebook chunks and records it cannot read', async () => {
+    const app = deployment()
+    oldRecord(app, 'chunk', { source: 'doc', notebook_id: 'n' })
+    oldRecord(app, 'in-notebook', { notebook_id: 'n' })
+    app.kv.set('conv:broken', '{')
+    app.kv.set('conv:null', 'null')
+    expect(await reindex(app)).toMatchObject({ phase: 'finished', copied_records: 0 })
+    expect(app.state().conversations).toEqual([])
+  })
+
+  it('goes through every page', async () => {
+    const app = deployment()
+    for (let n = 0; n < 2000; n++) oldRecord(app, `r${n}`, n % 20 ? { notebook_id: 'n' } : {})
+    await start(app)
+    // Each message is delivered once, so each run stays within the limit of KV calls.
+    expect(await app.deliver(1)).toEqual({ messages: 1, deliveries: 1 })
+    expect((await status(app)).phase).toBe('records')
+    const { messages, deliveries } = await app.deliver()
+    expect(deliveries).toBe(messages)
+    expect(await status(app)).toMatchObject({ phase: 'finished', copied_records: 100 })
+  })
+
+  it('never replaces an imported conversation, and a file replaces a copy whatever its time', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(2))])
+    oldRecord(app, 'a')
+    oldRecord(app, 'b')
+    await reindex(app)
+    expect(messagesOf(app, 'a')).toBe(4)
+
+    await app.upload([{ ...chat('b', turns(2)), updated_at: undefined, created_at: undefined }])
+    expect(messagesOf(app, 'b')).toBe(4)
+    expect((await reindex(app)).copied_records).toBe(0)
+    expect(messagesOf(app, 'b')).toBe(4)
+  })
+
+  it('does not copy a conversation without an ID again when its file was imported', async () => {
+    const app = deployment()
+    app.store([{ ...chat('', turns(1)), uuid: undefined }])
+    app.store([chat('b', turns(1)), { odd: true }])
+    oldRecord(app, 'made-up-id', { upload_id: 'u1' })
+    oldRecord(app, 'odd', { upload_id: 'u2' }) // The file was imported only in part
+    await reindex(app)
+    const ids = app.state().conversations.map((c) => c.id.replace(/^content-.*/, 'from content')).sort()
+    expect(ids).toEqual(['b', 'from content', 'odd'])
+  })
+})
+
+describe('cleaning up', () => {
+  const cleanup = (app: App, cursor = '') => app.call(`${PATH}/cleanup`, { cursor }, ADMIN_KEY)
+
+  it('deletes only the old vectors of conversations that can be found without them', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(1)), { ...chat('', turns(1)), uuid: undefined }])
+    for (const id of ['a', 'made-up-id']) oldRecord(app, id, { upload_id: 'u1' })
+    oldRecord(app, 'gone')
+    oldRecord(app, 'chunk', { source: 'doc', notebook_id: 'n' })
+    expect((await cleanup(app)).status).toBe(409)
+    await start(app)
+    expect((await cleanup(app)).status).toBe(409)
+    await app.deliver()
+
+    app.all(`UPDATE conversations SET ready = 0 WHERE id = 'gone'`)
+    expect((await cleanup(app)).body).toEqual({ deleted: 2, kept: 1, next_cursor: null })
+    expect(app.vectors.map((v) => v.id)).toEqual(['gone', 'chunk'])
+    expect([...app.kv.keys()].filter((key) => key.startsWith('conv:'))).toHaveLength(4)
+  })
+
+  it('handles one page per call', async () => {
+    const app = deployment()
+    for (let n = 0; n < 70; n++) oldRecord(app, `r${n}`)
+    await reindex(app)
+    const first = (await cleanup(app)).body
+    expect(first).toMatchObject({ deleted: 50, next_cursor: expect.any(String) })
+    expect((await cleanup(app, first.next_cursor)).body).toEqual({ deleted: 20, kept: 0, next_cursor: null })
+    expect(app.vectors).toEqual([])
+  })
+
+  it('returns 400 for a cursor that is not a string', async () => {
+    const app = deployment()
+    for (const body of [{ cursor: 5 }, []]) expect((await app.call(`${PATH}/cleanup`, body, ADMIN_KEY)).status).toBe(400)
+  })
+})
+
+describe('access and progress', () => {
+  it('needs an admin key', async () => {
+    const app = deployment()
+    for (const key of [READ_KEY, INGEST_KEY]) {
+      expect((await app.call(PATH, {}, key)).status).toBe(403)
+      expect((await app.call(PATH, undefined, key)).status).toBe(403)
+      expect((await app.call(`${PATH}/cleanup`, {}, key)).status).toBe(403)
+    }
+    expect(app.sent).toEqual([])
+  })
+
+  it('shows progress to a read key, without file names', async () => {
+    const app = deployment()
+    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'not_started' })
+    expect((await app.call('/api/reindex', undefined, 'wrong')).status).toBe(401)
+    for (let n = 0; n < 25; n++) app.store([chat(`a${n}`, turns(1))])
+    await start(app)
+    await app.deliver(1)
+    expect((await app.call('/api/reindex')).body).toEqual({ phase: 'listing', problem: null, files: { pending: 20, imported: 0, partial: 0, no_conversations: 0, failed: 0 } })
+  })
+})
