@@ -5,8 +5,8 @@
 export class SearchFailedError extends Error {
   readonly code = 'search_failed'
 
-  constructor(cause: unknown) {
-    super('Search failed. Try again. The Worker logs have the details.', { cause })
+  constructor(cause: unknown, message = 'Search failed. Try again. The Worker logs have the details.') {
+    super(message, { cause })
     this.name = 'SearchFailedError'
   }
 }

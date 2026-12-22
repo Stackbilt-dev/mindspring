@@ -10,7 +10,7 @@
   - notebooks CRUD/read lifecycle (workspace scoped)
   - source registration + ingestion jobs
   - job status polling
-  - notebook chat with citation fallback
+  - notebook chat with citations
   - notebook search + chunk diagnostics
   - artifact create/list/detail with snapshot hashes and stale detection
 - v2 parsers currently implemented:

@@ -36,6 +36,7 @@ export interface FakeEnvOptions {
   textModel?: (model: string, input: Record<string, unknown>) => unknown
   /** What D1 returns, for every query or per query. */
   rows?: Row[] | ((sql: string, params: unknown[]) => Row[])
+  kv?: Record<string, string>
   vars?: Partial<Env>
 }
 
@@ -68,6 +69,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     [`apikey:${READ_KEY}`, keyRecord('read')],
     [`apikey:${INGEST_KEY}`, keyRecord('ingest')],
     [`apikey:${ADMIN_KEY}`, keyRecord('admin')],
+    ...Object.entries(options.kv ?? {}),
   ])
   const textCalls: FakeEnv['textCalls'] = []
   const writes: string[] = []
@@ -111,10 +113,12 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
           .slice(0, topK)
         return { matches, count: matches.length }
       },
-      getByIds: async (ids: string[]) =>
-        vectors
+      getByIds: async (ids: string[]) => {
+        if (options.vectorizeDown) throw new Error('VECTOR_GET_ERROR: internal detail')
+        return vectors
           .filter((v) => ids.includes(v.id))
-          .map(({ id, metadata }) => ({ id, metadata, values: [0.1] })),
+          .map(({ id, metadata }) => ({ id, metadata, values: [0.1] }))
+      },
       // A rewritten vector enters the metadata indexes that exist by then.
       upsert: async (items: Array<{ id: string; metadata: Record<string, unknown> }>) => {
         for (const { id, metadata } of items) {

@@ -98,6 +98,9 @@ paths:
                     description: Synthesized response from the chat model
                   sources:
                     $ref: '#/components/schemas/ChatSources'
+                  incomplete:
+                    type: boolean
+                    description: Notebook chunks took places that further matching conversations could have had
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -122,6 +125,9 @@ paths:
                       - $ref: '#/components/schemas/SearchFailureCode'
                   sources:
                     $ref: '#/components/schemas/ChatSources'
+                  incomplete:
+                    type: boolean
+                    description: Notebook chunks took places that further matching conversations could have had
 
   /api/search:
     get:
@@ -262,16 +268,21 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [results]
+                required: [results, incomplete]
                 properties:
                   results:
                     type: array
                     items:
                       $ref: '#/components/schemas/SearchResult'
+                  incomplete:
+                    type: boolean
+                    description: Notebook chunks took places that further matching conversations could have had
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
 
   /api/uploads/simple:
     post:
@@ -661,8 +672,14 @@ paths:
                   next_cursor:
                     type: string
                     nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+        '502':
+          $ref: '#/components/responses/SearchFailed'
 
   /api/telemetry:
     get:
@@ -796,6 +813,8 @@ paths:
                 properties:
                   note:
                     $ref: '#/components/schemas/SearchNote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '502':
           $ref: '#/components/responses/SearchFailed'
     post:
@@ -870,6 +889,12 @@ paths:
             Chat response with citations. If the chat model fails, `response`
             holds the reason and source excerpts, and `error` holds a `code`
             and `message`.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}:
     get:
@@ -980,6 +1005,8 @@ paths:
                 properties:
                   note:
                     $ref: '#/components/schemas/SearchNote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '502':

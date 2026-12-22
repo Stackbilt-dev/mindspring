@@ -42,6 +42,12 @@ function openChat(replies) {
     requests,
     html: () => byId('app-main').innerHTML,
     results: () => byId('search-results').innerHTML,
+    /** Opens a conversation and returns its "similar" list. */
+    async similar() {
+      window._msNavigate('detail', { id: 'c1', title: 'T', text: 'x' })
+      await new Promise((resolve) => setImmediate(resolve))
+      return byId('similar-list').innerHTML
+    },
     async search(query) {
       window._msNavigate('search')
       byId('search-input').value = query
@@ -119,7 +125,23 @@ describe('chat page', () => {
     ])
   })
 
+  it('says when conversations may be missing from the sources', async () => {
+    const page = openChat([{ status: 200, body: { answer: 'A.', sources, incomplete: true } }, ok('B.')])
+    await page.ask('One?')
+    await page.ask('Two?')
+    expect(page.html().match(/may be missing/g)).toHaveLength(1)
+  })
+
   it('does not name a fixed model', () => {
     expect(openChat([]).html()).not.toMatch(/deepseek/i)
+  })
+})
+
+describe('similar conversations', () => {
+  it('says when the search failed or may be incomplete', async () => {
+    const failed = await openChat([{ status: 502, body: { error: 'Search <failed>.' } }]).similar()
+    expect(failed).toContain('Search &lt;failed&gt;.')
+    const incomplete = await openChat([{ status: 200, body: { results: [], incomplete: true } }]).similar()
+    expect(incomplete).toContain('may be missing')
   })
 })

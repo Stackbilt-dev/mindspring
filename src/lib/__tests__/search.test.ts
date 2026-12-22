@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import worker from '../../index'
+import { VectorStore } from '../vectorize'
 import {
   ADMIN_KEY,
   INGEST_KEY,
@@ -81,6 +82,22 @@ describe('conversation search', () => {
     expect(chat.body.answer).toContain('notebook')
   })
 
+  it('says so in chat and similar too when there are some results', async () => {
+    const vectors = [conversation(1, 0.95), ...many(60, (n) => chunk(n, 0.9)), conversation(2, 0.5)]
+    const kv = { 'conv:c9': JSON.stringify({ id: 'c9', title: 'Chat 9', text: 'text' }) }
+    const chat = await client({ vectors })('/api/chat', { question: 'x' })
+    expect(chat.body).toMatchObject({ sources: [{ id: 'c1' }], incomplete: true })
+    const similar = await client({ vectors, kv })('/api/conversations/c9/similar')
+    expect(similar.body).toMatchObject({ results: [{ id: 'c1' }], incomplete: true })
+  })
+
+  it('does not call a small library or a full page of results incomplete', async () => {
+    const small = await client({ vectors: [chunk(1, 0.9), conversation(1, 0.8)] })('/api/search?q=x')
+    expect(small.body).toMatchObject({ count: 1, incomplete: false })
+    const full = await client({ vectors: many(60, (n) => conversation(n, 0.9)) })('/api/search?q=x&limit=10')
+    expect(full.body).toMatchObject({ count: 10, incomplete: false })
+  })
+
   it('does not call a result incomplete when the rest score too low anyway', async () => {
     const vectors = [...many(60, (n) => chunk(n, 0.1)), conversation(1, 0.9)]
     const res = await client({ vectors })('/api/search?q=x')
@@ -127,6 +144,22 @@ describe('notebook search', () => {
     }
   })
 
+  it('stores the notebook ID that search filters on', async () => {
+    const fake = fakeEnv()
+    const record = { id: 'k1', title: 'T', text: 'x', create_time: 1, update_time: 1, source: 'doc' as const, upload_id: 'u', notebook_id: 'n1' }
+    const store = new VectorStore(fake.env)
+    await store.upsert([{ id: 'k1', vector: [0.1], record }])
+    expect((await store.searchNotebooks([0.1], ['n1'], 5, 0)).results.map((r) => r.id)).toEqual(['k1'])
+    expect((await store.searchConversations([0.1], 5, 0)).results).toEqual([])
+  })
+
+  it.each([['abc'], [-1], [2], [[]]])('rejects threshold %j instead of finding nothing', async (threshold) => {
+    for (const path of [`${notebook}/search`, '/api/v2/workspaces/w/search']) {
+      const res = await client({ vectors: [chunk(1, 0.9)], rows: [notebookRow] })(path, { query: 'x', threshold })
+      expect(res.status).toBe(400)
+    }
+  })
+
   it('names the source in each citation', async () => {
     const one = chunk(1, 0.9)
     const vectors = [{ ...one, metadata: { ...one.metadata, source_id: 's1' } }]
@@ -142,7 +175,7 @@ describe('notebook search', () => {
     }
   })
 
-  it('returns 404 for a notebook outside the workspace', async () => {
+  it('returns 404 when the notebook lookup finds nothing', async () => {
     const res = await client({ vectors: [chunk(1, 0.9)], rows: [] })(`${notebook}/chat`, { message: 'x' })
     expect(res.status).toBe(404)
   })
@@ -183,6 +216,18 @@ describe('POST /api/admin/notebook-vectors/rewrite', () => {
   it('needs an admin key', async () => {
     expect((await client(options())(path, {}, READ_KEY)).status).toBe(403)
     expect((await client(options())(path, {}, INGEST_KEY)).status).toBe(403)
+  })
+
+  it('answers a bad body with 400 and a Vectorize failure with 502', async () => {
+    for (const body of [{ cursor: 5 }, [], 'x']) {
+      expect((await client(options())(path, body, ADMIN_KEY)).status).toBe(400)
+    }
+    const fake = fakeEnv(options())
+    const empty = new Request(`https://example.test${path}`, { method: 'POST', headers: { 'X-API-Key': ADMIN_KEY } })
+    expect((await worker.fetch(empty, fake.env, fakeContext)).status).toBe(400)
+    const down = await client({ ...options(), vectorizeDown: true })(path, {}, ADMIN_KEY)
+    expect(down.status).toBe(502)
+    expect(down.body.code).toBe('search_failed')
   })
 
   it('makes older chunks searchable, page by page, and reports missing ones', async () => {

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import { generateQueryEmbedding } from '../lib/embeddings'
+import { isThreshold } from '../lib/validate'
 import { VectorStore } from '../lib/vectorize'
 import { emptySearchNote } from '../lib/v2-store'
 
@@ -21,6 +22,9 @@ workspacesV2.post('/search', async (c) => {
 
   if (!body.query?.trim()) {
     return c.json({ error: 'query is required' }, 400)
+  }
+  if (!isThreshold(body.threshold ?? 0)) {
+    return c.json({ error: 'threshold must be a number between 0 and 1' }, 400)
   }
   if (!c.env.DB) {
     return c.json({ error: 'D1 DB binding is required for workspace search' }, 501)

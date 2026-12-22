@@ -6,7 +6,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Upgrade steps
 
-- If you have notebook content, create the `notebook_id` metadata index and run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat find nothing in older content.
+- Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 
 ### Fixed
 
@@ -14,7 +14,8 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
-- Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches.
+- Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches, and the search, chat and conversation pages show it.
+- Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - Chat no longer uses a model that Cloudflare retired on 2026-11-20.
 - When Workers AI fails or returns nothing, including when the daily allowance is used up, `/api/chat` returns 502 with the reason, a `code` and any search results, and the chat page shows them. Notebook chat adds an `error` field and gives the real reason instead of "temporarily unavailable".
