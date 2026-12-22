@@ -46,7 +46,7 @@
 
 **Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A run handles up to 1,000, and D1 allows 1,000 queries per run on the paid plan and 50 on the free one. For each conversation:
 
-1. Same hash and `ready`: write nothing, unless this version is newer. Then only its times are updated, so that an older export cannot replace it later.
+1. Same hash and `ready`: write nothing, unless its update time is later. Then only that time is stored, so that an older export cannot replace it later.
 2. Otherwise one `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
 3. Embed and upsert every chunk that is not marked as embedded.
 4. Delete the stale vectors. Then one transaction marks the chunks as embedded, clears the stale list and sets `ready`.
