@@ -28,7 +28,7 @@ function joinParts(parts: string[]): string {
 
 /** `message.content` in a ChatGPT export, and in AEGIS threads. */
 export function readGptContent(message: Json): MessageContent {
-  const content = isObject(message.content) ? message.content : {}
+  const content = isObject(message.content) ? message.content : { text: message.content }
   const type = asText(content.content_type)
   const metadata = isObject(message.metadata) ? message.metadata : {}
 
@@ -49,8 +49,9 @@ export function readGptContent(message: Json): MessageContent {
     }
   } else {
     // Code, tool output and quoted pages keep their text outside `parts`.
-    const text = [content.text, content.result].find((value) => typeof value === 'string')
-    if (typeof text === 'string') texts.push(text)
+    const found = [content.text, content.result, content.summary].map(asText)
+    if (joinParts(found)) texts.push(found.find((text) => text.trim() !== '')!)
+    else if ([content.text, content.result].includes('')) texts.push('')
     else if (type) leftOut.push('unsupported_content')
   }
   for (const file of asArray(metadata.attachments)) {

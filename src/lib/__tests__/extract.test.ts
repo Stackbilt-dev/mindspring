@@ -51,7 +51,7 @@ describe('extractConversation', () => {
 
   it('survives malformed nodes and messages', () => {
     const mapping = { a: null, b: { parent: 'a', message: 5 }, c: { parent: 'b', message: { content: 'text' } } }
-    expect(extractConversation({ id: 'x', mapping, current_node: 'c' })?.messages).toEqual([])
+    expect(extractConversation({ id: 'x', mapping, current_node: 'c' })?.messages.map((m) => m.text)).toEqual(['text'])
     const odd = [null, 3, { sender: 5, text: 9, content: [null, 'x'], attachments: 'y', files: [null] }]
     expect(extractConversation({ uuid: 'x', chat_messages: odd })?.messages).toEqual([])
   })

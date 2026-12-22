@@ -158,6 +158,30 @@ describe('other ChatGPT content', () => {
   })
 })
 
+describe('text in unusual places', () => {
+  it('keeps plain string content, and the first text field that is not blank', async () => {
+    const messages = [
+      { role: 'user', content: 'Plain string' },
+      { role: 'tool', content: { content_type: 'execution_output', text: '', result: 'Result' } },
+      { role: 'tool', content: { content_type: 'tether_browsing_display', result: '', summary: 'Summary' } },
+      'not an object',
+      { role: 'assistant', content: { content_type: 'text', parts: ['Kept', { content_type: 'mystery' }] } },
+      { role: 'user', content: { content_type: 'code', text: '' } },
+    ]
+    const { text, status } = await ingest([{ id: 'a', title: 'Chat a', messages }])
+    expect(text('a')).toBe('user: Plain string\ntool: Result\ntool: Summary\nassistant: Kept')
+    expect(status.skipped.messages).toEqual({ unsupported_content: 2, empty: 1 })
+  })
+
+  it('counts Claude entries and blocks it cannot read', async () => {
+    const blocks = [{ type: 'text', text: 'Hi' }, { type: 'mystery' }, { type: 'tool_result' }]
+    const files = [{ file_name: 'a.txt', extracted_content: 'One' }, { file_name: 'a.txt', extracted_content: 'Two' }]
+    const { text, status } = await ingest([claude('a', [null as any, { sender: 'human', content: blocks, attachments: files }])])
+    expect(text('a')).toBe('user: Hi\n[Attachment: a.txt]\nOne\n[Attachment: a.txt]\nTwo')
+    expect(status.skipped.messages).toEqual({ unsupported_content: 2, tool_content: 1 })
+  })
+})
+
 describe('Claude messages', () => {
   it('reads text blocks when the text field is empty', async () => {
     const messages = [

@@ -52,15 +52,21 @@ export function extractConversation(item: unknown): ExtractedConversation | null
     skipped[reason] = (skipped[reason] ?? 0) + 1
   }
 
+  const objects = (entries: unknown[]) =>
+    entries.filter((entry): entry is Json => {
+      if (!isObject(entry)) skip('unsupported_content')
+      return isObject(entry)
+    })
+
   let source: ExtractedConversation['source'] = 'gpt'
   let raw: RawMessage[]
   if (isObject(item.mapping)) {
     raw = keptBranch(item.mapping, item.current_node, () => skip('other_branch')).map(readGptMessage)
   } else if (Array.isArray(item.chat_messages)) {
     source = 'claude'
-    raw = item.chat_messages.filter(isObject).map(readClaudeMessage)
+    raw = objects(item.chat_messages).map(readClaudeMessage)
   } else if (Array.isArray(item.messages)) {
-    raw = item.messages.filter(isObject).map(readGptMessage)
+    raw = objects(item.messages).map(readGptMessage)
   } else {
     return null
   }
@@ -155,7 +161,7 @@ function newestLeaf(
 function readGptMessage(message: Json): RawMessage {
   return {
     id: message.id,
-    role: isObject(message.author) ? message.author.role : undefined,
+    role: isObject(message.author) ? message.author.role : message.role,
     time: readTime(message.create_time),
     content: readGptContent(message),
   }
