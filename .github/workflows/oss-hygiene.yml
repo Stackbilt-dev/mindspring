@@ -16,9 +16,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          blocked_regex='^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules|copilot-instructions\.md|.*\.pre-adf-migrate\.bak|\.env$|\.dev\.vars$|\.charter/telemetry/)'
+          # Matches at any depth. The root CLAUDE.md and AGENTS.md are the only
+          # exceptions; the validate job checks that they match .ai/.
+          blocked_regex='(^|/)(AGENTS\.md|CLAUDE\.md|CLAUDE\.local\.md|GEMINI\.md|\.cursorrules|copilot-instructions\.md|[^/]*\.pre-adf-migrate\.bak|\.env|\.dev\.vars)$|(^|/)\.charter/(telemetry|\.backup)/|(^|/)\.ai/(\.backup/|context\.adf$|context\.snapshot\.json$)'
+          allowed_regex='^(AGENTS|CLAUDE)\.md$'
 
-          blocked=$(git ls-files | grep -E "$blocked_regex" || true)
+          blocked=$(git ls-files | grep -E "$blocked_regex" | grep -vE "$allowed_regex" || true)
 
           if [[ -n "$blocked" ]]; then
             echo "Blocked files are tracked in this repository:"

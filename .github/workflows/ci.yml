@@ -33,6 +33,9 @@ jobs:
       - name: Worker bundles
         run: npx --no-install wrangler deploy --dry-run
 
+      - name: Repo rules and compiled agent files
+        run: npm run verify:adf
+
   smoke-v2-live:
     runs-on: ubuntu-latest
     needs: validate

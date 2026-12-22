@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "charter": {
+      "command": "node",
+      "args": ["./node_modules/@stackbilt/cli/dist/bin.js", "serve", "--ai-dir", ".ai"]
+    }
+  }
+}

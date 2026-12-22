@@ -38,7 +38,7 @@ This repository is public OSS. Keep it free of personal/local-agent artifacts.
 
 Never commit:
 
-- local agent instruction overlays (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`)
+- hand-written agent instructions (`CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`). The root `CLAUDE.md` and `AGENTS.md` are allowed only as Charter output compiled from `.ai/`
 - migration backup files (`*.pre-adf-migrate.bak`)
 - local telemetry artifacts (`.charter/telemetry/*`)
 - local secrets (`.env`, `.dev.vars`)

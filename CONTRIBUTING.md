@@ -22,6 +22,7 @@ Thanks for your interest in contributing. This document covers the conventions a
    ```bash
    npm run type-check   # TypeScript compilation
    npm test             # Vitest test suite
+   npm run verify:adf   # Repo rules and compiled agent files
    ```
 
 ## Code Conventions
@@ -119,7 +120,22 @@ Open an issue on GitHub with:
 This is a public repository. Do not commit local/personal tooling artifacts.
 
 Blocked files and patterns:
-- `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`
-- `*.pre-adf-migrate.bak`
+- `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`
+- any `CLAUDE.md` or `AGENTS.md` outside the repository root
+- `*.pre-adf-migrate.bak` and Charter backups
 - `.charter/telemetry/*`
 - `.env`, `.dev.vars`
+
+## Agent Instructions
+
+The root `CLAUDE.md` and `AGENTS.md` are compiled from `.ai/` by [Charter](https://github.com/Stackbilt-dev/charter). Do not edit them by hand. Edit the `.adf` file, then recompile and check:
+
+```bash
+npx --no-install charter adf compile --target claude --write
+npx --no-install charter adf compile --target agents --write
+npm run verify:adf
+```
+
+Keep personal notes in `CLAUDE.local.md`, which is gitignored.
+
+`npm run verify:adf` also runs in CI. It fails when the compiled files are stale, a file is over its line limit, or a file imports a Node built-in or contains a one-line empty `catch`. To run Charter's checks before each commit, you can install its hook: `npx --no-install charter hook install --pre-commit`. This is optional.

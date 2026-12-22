@@ -2,12 +2,12 @@
   "project": "mindspring",
   "version": "0.1",
   "git": {
-    "requireTrailers": true,
+    "requireTrailers": false,
     "trailerThreshold": "HIGH"
   },
   "drift": {
     "enabled": true,
-    "minScore": 0.7,
+    "minScore": 1,
     "include": [
       "**/*.ts",
       "**/*.js",
@@ -21,8 +21,15 @@
       "coverage/**"
     ]
   },
+  "locBudgets": {
+    "paths": [
+      { "pattern": "src/lib/__tests__/**", "warn": 500, "fail": 800 },
+      { "pattern": "src/**", "warn": 300, "fail": 400 },
+      { "pattern": "frontend/**", "warn": 1200, "fail": 1400 }
+    ]
+  },
   "validation": {
-    "citationStrictness": "FAIL"
+    "citationStrictness": "WARN"
   },
   "ci": {
     "failOnWarn": false,

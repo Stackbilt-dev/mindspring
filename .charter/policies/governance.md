@@ -2,7 +2,8 @@
 
 ## Commit Trailers
 
-High-risk commits (migrations, handlers, services) should include:
+Governance trailers are optional. No check fails a commit or pull request for lacking them.
+Maintainers may add them to high-risk commits (migrations, handlers, services):
 
 ```
 Governed-By: <ADR-ID or ledger entry reference>
@@ -31,5 +32,5 @@ Escalate ambiguous or high-risk decisions for explicit approval.
 
 ## Agent Standards Compatibility
 
-If repository-level agent standards exist (for example `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), Charter policy is complementary and does not override those files.
-Keep governance workflows aligned across all active agent instruction standards.
+`CLAUDE.md` and `AGENTS.md` are compiled from `.ai/` by Charter. Edit `.ai/` and recompile; never edit them by hand.
+This repository does not use other agent instruction files.
