@@ -53,12 +53,15 @@
   const LINK = /^#\/conversation\/([^/]+)(?:\/(\d+))?$/;
 
   let latestOpen = 0;
+  let backTo = 'search'; // The page a conversation was opened from
 
   function navigate(page, data) {
+    const leaving = currentPage === 'detail' && page !== 'detail';
+    if (page === 'detail' && currentPage !== 'detail') backTo = currentPage;
     currentPage = page;
     latestOpen++; // A conversation still loading must not replace this page
     // Leaving a conversation: its link must open it again when clicked again.
-    if (page !== 'detail' && LINK.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    if (leaving && LINK.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (data) {
       if (page === 'detail') currentConversation = data;
     }
@@ -69,12 +72,18 @@
   function openLink() {
     const link = LINK.exec(location.hash);
     if (!link) {
-      if (currentPage === 'detail') navigate('search'); // The browser's Back button
+      if (currentPage === 'detail') navigate(backTo); // The browser's Back button
       return;
     }
     let id;
     try { id = decodeURIComponent(link[1]); } catch { toast('This link is not valid', 'error'); return; }
     openConversation(id, link[2] === undefined ? null : Number(link[2]));
+  }
+
+  /** Opens a link also when it is already the current one, for example after an error. */
+  function follow(link) {
+    if (location.hash === link) openLink();
+    else location.hash = link;
   }
 
   function linkTo(id, position) {
@@ -175,7 +184,7 @@
 
   function bindResultCardClicks() {
     document.querySelectorAll('.result-card').forEach(card => {
-      card.addEventListener('click', () => { location.hash = card.dataset.link; });
+      card.addEventListener('click', () => follow(card.dataset.link));
     });
   }
 
@@ -402,7 +411,7 @@
 
     return `
       <div class="detail-page">
-        <button class="detail-back" id="detail-back">${icons.back} Back to search</button>
+        <button class="detail-back" id="detail-back">${icons.back} Back</button>
         <h1 class="detail-title">${escapeHTML(c.title)}</h1>
         <div class="detail-meta-bar">
           <span class="meta-badge ${c.source || 'gpt'}">${c.source || 'gpt'}</span>
@@ -424,7 +433,7 @@
   }
 
   function bindDetailEvents() {
-    document.getElementById('detail-back')?.addEventListener('click', () => navigate('search'));
+    document.getElementById('detail-back')?.addEventListener('click', () => navigate(backTo));
     if (Number.isInteger(currentConversation?.position)) {
       document.getElementById(`message-${currentConversation.position}`)?.scrollIntoView({ block: 'start' });
     }
@@ -438,7 +447,9 @@
       const container = document.getElementById('similar-list');
       if (!container) return;
 
-      const incomplete = data.incomplete ? INCOMPLETE_HINT : '';
+      const incomplete = data.incomplete
+        ? '<p class="hint">Some similar conversations may be missing. This happens with very long or newly imported conversations.</p>'
+        : '';
       if (data.results.length === 0) {
         container.innerHTML = `<div class="empty-state"><p>No similar conversations found.</p>${incomplete}</div>`;
         return;
@@ -446,7 +457,7 @@
 
       container.innerHTML = `${incomplete}<div class="results-list">${data.results.map(renderResultCard).join('')}</div>`;
       container.querySelectorAll('.result-card').forEach(card => {
-        card.addEventListener('click', () => { location.hash = card.dataset.link; });
+        card.addEventListener('click', () => follow(card.dataset.link));
       });
     } catch (err) {
       const container = document.getElementById('similar-list');
@@ -772,6 +783,7 @@
         setApiKey(val);
         toast('API key saved', 'success');
         render();
+        openLink(); // One that failed for lack of a key
       }
     });
 
@@ -954,6 +966,12 @@
     });
 
     window.addEventListener('hashchange', openLink);
+    document.addEventListener('click', (e) => {
+      const source = e.target.closest?.('.chat-source-link');
+      if (!source || e.ctrlKey || e.metaKey || e.shiftKey) return; // Those open a new tab or window
+      e.preventDefault();
+      follow(source.getAttribute('href'));
+    });
     render();
     openLink();
   });

@@ -162,7 +162,8 @@ describe('when search fails', () => {
       ['ai_quota_exceeded', { aiError: '3036: internal detail' }],
     ] as const
     for (const [code, down] of failures) {
-      const res = await client({ ...down, rows: [notebookRow] })(path, body)
+      const rows = (sql: string) => (sql.includes('messages_fts') ? [] : [notebookRow])
+      const res = await client({ ...down, rows })(path, body)
       expect(res.status).toBe(502)
       expect(res.body.code).toBe(code)
       expect(JSON.stringify(res.body)).not.toContain('internal detail')

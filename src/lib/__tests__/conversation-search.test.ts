@@ -46,6 +46,13 @@ describe('conversation search', () => {
     expect(ids((await search(app, 'how do i', '&limit=50')).body)).toContain('best')
   })
 
+  it('does not treat two words as a phrase', async () => {
+    const app = deployment()
+    const weak = chat('weak', [['x', `${filler(300)} garden shed ${filler(300, 'more')}`]])
+    await app.upload([weak, chat('best', [['shed, garden', 'shed: garden']])])
+    expect(ids((await search(app, 'garden shed')).body)[0]).toBe('best')
+  })
+
   it('finds by meaning, and by a word the vectors miss', async () => {
     const app = deployment()
     await app.upload([
@@ -69,6 +76,59 @@ describe('conversation search', () => {
     expect((await search(app, 'what do')).body.count).toBe(10)
   })
 
+  it('finds a long message with every word, although a short one with a single word ranks higher', async () => {
+    const app = deployment()
+    const long = `${filler(300)} kubernetes ingress nginx timeout ${filler(300, 'more')}`
+    await app.upload([chat('c1', [['Help', long], ['Thanks', 'nginx']]), ...Array.from({ length: 20 }, (_, n) => chat(`o${n}`, [['Hello', 'Good morning']]))])
+    const { body } = await search(app, 'kubernetes nginx ingress timeout', '&threshold=0.9')
+    expect(body.results).toMatchObject([{ id: 'c1', position: 1, score: null }])
+  })
+
+  it('finds a pasted text by its rare words, however many common ones surround them', async () => {
+    const app = deployment()
+    const words = filler(60, 'common')
+    await app.upload([...Array.from({ length: 30 }, (_, n) => chat(`c${n}`, [['x', words]])), chat('rare', [['x', 'zyzzyva quokka']])])
+    expect(ids((await search(app, `${filler(10, 'common')} zyzzyva quokka`, '&limit=50&threshold=1')).body)).toContain('rare')
+  })
+
+  it('puts a conversation that matches in both ways before one that matches in only one', async () => {
+    const app = deployment()
+    const id = (n: number) => `c${n}`
+    await app.upload([
+      chat('meaning', [['vehicle vehicle', 'vehicle']]),
+      chat('both', [['car car', 'car wash']]),
+      chat('keyword', [['x', `${filler(300)} car ${filler(300, id(1))}`]]),
+    ])
+    expect(ids((await search(app, 'car')).body)[0]).toBe('both')
+  })
+
+  it('keeps only matches by meaning that reach the threshold', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['car boat', 'tree house']])])
+    expect((await search(app, 'automobile', '&threshold=0.2')).body.count).toBe(1)
+    expect((await search(app, 'automobile', '&threshold=0.9')).body.count).toBe(0)
+  })
+
+  it('points to the message with the words when that match ranks as high as the one by meaning', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['Hello', 'nice weather'], ['What is it', 'zyzzyva']])])
+    app.env.CONVERSATION_INDEX.query = async () => ({
+      matches: [...app.conversationVectors.keys()].sort().map((id, n) => ({ id, score: 0.25 - n / 100 })) as never,
+      count: 2,
+    })
+    const { body } = await search(app, 'zyzzyva', '&threshold=0.2')
+    expect(body.results).toMatchObject([{ id: 'c1', position: 3, score: 0.25, text: 'zyzzyva' }])
+  })
+
+  it('does not match a changed conversation on its old content', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['boat', 'boat']])])
+    app.index.upsert = async () => { throw new Error('VECTOR_UPSERT_ERROR') }
+    await app.upload([chat('c1', [['bread', 'flour']], 2)])
+    expect((await search(app, 'boat')).body.count).toBe(0)
+    expect((await search(app, 'flour')).body.results).toMatchObject([{ id: 'c1', score: null }])
+  })
+
   it('returns each conversation once, and says when one long conversation crowded out others', async () => {
     const app = deployment()
     const cars = Array.from({ length: 150 }, (): [string, string] => ['car', 'car'])
@@ -78,6 +138,7 @@ describe('conversation search', () => {
     expect(body.incomplete).toBe(true)
     expect(ids((await search(app, 'car')).body)).toEqual(['crowd', 'small'])
     expect((await search(app, 'automobile', '&limit=1')).body.incomplete).toBe(false)
+    expect((await search(app, 'giraffe')).body).toMatchObject({ count: 0, incomplete: false })
   })
 
   it.each(['"', '" OR "', 'AND', 'a NOT b', 'one "two three', 'NEAR(a b)', 'text:x', 'a*', '-a', '(', "it's a \"quoted\" phrase", '日本語', '🙂', '...', '\0a b c'])(
@@ -136,6 +197,35 @@ describe('chat over conversations', () => {
     expect(prompt).not.toMatch(/NaN|null|relevance: 0%/)
   })
 
+  it.each([
+    ['accents', 'resume', `${filler(400)} résumé means 42. ${filler(400, 'more')}`, 'means 42'],
+    ['an exact phrase', 'key is under the pot', `pot the under is key ${filler(400)} The key is under the pot, says 42.`, 'says 42'],
+    ['the rare word', 'what is zyzzyva', `what is the plan ${filler(400)} zyzzyva means 42. ${filler(400, 'more')}`, 'means 42'],
+  ])('picks the right part of a long message: %s', async (_name, question, text, answer) => {
+    const app = deployment()
+    await app.upload([chat('c1', [['Notes', text]]), ...Array.from({ length: 30 }, (_, n) => chat(`o${n}`, [['Other', 'what is the plan']]))])
+    expect((await ask(app, question)).prompt).toContain(answer)
+  })
+
+  it('takes the passage from the message it links to', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['Notes', `zyzzyva ${filler(400)}`], ['Meaning', 'zyzzyva means 42']])])
+    const { body, prompt } = await ask(app, 'zyzzyva')
+    expect(body.sources).toMatchObject([{ id: 'c1', position: 3 }])
+    expect(prompt).toContain('means 42')
+  })
+
+  it('says when conversations may be missing, with an answer, without one and on failure', async () => {
+    const app = deployment()
+    const cars = Array.from({ length: 150 }, (): [string, string] => ['car', 'car'])
+    await app.upload([chat('crowd', cars), chat('small', [['vehicle wash', 'vehicle day']])])
+    expect((await ask(app, 'automobile')).body).toMatchObject({ sources: [{ id: 'crowd' }], incomplete: true })
+    app.settings.textModel = () => { throw new Error('3040: busy') }
+    expect(await ask(app, 'automobile')).toMatchObject({ status: 502, body: { incomplete: true } })
+    app.db.sqlite.prepare('UPDATE conversation_chunks SET embedded = 0').all()
+    expect((await ask(app, 'automobile')).body).toMatchObject({ sources: [], incomplete: true })
+  })
+
   it('answers without the model when nothing matches', async () => {
     const app = deployment()
     await app.upload([chat('c1', [['car', 'car']])])
@@ -165,6 +255,14 @@ describe('GET /api/conversations', () => {
     expect(seen[0]).not.toHaveProperty('key')
   })
 
+  it('returns at most 100 per page', async () => {
+    const app = deployment()
+    await app.upload(Array.from({ length: 105 }, (_, n) => chat(`c${n}`, [['x', 'y']])))
+    const { body } = await app.call('/api/conversations?limit=500')
+    expect(body.conversations).toHaveLength(100)
+    expect(body.next_cursor).not.toBeNull()
+  })
+
   it.each(['x', '1_2', `_${'a'.repeat(32)}`, `1e999_${'a'.repeat(32)}`, `1.2.3_${'a'.repeat(32)}`])('answers cursor %j with 400', async (cursor) => {
     expect((await deployment().call(`/api/conversations?cursor=${cursor}`)).status).toBe(400)
   })
@@ -182,6 +280,16 @@ describe('GET /api/conversations', () => {
     expect(body.messages[1].text === long).toBe(true)
     expect(body.text.startsWith('Title: Chat a/b ü\n\nuser: Question\nassistant: xxx')).toBe(true)
     expect((await app.call('/api/conversations/unknown')).status).toBe(404)
+  })
+
+  it('needs an API key on every route', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['car', 'car']])])
+    for (const path of ['/api/search?q=x', '/api/conversations', '/api/conversations/c1', '/api/conversations/c1/similar', '/api/stats', '/api/health']) {
+      expect((await app.call(path, undefined, 'ms_unknown')).status).toBe(401)
+      expect((await app.call(path, undefined, '')).status).toBe(401)
+    }
+    expect((await app.call('/api/chat', { question: 'x' }, 'ms_unknown')).status).toBe(401)
   })
 
   it.each(['abc', '-5', '0', ''])('answers limit=%j with 400 instead of an empty result', async (limit) => {
@@ -207,6 +315,15 @@ describe('GET /api/conversations/:id/similar', () => {
     expect(status).toBe(200)
     expect(ids(body)).toEqual(['both', 'one'])
     expect(body.results[0]).toMatchObject({ position: expect.any(Number), url: expect.stringContaining('#/conversation/both/') })
+  })
+
+  it('says when results may be missing', async () => {
+    const app = deployment()
+    const cars = Array.from({ length: 150 }, (): [string, string] => ['car', 'car'])
+    await app.upload([chat('long', cars), chat('twin', cars), chat('new', [['car', 'car']])])
+    expect((await app.call('/api/conversations/long/similar')).body.incomplete).toBe(true)
+    app.db.sqlite.prepare("UPDATE conversation_chunks SET embedded = 0 WHERE conversation_key = (SELECT key FROM conversations WHERE id = 'new')").all()
+    expect((await app.call('/api/conversations/new/similar')).body).toEqual({ results: [], incomplete: true })
   })
 
   it('tells an unknown conversation from a failed search', async () => {

@@ -3,7 +3,7 @@ info:
   title: MindSpring
   version: 0.4.0
   description: |
-    Semantic search engine for AI conversation exports.
+    Search engine for AI conversation exports.
     Deployed on Cloudflare Workers with Vectorize, R2, Workers AI, and KV.
   license:
     name: MIT
@@ -58,7 +58,7 @@ paths:
       x-auth-scope: read
       description: |
         Ask questions about your conversation history. Retrieves relevant
-        conversations via semantic search, then generates a synthesized
+        conversations by meaning and by keyword, then generates a synthesized
         answer with the Workers AI model set in `CHAT_MODEL`.
       requestBody:
         required: true
@@ -1339,9 +1339,8 @@ components:
           type: number
           description: Unix timestamp (seconds)
         score:
-          type: number
+          type: [number, 'null']
           format: float
-          nullable: true
           description: Similarity in meaning (cosine). Null when only keywords matched.
         position:
           type: integer
@@ -1393,8 +1392,7 @@ components:
               text:
                 type: string
               create_time:
-                type: number
-                nullable: true
+                type: [number, 'null']
         create_time:
           type: number
         update_time:
@@ -1576,9 +1574,8 @@ components:
           title:
             type: string
           score:
-            type: number
+            type: [number, 'null']
             format: float
-            nullable: true
             description: Similarity in meaning. Null when only keywords matched.
           position:
             type: integer
@@ -1659,7 +1656,7 @@ tags:
   - name: chat
     description: RAG chat — ask questions about your conversation history
   - name: search
-    description: Semantic search across conversations
+    description: Search across conversations by meaning and by keyword
   - name: conversations
     description: Browse, read, and discover conversations
   - name: uploads

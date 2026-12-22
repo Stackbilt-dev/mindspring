@@ -14,9 +14,13 @@ function openChat(replies, hash = '') {
     appendChild() {}, focus() {}, remove() {}, querySelectorAll: () => [],
   })
   const byId = (id) => elements.get(id) ?? elements.set(id, element(id)).get(id)
+  const cardsIn = (html) =>
+    (cards.last = [...html.matchAll(/data-link="([^"]*)"/g)].map(([, link]) => ({ ...element(), dataset: { link } })))
   const requests = []
   const timers = []
   const listeners = {}
+  const onDocument = {}
+  const cards = {}
   const window = { addEventListener: (type, fn) => { listeners[type] = fn } }
   const location = { hash, pathname: '/', search: '' }
   const urls = []
@@ -29,14 +33,15 @@ function openChat(replies, hash = '') {
     history: { replaceState: () => { location.hash = '' } },
     localStorage: { getItem: (key) => (key === 'ms_api_key' ? 'k' : ''), setItem() {} },
     document: {
-      getElementById: byId, querySelectorAll: () => [], querySelector: () => element(),
-      createElement: element, body: element(),
-      addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn },
+      getElementById: byId,
+      querySelectorAll: (selector) => (selector === '.result-card' ? cardsIn(byId('search-results').innerHTML) : []), querySelector: () => element(),
+      createElement: () => element(), body: element(),
+      addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn; else onDocument[type] = fn },
     },
     fetch: async (url, init) => {
       urls.push(url)
       requests.push(typeof init.body === 'string' && JSON.parse(init.body))
-      const { status, body } = await replies.shift()
+      const { status, body } = await (typeof replies === 'function' ? replies(url) : replies.shift())
       return { ok: status < 400, status, json: async () => body }
     },
     setTimeout: (fn) => timers.push(fn),
@@ -55,6 +60,25 @@ function openChat(replies, hash = '') {
     async follow(link) {
       location.hash = link
       listeners.hashchange()
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    /** Clicks the first result card. The browser reports only a changed hash. */
+    async clickCard() {
+      const before = location.hash
+      cards.last[0].listeners.click()
+      if (location.hash !== before) listeners.hashchange()
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    async clickSource(href) {
+      const link = { getAttribute: () => href, closest: () => link }
+      const before = location.hash
+      onDocument.click({ target: link, preventDefault() {} })
+      if (location.hash !== before) listeners.hashchange()
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    async saveKey(key) {
+      byId('api-key-input').value = key
+      byId('save-key-btn').listeners.click()
       await new Promise((resolve) => setImmediate(resolve))
     },
     go: (page) => window._msNavigate(page),
@@ -199,6 +223,36 @@ describe('links to messages', () => {
     expect(page.html()).toContain('message-1')
     await page.follow('')
     expect(page.html()).toContain('search-input')
+  })
+
+  it('opens a result card, and tries again on a second click after a failure', async () => {
+    const found = { status: 200, body: { results: [{ id: 'c1', title: 'T', text: 'x', score: 0.5, position: 2 }] } }
+    const page = openChat([found, { status: 502, body: { error: 'Down' } }, reply('c1'), none])
+    await page.search('x')
+    await page.clickCard()
+    expect(page.html()).not.toContain('message-2')
+    await page.clickCard()
+    expect(page.html()).toContain('message-2')
+    expect(page.scrolled).toEqual(['message-2'])
+  })
+
+  it('returns to the chat after opening one of its sources', async () => {
+    const page = openChat([reply('c1'), none])
+    await page.clickSource('#/conversation/c1/1')
+    expect(page.html()).toContain('message-1')
+    await page.follow('')
+    expect(page.html()).toContain('chat-input')
+  })
+
+  it('keeps a shared link that failed, until an API key is saved', async () => {
+    let status = 401
+    const page = openChat((url) => (url.endsWith('/c1') ? { ...reply('c1'), status } : none), '#/conversation/c1/1')
+    await new Promise((resolve) => setImmediate(resolve))
+    page.go('settings')
+    expect(page.html()).not.toContain('message-1')
+    status = 200
+    await page.saveKey('new')
+    expect(page.html()).toContain('message-1')
   })
 
   it('does not open a slow conversation after the user moved on', async () => {

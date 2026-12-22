@@ -69,7 +69,7 @@ MindSpring includes a vanilla HTML/CSS/JS single-page application served as stat
 
 **Pages:**
 
-- **Search** — Semantic search with debounced input, score bars, staggered card animations
+- **Search** — Search by meaning and by keyword with debounced input, score bars, staggered card animations
 - **Chat** — RAG-powered conversational interface for asking questions about your conversation history. Uses a Workers AI model to synthesize insights across multiple conversations, with source citations
 - **Upload** — Drag-and-drop file upload with multipart chunking for large files (50MB chunks) and real-time progress
 - **Detail** — Full conversation view with message threading and similar conversation discovery
@@ -190,11 +190,11 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `GET` | `/api/search?q=<query>` | `read` | Search conversations by meaning and by keyword. Params: `q` (required), `limit` (max 50), `threshold` (0-1, for matches by meaning only). Each result has the `position` of the message and a `url` that opens it; `score` is null when only keywords matched. `incomplete: true` means a few long conversations filled the 100 closest matches, so others may be missing. Returns 502 with `error` and `code` when search cannot run. |
+| `GET` | `/api/search?q=<query>` | `read` | Search conversations by meaning and by keyword. Params: `q` (required), `limit` (max 50), `threshold` (0-1, for matches by meaning only). Each result has the `position` of the message and a `url` that opens it; `score` is null when only keywords matched. Keyword search covers messages, not titles, and uses the first 64 different words of a query. `incomplete: true` means a few long conversations filled the 100 closest matches, so others may be missing. Returns 502 with `error` and `code` when search cannot run. |
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
 | `GET` | `/api/conversations` | `read` | Browse all conversations, newest first. Params: `limit` (max 100), `cursor`. `next_cursor` is null on the last page. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID, with its `messages`. |
-| `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). |
+| `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). A conversation of about 100 exchanges or more can find only itself; the result is then short, with `incomplete: true`. |
 
 ### Upload & Ingestion
 
@@ -367,6 +367,7 @@ src/
 │   ├── conversation-store.ts — Conversations, messages and chunks in D1
 │   ├── conversation-embeddings.ts — Embeddings for conversation chunks and queries
 │   ├── conversation-search.ts — Hybrid search, chat passages, similar conversations
+│   ├── keyword-search.ts     — Full-text search in D1
 │   ├── conversation-reader.ts — Browse and read conversations from D1
 │   ├── search-result.ts      — Result format and message links
 │   ├── chunk.ts              — One chunk per exchange

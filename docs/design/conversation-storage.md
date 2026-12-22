@@ -40,9 +40,9 @@
 - With mixed chunks, today's model is the best for English. It finds little across languages, accepts only 512 tokens and costs $0.204 per million tokens, against $0.0017 for gemma-2 and $0.012 for bge-m3.
 - 512 dimensions did as well as 768 on single exchanges and lost less than 256 on mixed ones. The free 5 million stored dimensions hold 9,765 such vectors, less whatever notebooks and the old conversation vectors use.
 - gemma-2 got the task prefixes its model page describes. The bge models got none.
-- The test is small and synthetic. Its single exchanges average 116 characters, and real chunks go up to about 1,500, where today's model did better. So the case for gemma-2 rests on chunks holding one subject, on other languages and on price. 6b repeats it with the finished chunker before release.
+- The test is small and synthetic. Its single exchanges average 116 characters, and real chunks go up to about 1,500, where today's model did better. So the case for gemma-2 rests on chunks holding one subject, on other languages and on price. It has to be repeated with the finished chunker before release. That is still open, because it needs a real account.
 
-**Search.** Vector results and FTS5 results are merged by reciprocal rank fusion, grouped by conversation. For a query of three words or more, conversations that contain it as an exact phrase come before the merged list if there are at most 10, so a pasted error message ranks first and a common phrase does not take over. 6b has to prove that with a test. A keyword match has to contain a third of the query, with rare words weighing more, or ordinary questions would match on words like "what". `score` stays the vector similarity and is `null` for a keyword-only hit, which is a breaking change. FTS5's default tokenizer does not split Chinese or Japanese into words, so those rely on the vector side.
+**Search.** Vector results and FTS5 results are merged by reciprocal rank fusion, grouped by conversation. For a query of three words or more, conversations that contain it as an exact phrase come before the merged list if there are at most 10, so a pasted error message ranks first and a common phrase does not take over. A message has to contain a third of the query to be a keyword match, with rare words weighing more, or ordinary questions would match on words like "what". `score` stays the vector similarity and is `null` for a keyword-only hit, which is a breaking change. FTS5's default tokenizer does not split Chinese or Japanese into words, so those rely on the vector side.
 
 **Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A run handles up to 1,000, and D1 allows 1,000 queries per run on the paid plan and 50 on the free one. For each conversation:
 
@@ -75,7 +75,7 @@ Queues does not guarantee order and runs consumers in parallel by default, so tw
 2. **6b** hybrid search and links to messages. Every reader moves to D1: search, chat, browse, the conversation page, similar, stats and health
 3. **6c** reindex, copying old records, and cleanup
 
-They must be released together: after 6a, new imports are not in the old search. 6b also decides what search shows for a conversation that is not `ready`.
+They must be released together: after 6a, new imports are not in the old search. A conversation that is not `ready` is found by keyword at once. It is found by meaning only through chunks whose vector is stored for their current text.
 
 ## Checked, and not checked
 

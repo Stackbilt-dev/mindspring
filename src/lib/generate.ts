@@ -92,7 +92,7 @@ ${contextBlock}`
 
 /**
  * Generate a RAG chat response.
- * 1. Takes retrieved conversation contexts from semantic search
+ * 1. Takes retrieved conversation passages from search
  * 2. Builds a system prompt with the context
  * 3. Sends the user's question + optional chat history to the model
  *

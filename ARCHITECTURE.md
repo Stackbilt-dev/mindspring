@@ -34,8 +34,8 @@
 ## Conversation search
 
 1. the query is embedded, and matched against `CONVERSATION_INDEX` (up to 100 chunks) and the D1 full-text index (any word, and the exact phrase from three words)
-2. keyword matches that share only common words with the query are dropped
-3. each list keeps the best place per conversation; vector matches whose chunk is no longer in D1 are dropped
+2. a message is a keyword match only if it has a third of the query, with rare words weighing more
+3. each list keeps the best place per conversation; vector matches are dropped when the chunk is gone from D1 or its new text has no vector yet
 4. the lists are merged by reciprocal rank fusion; a phrase found in at most 10 conversations goes first
 5. results point to a message; chat reads the matching passage from D1
 
