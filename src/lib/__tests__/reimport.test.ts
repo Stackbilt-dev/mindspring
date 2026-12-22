@@ -236,6 +236,15 @@ describe('which version wins', () => {
     expect(app.state().chunks).toHaveLength(1)
   })
 
+  it('takes both times from the same file, so that a mixed pair cannot beat a newer version', async () => {
+    const app = deployment()
+    await app.upload([chat('a', old, 1)], undefined, 3)
+    await app.upload([chat('a', old, 2)], undefined, 1)
+    const { status } = await app.upload([chat('a', grown, 2)], undefined, 2)
+    expect(status.indexedConversations).toBe(1)
+    expect(app.state().chunks).toHaveLength(3)
+  })
+
   it('uses the upload time when update times are equal or missing', async () => {
     const createdOnly = (t: Turn[]) => ({ ...chat('a', t), updated_at: undefined })
     const undated = (t: Turn[]) => ({ ...chat('a', t), updated_at: undefined, created_at: undefined })

@@ -108,15 +108,18 @@ export class ConversationStore {
     ])
   }
 
-  /** Move the update time of conversations whose content is the same in a newer export. */
-  async touch(conversations: PreparedConversation[]): Promise<void> {
+  /**
+   * Take the times of a newer export in which the content is the same. Both come
+   * from the same file, or the pair could beat a version that is really newer.
+   */
+  async touch(conversations: PreparedConversation[], upload: Upload): Promise<void> {
     if (conversations.length === 0) return
     await this.db
       .prepare(
-        `UPDATE conversations SET update_time = newer.value ->> 1
+        `UPDATE conversations SET update_time = newer.value ->> 1, uploaded_at = ?
          FROM json_each(?) AS newer WHERE conversations.key = newer.value ->> 0`
       )
-      .bind(JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
+      .bind(upload.uploaded_at, JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
       .run()
   }
 
