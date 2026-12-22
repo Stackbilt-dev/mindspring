@@ -10,7 +10,11 @@ const migrations = new URL('../migrations/', import.meta.url)
 export function d1() {
   const sqlite = new DatabaseSync(':memory:')
   for (const file of readdirSync(migrations).sort()) sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'))
-  const calls = { queries: 0, writes: 0, failBatch: 0 }
+  const calls = { queries: 0, writes: 0, failBatch: 0, limit: Infinity }
+  /** Set `calls.limit`, and `calls.queries` to 0 at the start of each Worker run. */
+  const count = () => {
+    if (++calls.queries > calls.limit) throw new Error('D1_ERROR: too many queries in one Worker invocation')
+  }
 
   const prepare = (sql, params = []) => {
     if (Buffer.byteLength(sql) > 100_000) throw new Error('D1_ERROR: statement too long')
@@ -24,7 +28,7 @@ export function d1() {
       return { results, success: true, meta: { changes } }
     }
     const query = async (fn) => {
-      calls.queries++
+      count()
       return fn()
     }
     return {
@@ -41,7 +45,7 @@ export function d1() {
     prepare: (sql) => prepare(sql),
     /** One transaction. Set `calls.failBatch` to n to make the nth one from now fail halfway. */
     async batch(statements) {
-      calls.queries++
+      count()
       const fails = calls.failBatch > 0 && --calls.failBatch === 0
       sqlite.exec('BEGIN')
       try {

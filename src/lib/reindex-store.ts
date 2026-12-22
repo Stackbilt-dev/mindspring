@@ -47,9 +47,11 @@ export class ReindexStore {
     if (state && state.phase !== 'finished') {
       // Pages are read again from the first one, because an old cursor may no longer work.
       await this.db
-        .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, starts = 0, problem = NULL, updated_at = ?')
+        .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, starts = 0, problem = NULL, last_error = NULL, updated_at = ?')
         .bind(run, now())
         .run()
+      // Give old records that failed another chance too.
+      await this.db.prepare('DELETE FROM reindex_files WHERE uploaded_at = 0').run()
       return run
     }
     await this.db.batch([
@@ -67,15 +69,15 @@ export class ReindexStore {
   /** Does nothing if another run has started since. */
   async move({ run, phase, cursor }: Pick<ReindexState, 'run' | 'phase' | 'cursor'>): Promise<void> {
     await this.db
-      .prepare('UPDATE reindex SET phase = ?, cursor = ?, starts = 0, problem = NULL, updated_at = ? WHERE run = ?')
+      .prepare('UPDATE reindex SET phase = ?, cursor = ?, starts = 0, problem = NULL, last_error = NULL, updated_at = ? WHERE run = ?')
       .bind(phase, cursor, now(), run)
       .run()
   }
 
-  async endStep(run: string, step: number, problem: string | null): Promise<void> {
+  async endStep(run: string, step: number, problem: string | null, lastError: string | null): Promise<void> {
     await this.db
-      .prepare('UPDATE reindex SET step = ?, problem = ?, updated_at = ? WHERE run = ?')
-      .bind(step + 1, problem, now(), run)
+      .prepare('UPDATE reindex SET step = ?, problem = ?, last_error = ?, updated_at = ? WHERE run = ?')
+      .bind(step + 1, problem, lastError, now(), run)
       .run()
   }
 
@@ -84,22 +86,30 @@ export class ReindexStore {
     return this.db.prepare('UPDATE reindex SET starts = ? WHERE run = ?').bind(starts, run).run()
   }
 
-  /** Write down that a record failed, before trying it: a run that is killed cannot do it afterwards. */
-  failRecord(key: string, uploadId: string, error: string): Promise<unknown> {
-    return this.db
-      .prepare(`INSERT OR REPLACE INTO reindex_files (r2_key, upload_id, uploaded_at, status, error) VALUES (?, ?, 0, 'failed', ?)`)
+  /**
+   * Write down that a record failed, before trying it: a run that is killed cannot
+   * do it afterwards. Returns how often it has been tried, this time included.
+   */
+  async failRecord(key: string, uploadId: string, error: string): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `INSERT INTO reindex_files (r2_key, upload_id, uploaded_at, status, error, starts) VALUES (?, ?, 0, 'failed', ?, 1)
+         ON CONFLICT (r2_key) DO UPDATE SET starts = starts + 1 RETURNING starts`
+      )
       .bind(key, uploadId, error)
-      .run()
+      .first<{ starts: number }>()
+    return row!.starts
   }
 
   forgetRecord(key: string): Promise<unknown> {
     return this.db.prepare('DELETE FROM reindex_files WHERE r2_key = ?').bind(key).run()
   }
 
-  async failedRecords(keys: string[]): Promise<Set<string>> {
+  /** Which of these records were tried this often. */
+  async failedRecords(keys: string[], starts: number): Promise<Set<string>> {
     const { results } = await this.db
-      .prepare(`SELECT r2_key FROM reindex_files WHERE status = 'failed' AND r2_key IN (SELECT value FROM json_each(?))`)
-      .bind(JSON.stringify(keys))
+      .prepare(`SELECT r2_key FROM reindex_files WHERE starts >= ? AND r2_key IN (SELECT value FROM json_each(?))`)
+      .bind(starts, JSON.stringify(keys))
       .all<{ r2_key: string }>()
     return new Set(results.map((row) => row.r2_key))
   }
@@ -146,6 +156,11 @@ export class ReindexStore {
     return this.file(key, 'status = ?, indexed = max(indexed, ?), error = ?, checkpoint = NULL', status, indexed, error)
   }
 
+  /** Whether a notebook uses this file. */
+  async inNotebook(key: string): Promise<boolean> {
+    return (await this.db.prepare('SELECT 1 FROM sources WHERE r2_object_key = ? LIMIT 1').bind(key).first()) !== null
+  }
+
   /** Which of these uploads were imported completely. */
   async importedUploads(uploadIds: string[]): Promise<Set<string>> {
     const { results } = await this.db
@@ -172,13 +187,14 @@ export class ReindexStore {
   }
 
   /** What only an administrator needs to see. */
-  async details(): Promise<{ indexed: number; copied_records: number; incomplete_files: Array<{ file: string; status: string; error: string | null }> }> {
+  async details(): Promise<{ last_error: string | null; indexed: number; copied_records: number; incomplete_files: Array<{ file: string; status: string; error: string | null }> }> {
     const counts = await this.db
       .prepare(
-        `SELECT (SELECT COALESCE(SUM(indexed), 0) FROM reindex_files) AS indexed,
+        `SELECT (SELECT last_error FROM reindex) AS last_error,
+                (SELECT COALESCE(SUM(indexed), 0) FROM reindex_files) AS indexed,
                 (SELECT COUNT(*) FROM conversations WHERE uploaded_at = 0 AND ready = 1) AS copied_records`
       )
-      .first<{ indexed: number; copied_records: number }>()
+      .first<{ last_error: string | null; indexed: number; copied_records: number }>()
     const { results } = await this.db
       .prepare(
         `SELECT r2_key AS file, status, error FROM reindex_files WHERE status IN ('failed', 'partial')
