@@ -226,6 +226,8 @@ paths:
                   next_cursor:
                     type: string
                     nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -280,6 +282,8 @@ paths:
                   incomplete:
                     type: boolean
                     description: Notebook chunks took places that further matching conversations could have had
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':

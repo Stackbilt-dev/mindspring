@@ -16,6 +16,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
 - Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches, and the search, chat and conversation pages show it. A browse page can now be short or empty and still have a `next_cursor`.
+- Browse and "similar" return 400 for a `limit` that is not a positive number.
 - Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
