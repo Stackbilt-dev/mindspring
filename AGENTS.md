@@ -37,7 +37,7 @@ Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT
 - Every new or changed test is shown to fail without the fix it covers
 - Docs state only what the code, a test run or a cited Cloudflare page proves
 - Never commit secrets, resource IDs, real conversation exports or personal data; fixtures are synthetic
-- Edit .ai/ and recompile; never edit CLAUDE.md or AGENTS.md by hand
+- Edit .ai/ and run npm run adf:compile, not the "--target all" command in the file header, which breaks CI; never edit CLAUDE.md or AGENTS.md by hand
 
 ## STATE
 
