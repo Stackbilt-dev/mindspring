@@ -116,6 +116,8 @@ curl -sS -X POST "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/noteb
   -d '{"template":"briefing_doc"}'
 ```
 
+When the model fails, this returns 502 with `error` and `code`, and saves nothing. Try again if `code` is `ai_busy`.
+
 ### 8) List and fetch artifacts
 
 ```bash

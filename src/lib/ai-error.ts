@@ -28,6 +28,8 @@ const FAILURE_BY_WORKERS_AI_CODE: Record<string, Exclude<AiFailureCode, 'empty_r
   '3041': 'model_not_available',
   '5035': 'model_not_available',
   '3036': 'ai_quota_exceeded',
+  // Not documented, but returned live: https://github.com/cloudflare/developer-platform/issues/220
+  '4006': 'ai_quota_exceeded',
   '3040': 'ai_busy',
   '3007': 'ai_busy',
   '3008': 'ai_busy',
@@ -47,7 +49,7 @@ export function toAiModelError(
   const code = FAILURE_BY_WORKERS_AI_CODE[workersAiCode] ?? 'model_error'
   const advice = kind === 'chat' ? ' Set CHAT_MODEL to another model.' : ''
   const messages: Record<Exclude<AiFailureCode, 'empty_response'>, string> = {
-    model_retired: `The ${name} is no longer available on Workers AI.${advice}`,
+    model_retired: `The ${name} does not exist on Workers AI, or is no longer available.${advice}`,
     model_not_available: `This Cloudflare account cannot use the ${name}. It may need the Workers Paid plan or a license agreement.${advice}`,
     ai_quota_exceeded: "This Cloudflare account has used today's free Workers AI allowance.",
     ai_busy: 'Workers AI is busy or timed out. Try again shortly.',
