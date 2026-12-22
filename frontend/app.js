@@ -56,12 +56,12 @@
   let backTo = 'search'; // The page a conversation was opened from
 
   function navigate(page, data) {
-    const leaving = currentPage === 'detail' && page !== 'detail';
+    // A link that failed for lack of an API key is kept while the user adds the key.
+    const keepLink = page === 'detail' || (page === 'settings' && currentPage !== 'detail');
     if (page === 'detail' && currentPage !== 'detail') backTo = currentPage;
     currentPage = page;
     latestOpen++; // A conversation still loading must not replace this page
-    // Leaving a conversation: its link must open it again when clicked again.
-    if (leaving && LINK.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    if (!keepLink && LINK.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (data) {
       if (page === 'detail') currentConversation = data;
     }

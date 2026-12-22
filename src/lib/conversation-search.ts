@@ -15,6 +15,7 @@ const RRF_K = 60
 const PHRASE_WORDS = 3
 const RARE_PHRASE_CONVERSATIONS = 10
 const SIMILAR_SAMPLES = 5
+const MIN_SIMILARITY = 0.2
 
 /** The best place in one conversation, from one of the lists that get merged. */
 interface Match {
@@ -78,7 +79,7 @@ export async function similarConversations(id: string, limit: number, env: Env):
     if (samples.length === 0) return { results: [], incomplete: true }
 
     const vectors = await env.CONVERSATION_INDEX.getByIds(samples.map(vectorId))
-    const lists = await Promise.all(vectors.map((v) => queryVectors([...v.values], 0, env)))
+    const lists = await Promise.all(vectors.map((v) => queryVectors([...v.values], MIN_SIMILARITY, env)))
     const totals = new Map<string, { match: Match; total: number }>()
     for (const { matches } of lists) {
       for (const match of matches) {

@@ -3,8 +3,11 @@
 const MAX_CONVERSATIONS = 100
 /** Distinct words of a query that count. */
 const MAX_WORDS = 64
-/** Of those, how many to look for: the rarest, which say most about a message. */
-const MAX_SEARCHED = 16
+/**
+ * How many occurrences to add up. Beyond this the most common words are ignored,
+ * which keeps a long query fast on a large history.
+ */
+const MAX_OCCURRENCES = 500_000
 /**
  * Share of the query that a message must contain, where a rare word weighs more
  * than a common one. Without it, "what do giraffes eat" finds every message with
@@ -38,7 +41,8 @@ export function searchPhrase(phrase: string, db: D1Database): Promise<KeywordMat
 /** The best message of each conversation that has enough of the words, best first. */
 export async function searchWords(
   text: string,
-  db: D1Database
+  db: D1Database,
+  maxOccurrences = MAX_OCCURRENCES
 ): Promise<{ matches: KeywordMatch[]; weights: WordWeights }> {
   const words = [...new Set(wordsOf(text))].slice(0, MAX_WORDS)
   if (words.length === 0) return { matches: [], weights: new Map() }
@@ -57,12 +61,15 @@ export async function searchWords(
     weight: Math.log(1 + (total - count + 0.5) / (count + 0.5)),
   }))
   const weights = new Map(weighted.map(({ word, weight }) => [fold(word), weight]))
-  const min = weighted.reduce((sum, { weight }) => sum + weight, 0) * MIN_SHARE
 
-  const searched = weighted
-    .filter(({ count }) => count > 0)
-    .sort((a, b) => b.weight - a.weight)
-    .slice(0, MAX_SEARCHED)
+  // Rarest first. An ignored word counts neither as found nor as missing.
+  let occurrences = 0
+  const used = weighted
+    .sort((a, b) => a.count - b.count)
+    .filter(({ count }, i) => (occurrences += count) <= maxOccurrences || i === 0)
+  const min = used.reduce((sum, { weight }) => sum + weight, 0) * MIN_SHARE
+  const searched = used.filter(({ count }) => count > 0)
+
   // The most common words can be left out as long as they cannot reach `min` together.
   const needed = [...searched]
   for (let rest = 0; needed.length > 0; needed.pop()) {

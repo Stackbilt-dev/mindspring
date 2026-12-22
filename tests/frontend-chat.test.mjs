@@ -69,10 +69,10 @@ function openChat(replies, hash = '') {
       if (location.hash !== before) listeners.hashchange()
       await new Promise((resolve) => setImmediate(resolve))
     },
-    async clickSource(href) {
+    async clickSource(href, keys = {}) {
       const link = { getAttribute: () => href, closest: () => link }
       const before = location.hash
-      onDocument.click({ target: link, preventDefault() {} })
+      onDocument.click({ target: link, preventDefault() {}, ...keys })
       if (location.hash !== before) listeners.hashchange()
       await new Promise((resolve) => setImmediate(resolve))
     },
@@ -242,6 +242,19 @@ describe('links to messages', () => {
     expect(page.html()).toContain('message-1')
     await page.follow('')
     expect(page.html()).toContain('chat-input')
+  })
+
+  it('leaves Ctrl-click on a source to the browser', async () => {
+    const page = openChat([])
+    await page.clickSource('#/conversation/c1/1', { ctrlKey: true })
+    expect(page.urls).toEqual([])
+  })
+
+  it('forgets a failed link when the user goes elsewhere', async () => {
+    const page = openChat([{ status: 404, body: { error: 'Gone' } }], '#/conversation/c1/1')
+    await new Promise((resolve) => setImmediate(resolve))
+    page.go('upload')
+    expect(page.location.hash).toBe('')
   })
 
   it('keeps a shared link that failed, until an API key is saved', async () => {

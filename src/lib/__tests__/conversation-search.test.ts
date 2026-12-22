@@ -53,6 +53,17 @@ describe('conversation search', () => {
     expect(ids((await search(app, 'garden shed')).body)[0]).toBe('best')
   })
 
+  it('puts an exact phrase first when 10 conversations have it, but not when 11 do', async () => {
+    const order = async (count: number) => {
+      const app = deployment()
+      const phrase = Array.from({ length: count }, (_, n) => chat(`p${n}`, [['x', `${filler(200, `x${n}y`)} how do i ${filler(200, `z${n}y`)}`]]))
+      await app.upload([...phrase, ...Array.from({ length: 15 }, (_, n) => chat(`best${n}`, [['i do how', 'i do how']]))])
+      return ids((await search(app, 'how do i')).body).filter((id) => id.startsWith('p')).length
+    }
+    expect(await order(10)).toBe(10)
+    expect(await order(11)).toBeLessThan(10)
+  })
+
   it('finds by meaning, and by a word the vectors miss', async () => {
     const app = deployment()
     await app.upload([
@@ -207,6 +218,12 @@ describe('chat over conversations', () => {
     expect((await ask(app, question)).prompt).toContain(answer)
   })
 
+  it('uses the best 8 conversations', async () => {
+    const app = deployment()
+    await app.upload(Array.from({ length: 12 }, (_, n) => chat(`c${n}`, [['car', `car ${n}`]])))
+    expect((await ask(app, 'car')).body.sources).toHaveLength(8)
+  })
+
   it('takes the passage from the message it links to', async () => {
     const app = deployment()
     await app.upload([chat('c1', [['Notes', `zyzzyva ${filler(400)}`], ['Meaning', 'zyzzyva means 42']])])
@@ -315,6 +332,15 @@ describe('GET /api/conversations/:id/similar', () => {
     expect(status).toBe(200)
     expect(ids(body)).toEqual(['both', 'one'])
     expect(body.results[0]).toMatchObject({ position: expect.any(Number), url: expect.stringContaining('#/conversation/both/') })
+  })
+
+  it('leaves out unrelated conversations, and links to the closest place with its average score', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['car', 'car'], ['boat', 'boat']]), chat('c2', [['bread', 'bread'], ['boat', 'boat'], ['car car', 'car']]), chat('c3', [[filler(60, 'tree'), filler(60, 'leaf')]]), chat('near', [['car', 'bicycle']])])
+    const { body } = await app.call('/api/conversations/c1/similar')
+    expect(ids(body)).toEqual(['c2', 'near'])
+    expect(body.results[0].score).toBeLessThanOrEqual(1)
+    expect(body.results[0].position).toBe(2)
   })
 
   it('says when results may be missing', async () => {
