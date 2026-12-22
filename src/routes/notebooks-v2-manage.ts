@@ -6,6 +6,7 @@ import {
   getSource,
   listNotebooks,
   listSources,
+  notebookExists,
   patchNotebook,
   softDeleteNotebook,
 } from '../lib/v2-store'
@@ -105,8 +106,7 @@ notebooksV2Manage.get('/:notebookId/sources', async (c) => {
   const workspaceId = requireParam(c.req.param('workspaceId'), 'workspaceId')
   const notebookId = requireParam(c.req.param('notebookId'), 'notebookId')
 
-  const notebook = await getNotebook(c.env, workspaceId, notebookId)
-  if (!notebook) return c.json({ error: 'notebook not found' }, 404)
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) return c.json({ error: 'notebook not found' }, 404)
 
   const sources = await listSources(c.env, workspaceId, notebookId)
   return c.json({ notebookId, count: sources.length, sources })
@@ -139,8 +139,7 @@ notebooksV2Manage.post('/:notebookId/search', async (c) => {
     return c.json({ error: 'threshold must be a number between 0 and 1' }, 400)
   }
 
-  const notebook = await getNotebook(c.env, workspaceId, notebookId)
-  if (!notebook) return c.json({ error: 'notebook not found' }, 404)
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) return c.json({ error: 'notebook not found' }, 404)
 
   const queryVector = await generateQueryEmbedding(body.query, c.env)
   const store = new VectorStore(c.env)
@@ -169,8 +168,7 @@ notebooksV2Manage.get('/:notebookId/chunks', async (c) => {
     200
   )
 
-  const notebook = await getNotebook(c.env, workspaceId, notebookId)
-  if (!notebook) return c.json({ error: 'notebook not found' }, 404)
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) return c.json({ error: 'notebook not found' }, 404)
 
   const chunks = await listNotebookChunks(c.env, workspaceId, notebookId, limit)
   return c.json({
@@ -184,8 +182,7 @@ notebooksV2Manage.get('/:notebookId/artifacts', async (c) => {
   const workspaceId = requireParam(c.req.param('workspaceId'), 'workspaceId')
   const notebookId = requireParam(c.req.param('notebookId'), 'notebookId')
 
-  const notebook = await getNotebook(c.env, workspaceId, notebookId)
-  if (!notebook) return c.json({ error: 'notebook not found' }, 404)
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) return c.json({ error: 'notebook not found' }, 404)
 
   const artifacts = await listArtifacts(c.env, workspaceId, notebookId)
   const currentHashes = await getNotebookSourceHashes(c.env, workspaceId, notebookId)

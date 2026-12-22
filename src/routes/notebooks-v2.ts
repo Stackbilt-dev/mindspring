@@ -4,7 +4,6 @@ import {
   createNotebook,
   createSource,
   emptySearchNote,
-  getNotebook,
   notebookExists,
   type SourceType,
 } from '../lib/v2-store'
@@ -234,8 +233,7 @@ notebooksV2.post('/:notebookId/artifacts', async (c) => {
     return c.json({ error: 'invalid artifact template' }, 400)
   }
 
-  const notebook = await getNotebook(c.env, workspaceId, notebookId)
-  if (!notebook) return c.json({ error: 'notebook not found' }, 404)
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) return c.json({ error: 'notebook not found' }, 404)
 
   const chunks = await listNotebookChunks(c.env, workspaceId, notebookId, 12)
   if (chunks.length === 0) {
