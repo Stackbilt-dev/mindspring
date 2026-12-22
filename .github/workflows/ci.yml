@@ -40,31 +40,37 @@ jobs:
     # tests what is deployed, not the code in a pull request.
     if: github.event_name == 'push'
     # `secrets` is not available in a job-level `if`; using it there makes GitHub
-    # reject the whole workflow. Map the secrets to `env` and check them per step.
-    env:
-      MINDSPRING_BASE_URL: ${{ secrets.MINDSPRING_BASE_URL }}
-      MINDSPRING_API_KEY: ${{ secrets.MINDSPRING_API_KEY }}
+    # reject the whole workflow. Only the two steps that need them get the secrets.
     steps:
       - name: Check credentials
+        id: credentials
+        env:
+          MINDSPRING_BASE_URL: ${{ secrets.MINDSPRING_BASE_URL }}
+          MINDSPRING_API_KEY: ${{ secrets.MINDSPRING_API_KEY }}
         run: |
           if [ -z "$MINDSPRING_BASE_URL" ] && [ -z "$MINDSPRING_API_KEY" ]; then
             echo "::notice::Live smoke test skipped, no credentials are configured"
           elif [ -z "$MINDSPRING_BASE_URL" ] || [ -z "$MINDSPRING_API_KEY" ]; then
             echo "::error::Set both MINDSPRING_BASE_URL and MINDSPRING_API_KEY, or neither"
             exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout
-        if: env.MINDSPRING_BASE_URL != '' && env.MINDSPRING_API_KEY != ''
+        if: steps.credentials.outputs.configured == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node
-        if: env.MINDSPRING_BASE_URL != '' && env.MINDSPRING_API_KEY != ''
+        if: steps.credentials.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
 
       # The smoke script uses only Node built-ins, so no install is needed.
       - name: Run v2 smoke against deployed worker
-        if: env.MINDSPRING_BASE_URL != '' && env.MINDSPRING_API_KEY != ''
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          MINDSPRING_BASE_URL: ${{ secrets.MINDSPRING_BASE_URL }}
+          MINDSPRING_API_KEY: ${{ secrets.MINDSPRING_API_KEY }}
         run: npm run smoke:v2
