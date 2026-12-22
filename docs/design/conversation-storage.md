@@ -14,17 +14,17 @@
 
 | Table | Holds |
 |---|---|
-| `conversations` | ID, title, source, times, content hash, the upload it came from and when that was made, `ready` flag. Without an ID in the export, the ID is derived from the content, so a retry finds the same one |
+| `conversations` | ID, title, source, times, content hash, the upload it came from and when that was made, `ready` flag. Without an ID in the export, the ID is derived from the content, so a retry finds the same one. When such a conversation grows, it becomes a second conversation |
 | `messages` | position, role, time, text. Very long texts are split to stay under D1's 2 MB row limit |
 | `messages_fts` | FTS5 index over `messages`, storing no second copy of the text |
 | `conversation_chunks` | first and last message position, text hash, and whether the vector for that text is stored. Notebooks already use the name `chunks` |
 | `stale_vectors` | vector IDs still to be deleted |
 
-**A cost of FTS5.** Cloudflare does not support exporting a D1 database that has virtual tables, so `wrangler d1 export` stops working, notebooks included. Its workaround is to drop the virtual table, export and recreate it. Here that also means recreating the triggers and running the FTS5 `rebuild` command, or keyword search stays empty. Imports fail while the table is gone.
+**A cost of FTS5.** Cloudflare does not support exporting a D1 database that has virtual tables, so `wrangler d1 export` stops working, notebooks included. Its workaround is to drop the virtual table, export and recreate it. Afterwards, run the FTS5 `rebuild` command, or keyword search does not find older messages. The triggers on `messages` stay when the table is dropped, so do not drop or recreate them. Imports fail while the table is gone.
 
 **Chunks.** One chunk is one exchange: a user message and the replies to it. An exchange over about 1,500 characters is split, with overlap. A result links to `conversation + message position`. Vector IDs are `<32 hex characters>:<n>`, well under the 64-byte limit.
 
-**A separate vector index for conversations.** Notebooks stay in the current index with their current model, so they need no re-embedding. It also ends the compromise in #15 where notebook chunks can crowd out conversations.
+**A separate vector index for conversations.** Notebooks stay in the current index with their current model, so they need no re-embedding. It also ends the compromise in #15 where notebook chunks can crowd out conversations. One long conversation can still fill the 100 matches Vectorize returns at most. The response then says `incomplete: true`, as in #15, and keyword search is not affected.
 
 **Embedding model: embeddinggemma-2 at 512 dimensions.** Compared on Workers AI on 2026-12-21 with 42 made-up questions over 84 passages. Each answer had a decoy on the same subject, and the questions avoid the original wording. In eight pairs the question and the passage are in different languages. The table counts how often the right passage came first.
 
@@ -44,10 +44,10 @@
 
 **Search.** Vector results and FTS5 results are merged by reciprocal rank fusion, grouped by conversation. For a query of three words or more, conversations that contain it as an exact phrase come before the merged list, so a pasted error message ranks first. 6b has to prove that with a test. `score` stays the vector similarity and is `null` for a keyword-only hit, which is a breaking change. FTS5's default tokenizer does not split Chinese or Japanese into words, so those rely on the vector side.
 
-**Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A run handles up to 1,000, and D1 allows 1,000 queries per run on the paid plan and 50 on the free one. For each conversation:
+**Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A batch ends early at 8 MB of the file, because D1 allows 30 seconds for the whole `db.batch()` call. A run handles up to 10 batches. D1 allows 1,000 queries per run on the paid plan and 50 on the free one, and a `db.batch()` counts as one. What happens to each conversation, with the writes of a whole batch grouped together:
 
-1. Same hash and `ready`: write nothing, unless its update time is later. Then only that time is stored, so that an older export cannot replace it later.
-2. Otherwise one `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
+1. Same hash and `ready`: write nothing, unless its update time is later. Then only that time is stored, so that an older export cannot replace it later. The upload time stays as it was, because a file imported twice must write nothing.
+2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
 3. Embed and upsert every chunk that is not marked as embedded.
 4. Delete the stale vectors. Then one transaction marks the chunks as embedded, clears the stale list and sets `ready`.
 
@@ -59,29 +59,44 @@ An older export does not overwrite a newer conversation. Versions are compared b
 - With equal times, the later upload wins. This covers exports that only carry a creation time.
 - The older version is skipped and reported as `older_version`.
 
-Queues does not guarantee order and runs consumers in parallel by default, so two exports could pass this check together. The consumer therefore runs one at a time (`max_concurrency = 1`).
+Queues does not guarantee order and runs consumers in parallel by default, so two exports could pass this check together. The consumer therefore runs one at a time (`max_concurrency = 1`). Notebook jobs share the queue, so they wait for conversation imports too.
+
+One case depends on the order. A conversation changes and then changes back, and the exports have equal update times. The third export then matches the first, so nothing is written, and the second one looks newer if it arrives last. Exports uploaded one after the other arrive in order unless the queue swaps them. The upgrade below does not leave it to the queue.
 
 **Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. A run stops after 10 batches and queues a message with the byte offset where the next one starts reading and the file's root type, and the counts of what was skipped. The CPU limit stays at its default: parsing 100 MB took about 0.9 seconds of CPU in Node.
 
-**Upgrade.** The Worker never deletes uploads from R2. An admin-only, resumable endpoint queues every stored upload for import again, with its original upload time, so the comparison above gives the same result in any order. It tracks its own progress, because the import ignores uploads that are already `completed`. Files also used by a notebook are included. A file without conversations, such as notebook text, is noted and is not a failure. The page shows progress, because search covers only what has been re-imported.
+**Before deploying.** D1 is optional today and becomes required. The new vector index and the migrations have to exist before the new version is deployed.
 
-**Conversations whose file is gone.** For these the KV record `conv:<id>` is the only full copy. After all files are done, the reindex copies into D1 only the conversations D1 does not have. Each becomes one plain-text message marked as an old copy, because the old record has no message structure. Old records are not compared by time: the previous version stored the import time for Claude conversations. Any later file import replaces an old copy, whatever its time.
+**Upgrade.** The Worker never deletes uploads from R2. An admin-only endpoint imports every stored upload again, **one file at a time, oldest upload first**. Nothing imports by itself after deploying: the user starts it.
 
-**Cleanup.** A separate step, run when the user is satisfied, removes the old conversation vectors for conversations that are `ready` in D1. **It does not delete the old KV records.** They may hold a version that no stored file has, and their dates cannot settle which is newer. They go when the user deletes a conversation or everything (PR 7). Notebook chunks share the `conv:` prefix and the old index, and are left alone.
+- It lists the files in R2 into a D1 table with their upload time. One queue message works through the table, and sends the next message only when its own part is done. So the queue holds one message for the whole upgrade, new uploads and notebook jobs get their turn in between, and the free plan's 24-hour message lifetime is not a problem.
+- When all files are done, it lists R2 again and continues with files uploaded in the meantime. Such a file has been imported once already. Doing it again in its place settles the case above.
+- The upload time is the one R2 stores with the file, for normal imports too. So the order of the list and the comparison of versions use the same clock.
+- The table holds each file's state and where to continue in it. A crash repeats at most one batch run. Starting again while it is unfinished continues, and starting again when it has finished goes through all files again, which writes nothing for unchanged conversations.
+- A file that fails four times is marked `failed` with the reason, and the next one starts. When the daily Workers AI allowance is used up, the upgrade waits and tries again every hour, and marks nothing as failed.
+- Files also used by a notebook are included. A file without conversations, such as notebook text, is noted and is not a failure.
+- The page shows progress, because search covers only what has been imported again.
+
+**Conversations whose file is gone.** For these the KV record `conv:<id>` is the only full copy. After the files, the upgrade goes through those records. It skips notebook chunks and conversations that D1 has. It also skips records from an upload that was imported completely: those conversations are in D1, under a new ID if the export had none, because the old version made up a random one.
+
+Each record that is left becomes one conversation with one plain-text message, because the old record has no message structure. It gets update time and upload time 0. **So it never replaces an imported conversation, and any file imported later replaces it.** The times in the old records are not used for this: the previous version stored the import time for Claude conversations. If a file was imported only in part, a conversation without an ID can appear twice.
+
+**Cleanup.** A separate step, run when the user is satisfied, removes the old vectors of conversations that are `ready` in D1 or came from an upload that was imported completely. It refuses to run before the upgrade has finished. **It does not delete the old KV records.** They may hold a version that no stored file has, and their dates cannot settle which is newer. They go when the user deletes a conversation or everything. Deletion comes in a later pull request of this release. It also has to remember what was deleted, or the next upgrade run would import it again. Notebook chunks share the `conv:` prefix and the old index, and are left alone.
 
 ## Pull requests
 
 1. **6a** schema, chunking, import and re-import
 2. **6b** hybrid search and links to messages. Every reader moves to D1: search, chat, browse, the conversation page, similar, stats and health
-3. **6c** reindex, copying old records, and cleanup
+3. **6c** the upgrade, copying old records, and cleanup
 
 They must be released together: after 6a, new imports are not in the old search. 6b also decides what search shows for a conversation that is not `ready`.
 
 ## Checked, and not checked
 
 - FTS5 on local SQLite, 5,000 filler rows and one error message: the message came first as a phrase and as separate words.
+- The rule for equal update times: all six orders of three exports, simulated. Five end with the right version, and importing by upload time is one of them.
 - Not checked: search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan. Its limits include 10 ms of CPU per request and, for D1, 100,000 rows written a day, 500 MB per database and 50 queries per run. Indexes add written rows.
 
 ## Decisions
 
-The maintainer approved a separate index for conversations, embeddinggemma-2 at 512 dimensions, and never replacing a newer conversation with an older export.
+On 2026-12-22 the maintainer approved importing old files one at a time, oldest first. On 2026-12-21 the maintainer approved a separate index for conversations, embeddinggemma-2 at 512 dimensions, and never replacing a newer conversation with an older export.
