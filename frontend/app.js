@@ -72,6 +72,7 @@
   function openLink() {
     const link = LINK.exec(location.hash);
     if (!link) {
+      latestOpen++; // Back also cancels a conversation that is still loading
       if (currentPage === 'detail') navigate(backTo); // The browser's Back button
       return;
     }

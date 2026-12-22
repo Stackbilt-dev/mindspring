@@ -176,8 +176,7 @@ export class ConversationStore {
 
 function messageRows({ key, messages }: PreparedConversation): unknown[][] {
   return messages.flatMap((message) => {
-    // SQLite's text functions stop at a NUL character.
-    const text = message.text.replaceAll('\0', '')
+    const { text } = message
     const rows: unknown[][] = []
     let start = 0
     do {

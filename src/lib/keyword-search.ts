@@ -26,7 +26,8 @@ export interface KeywordMatch {
 /** Weight of each word of a query, by folded word. */
 export type WordWeights = Map<string, number>
 
-export const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+/** A word starts with a letter or digit: emoji can hold combining marks, which the index does not store. */
+export const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? []
 /** Without accents, as the full-text index compares words. */
 export const foldedWordsOf = (text: string) => wordsOf(text).map(fold)
 const fold = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '')
@@ -50,11 +51,12 @@ export async function searchWords(
   const { results } = await db
     .prepare(
       `SELECT value AS word, (SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"' || value || '"') AS count,
-         (SELECT COUNT(*) FROM messages) AS total FROM json_each(?)`
+         (SELECT MAX(rowid) FROM messages) AS total FROM json_each(?)`
     )
     .bind(JSON.stringify(words))
     .all<{ word: string; count: number; total: number }>()
-  // Inverse document frequency, as in bm25, kept above zero.
+  // Inverse document frequency, as in bm25, kept above zero. The highest rowid stands
+  // in for the number of messages, because counting reads (and bills) every row.
   const weighted = results.map(({ word, count, total }) => ({
     word,
     count,

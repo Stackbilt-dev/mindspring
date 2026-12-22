@@ -21,6 +21,7 @@ function openChat(replies, hash = '') {
   const listeners = {}
   const onDocument = {}
   const cards = {}
+  const created = []
   const window = { addEventListener: (type, fn) => { listeners[type] = fn } }
   const location = { hash, pathname: '/', search: '' }
   const urls = []
@@ -35,7 +36,7 @@ function openChat(replies, hash = '') {
     document: {
       getElementById: byId,
       querySelectorAll: (selector) => (selector === '.result-card' ? cardsIn(byId('search-results').innerHTML) : []), querySelector: () => element(),
-      createElement: () => element(), body: element(),
+      createElement: () => created[created.push(element()) - 1], body: element(),
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn; else onDocument[type] = fn },
     },
     fetch: async (url, init) => {
@@ -55,6 +56,10 @@ function openChat(replies, hash = '') {
     requests,
     urls,
     scrolled,
+    messages: () => created.map((e) => e.innerHTML).join(),
+    async back() {
+      byId('detail-back').listeners.click()
+    },
     location,
     /** Follows a link in the page. */
     async follow(link) {
@@ -282,6 +287,26 @@ describe('links to messages', () => {
     const page = openChat([])
     await page.follow('#/conversation/%E0%A4%A/1')
     expect(page.urls).toEqual([])
+    expect(page.messages()).toContain('This link is not valid')
+  })
+
+  it('does not open a slow conversation after the browser went back', async () => {
+    let arrive
+    const page = openChat([new Promise((resolve) => { arrive = () => resolve(reply('c1')) })])
+    await page.follow('#/conversation/c1/1')
+    await page.follow('')
+    arrive()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(page.html()).not.toContain('message-1')
+  })
+
+  it('goes back to the first page after opening a similar conversation', async () => {
+    const page = openChat([reply('c1'), none, reply('c2'), none])
+    page.go('search')
+    await page.follow('#/conversation/c1/1')
+    await page.follow('#/conversation/c2/1')
+    await page.back()
+    expect(page.html()).toContain('search-input')
   })
 })
 

@@ -1341,7 +1341,7 @@ components:
         score:
           type: [number, 'null']
           format: float
-          description: Similarity in meaning (cosine). Null when only keywords matched.
+          description: Similarity in meaning (cosine). Null when only keywords matched. For similar conversations, an average over up to five passages.
         position:
           type: integer
           description: The message where the match is, as in `messages[].position`

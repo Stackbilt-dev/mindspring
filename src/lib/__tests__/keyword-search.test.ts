@@ -49,6 +49,12 @@ describe('searchWords', () => {
     expect(matched).toBeGreaterThan(200)
   })
 
+  it('is not confused by emoji', async () => {
+    const db = library([...words(20, 'n').map((word) => [`pasta ${word}`]), ...words(80, 'm').map((word) => [word])])
+    for (const query of ['pasta', '❤️ pasta', '⚠️ pasta', 'pasta ✅ ❤️ 🍝']) expect(await keys(query, db)).toHaveLength(20)
+    expect(await keys('❤️', db)).toEqual([])
+  })
+
   it('uses the first 64 different words', async () => {
     const db = library([['early'], ['late']])
     const padding = words(62, 'x').join(' ')

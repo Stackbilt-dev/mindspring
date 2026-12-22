@@ -73,6 +73,8 @@ describe('conversation search', () => {
     const meaning = (await search(app, 'automobile')).body
     expect(ids(meaning)).toEqual(['car'])
     expect(meaning.results[0].score).toBeGreaterThan(0.3)
+    // The model's documentation asks for this prefix on queries.
+    expect(app.embedded.at(-1)).toBe('task: search result | query: automobile')
     const keyword = (await search(app, 'zyzzyva')).body
     expect(keyword.results).toMatchObject([{ id: 'rare', score: null, position: 1, text: expect.stringContaining('zyzzyva') }])
     expect((await search(app, 'giraffe')).body).toMatchObject({ count: 0, results: [], incomplete: false })
@@ -176,6 +178,12 @@ describe('conversation search', () => {
     expect((await search(app, 'boat')).body.count).toBe(1)
   })
 
+  it('encodes the ID in the link', async () => {
+    const app = deployment()
+    await app.upload([chat('a/b ü', [['car', 'car']])])
+    expect((await search(app, 'car')).body.results[0].url).toBe('https://example.test/#/conversation/a%2Fb%20%C3%BC/0')
+  })
+
   it('leaves notebook chunks out', async () => {
     const metadata = { id: 'k1', title: 'Chunk', text_preview: 'car', source: 'doc', notebook_id: 'n' }
     const app = deployment({ vectors: [{ id: 'k1', score: 1, metadata }] })
@@ -216,6 +224,14 @@ describe('chat over conversations', () => {
     const app = deployment()
     await app.upload([chat('c1', [['Notes', text]]), ...Array.from({ length: 30 }, (_, n) => chat(`o${n}`, [['Other', 'what is the plan']]))])
     expect((await ask(app, question)).prompt).toContain(answer)
+  })
+
+  it('gives the model the passage it cites when the export has NUL characters', async () => {
+    const app = deployment()
+    await app.upload([chat('c1', [['\0'.repeat(1600), 'x'], ['car car', 'car wash'], ['bread', 'flour'], ['bread', 'flour']])])
+    const { body, prompt } = await ask(app, 'automobile')
+    expect(body.sources).toMatchObject([{ id: 'c1', position: 2 }])
+    expect(prompt).toContain('car wash')
   })
 
   it('uses the best 8 conversations', async () => {
