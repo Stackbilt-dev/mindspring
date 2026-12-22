@@ -1,6 +1,6 @@
 # Conversation storage, chunking and re-import
 
-**Status: proposal. Nothing here is built.** Limits and prices were read on developers.cloudflare.com on 2026-12-21.
+**Status: approved on 2026-12-21. Part 6a is built; 6b and 6c are not.** Limits and prices were read on developers.cloudflare.com on 2026-12-21.
 
 ## Problem
 
@@ -52,7 +52,7 @@ A crash at any point leaves `ready` unset, so a retry repeats steps 2 to 4 with 
 
 An older export does not overwrite a newer conversation: when the stored `update_time` is later, the conversation is skipped and reported.
 
-**Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. The checkpoint becomes a byte offset, so a run resumes with an R2 range read, and a long import continues in a new queue message. `limits.cpu_ms` goes to its maximum of 5 minutes.
+**Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. A run stops after 10 batches and queues a message with the byte offset where the next one starts reading. The CPU limit stays at its default: parsing 100 MB took about 0.9 seconds of CPU in Node.
 
 **Upgrade.** The Worker never deletes uploads from R2, so an admin-only, resumable endpoint queues every stored file for import again, oldest first. The page shows progress, because search covers only what has been re-imported. Conversations whose file is gone are listed. Old conversation vectors and KV records are removed by a separate step, run when the user is satisfied.
 
@@ -69,8 +69,6 @@ They must be released together: after 6a, new imports are not in the old search.
 - FTS5 on local SQLite, 5,000 filler rows and one error message: the message came first as a phrase and as separate words.
 - Not checked: search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan, whose CPU limit is 10 ms per request.
 
-## Decisions needed
+## Decisions
 
-1. Is a separate index for conversations fine?
-2. Is embeddinggemma-2 at 512 dimensions fine? The model cannot be changed later without embedding everything again.
-3. Is it right that an older export never overwrites a newer conversation?
+The maintainer approved a separate index for conversations, embeddinggemma-2 at 512 dimensions, and never replacing a newer conversation with an older export.

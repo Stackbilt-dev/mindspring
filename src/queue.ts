@@ -1,39 +1,23 @@
-import type {
-  Env,
-  IngestionMessage,
-  UploadProgress,
-  ConversationRecord,
-} from './lib/types'
-import { VectorStore } from './lib/vectorize'
-import { generateEmbeddings } from './lib/embeddings'
-import {
-  conversationText,
-  extractConversation,
-  type ExtractedConversation,
-} from './lib/extract'
+import type { Env, IngestionMessage, UploadProgress } from './lib/types'
+import { importItems } from './lib/conversation-import'
 import { ImportReport, UnusableFileError } from './lib/import-report'
-import { streamParseBatched, streamParseNdjsonBatched } from './lib/stream-parser'
+import { parseJsonItems, parseNdjsonItems } from './lib/stream-parser'
 import { logIngestionEvent } from './lib/telemetry'
 import { processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
 
 /**
- * Queue consumer — processes uploaded conversation JSON files.
+ * Queue consumer: imports uploaded conversation files and notebook sources.
  *
- * Design constraints:
- *   - Workers memory limit: 128MB → stream-parse, never JSON.parse() the whole file
- *   - Queue consumer CPU: up to 15min → checkpoint progress in KV for resume
- *   - Batch size: 100 conversations per Vectorize upsert (aligned with PRD)
- *   - Peak memory: ~2x largest single conversation, not the entire file
- *
- * The streaming parser reads from R2 as a ReadableStream, extracting
- * top-level JSON items one at a time. Items are collected in batches
- * of 100, extracted, embedded, and upserted to Vectorize. Progress is
- * checkpointed to KV after each batch so the Queue can redeliver
- * on failure and the consumer resumes from the last checkpoint.
- * Everything left out is counted and reported in the upload status.
+ * A Worker has 128 MB of memory, so a file is parsed as a stream and handled in
+ * batches. A run also has limits on time, CPU and calls to other services, so a
+ * long import continues in a new message that says where to start reading. If a
+ * run fails, the queue delivers its message again; what it had already stored is
+ * recognized as unchanged. Everything left out is counted in the upload status.
  */
 
-const BATCH_SIZE = 100
+const BATCH_ITEMS = 100
+const BATCH_BYTES = 8 * 1024 * 1024
+const BATCHES_PER_RUN = 10
 
 export async function handleIngestion(
   batch: MessageBatch<IngestionMessage>,
@@ -69,11 +53,7 @@ export async function handleIngestion(
           content_hash: message.body.content_hash ?? '',
         } satisfies V2IngestionPayload)
       } else {
-        await processUpload(uploadId, r2Key, env, {
-          notebookId: message.body.notebook_id,
-          sourceId: message.body.source_id,
-          contentHash: message.body.content_hash,
-        })
+        await importUpload(message.body, uploadId, r2Key, env)
       }
       await logIngestionEvent(env, {
         uploadId,
@@ -105,171 +85,71 @@ export async function handleIngestion(
   }
 }
 
-interface UploadContext {
-  notebookId?: string
-  sourceId?: string
-  contentHash?: string
-}
-
-async function processUpload(
-  uploadId: string,
-  r2Key: string,
-  env: Env,
-  context: UploadContext
-): Promise<void> {
+async function importUpload(message: IngestionMessage, uploadId: string, r2Key: string, env: Env): Promise<void> {
   const progress = await getProgress(env, uploadId)
-  if (!progress && !context.sourceId) {
-    throw new Error(`No progress record for upload ${uploadId}`)
-  }
+  if (!progress) throw new Error(`No progress record for upload ${uploadId}`)
+  if (progress.status === 'completed') return
 
-  if (progress?.status === 'completed') {
-    return // Idempotent — already done
-  }
+  const { resume } = message
+  const offset = resume?.position.offset ?? 0
+  const object = await env.UPLOADS_BUCKET.get(r2Key, offset > 0 ? { range: { offset } } : undefined)
+  if (!object) throw new Error(`R2 object not found: ${r2Key}`)
 
-  // Fetch the R2 object as a stream — never buffer the full file
-  const object = await env.UPLOADS_BUCKET.get(r2Key)
-  if (!object) {
-    throw new Error(`R2 object not found: ${r2Key}`)
-  }
+  const parse = progress.fileName.toLowerCase().endsWith('.ndjson') ? parseNdjsonItems : parseJsonItems
+  const report = new ImportReport(resume)
+  let position = resume?.position
+  let batch: unknown[] = []
+  let batchStart = offset
+  let batches = 0
 
-  const stream = object.body
-  if (!stream) {
-    throw new Error(`R2 object has no body: ${r2Key}`)
-  }
-
-  // Count batches, not items: unreadable items are in no batch, so an item
-  // index does not say how many batches are done.
-  const resumeFromBatch =
-    progress?.completedBatches ?? Math.floor((progress?.lastCheckpointIndex ?? 0) / BATCH_SIZE)
-  const report = new ImportReport(
-    progress?.skipped && {
-      indexed: progress.indexedConversations ?? 0,
-      skipped: progress.skipped,
-    }
-  )
-
-  const fileName = progress?.fileName ?? r2Key.split('/').pop() ?? ''
-  const isNdjson = fileName.toLowerCase().endsWith('.ndjson')
-  const parseBatched = isNdjson ? streamParseNdjsonBatched : streamParseBatched
-
-  // Stream-parse the payload, processing items in batches of 100
-  const { totalItems, batchCount } = await parseBatched(
-    stream,
-    BATCH_SIZE,
-    async (items, batchIndex, startItemIndex) => {
-      // Skip batches we've already processed (resume support)
-      if (batchIndex < resumeFromBatch) return
-
-      await importBatch(items, uploadId, env, context, report)
-
-      // Checkpoint after each batch — the resume point if we crash
-      if (progress) {
-        await updateProgress(env, uploadId, {
-          totalConversations: null,
-          processedConversations: startItemIndex + items.length,
-          lastCheckpointIndex: startItemIndex + items.length,
-          completedBatches: batchIndex + 1,
-          ...report.checkpoint(),
-        })
-      }
-    },
-    (error, rawChunk, index) => {
-      report.unreadableItem()
-      console.warn(
-        `Parse error at item ${index}: ${error.message} | fragment length: ${rawChunk.length}`
-      )
-    }
-  )
-
-  // Final status
-  if (progress) {
+  const storeBatch = async () => {
+    await importItems(batch, uploadId, env, report)
+    batch = []
+    batches++
     await updateProgress(env, uploadId, {
-      status: report.foundConversation ? 'completed' : 'failed',
-      errorMessage: undefined,
-      totalConversations: totalItems,
-      processedConversations: totalItems,
-      ...report.final(),
+      processedConversations: position?.index ?? 0,
+      lastCheckpointIndex: position?.index ?? 0,
+      indexedConversations: report.counts.indexed,
+      skipped: report.counts.skipped,
     })
   }
+
+  for await (const { index, value, next } of parse(object.body, position)) {
+    position = next
+    if ('error' in value) {
+      report.skipConversation(null, 'unreadable_json')
+      console.warn(`Unreadable item ${index} in ${uploadId}: ${value.error.name}`)
+    } else {
+      batch.push(value.item)
+    }
+    if (batch.length < BATCH_ITEMS && next.offset - batchStart < BATCH_BYTES) continue
+
+    await storeBatch()
+    batchStart = next.offset
+    if (batches === BATCHES_PER_RUN) {
+      await env.INGESTION_QUEUE.send({ uploadId, r2Key, resume: { position: next, ...report.counts } })
+      return
+    }
+  }
+  if (batch.length > 0) await storeBatch()
+
+  const total = position?.index ?? 0
+  await updateProgress(env, uploadId, {
+    status: report.foundConversation ? 'completed' : 'failed',
+    errorMessage: undefined,
+    totalConversations: total,
+    processedConversations: total,
+    indexedConversations: report.counts.indexed,
+    skipped: report.counts.skipped,
+  })
   if (!report.foundConversation) {
     throw new UnusableFileError(
       'No conversations found in this file. Upload conversations.json from a ChatGPT or Claude export.'
     )
   }
-
-  console.log(`Ingestion complete: ${uploadId} — ${totalItems} items in ${batchCount} batches`)
-}
-
-/** Extract, embed and store one batch, recording what is left out. */
-async function importBatch(
-  items: unknown[],
-  uploadId: string,
-  env: Env,
-  context: UploadContext,
-  report: ImportReport
-): Promise<void> {
-  const fresh: Array<ExtractedConversation & { text: string }> = []
-
-  for (const item of items) {
-    const conversation = extractConversation(item)
-    if (!conversation) {
-      report.skipConversation(readId(item), 'unrecognized_format')
-      continue
-    }
-
-    // A re-import does not update what is already stored. The value is the
-    // upload that stored it, so a retry of this upload is not a re-import.
-    const importedBy = await env.KV.get(`processed:${conversation.id}`)
-    if (importedBy && importedBy !== uploadId) {
-      report.skipConversation(conversation.id, 'already_imported')
-      continue
-    }
-
-    report.skipMessages(conversation.skipped)
-    if (conversation.messages.length === 0) {
-      report.skipConversation(conversation.id, 'no_messages')
-      continue
-    }
-    fresh.push({ ...conversation, text: conversationText(conversation) })
-  }
-
-  if (fresh.length === 0) return
-
-  // Generate embeddings via Workers AI
-  const embeddings = await generateEmbeddings(fresh.map(({ text }) => text), env)
-
-  // Build records and upsert to Vectorize + KV
-  await new VectorStore(env).upsert(
-    fresh.map((conversation, idx) => ({
-      id: conversation.id,
-      vector: embeddings[idx],
-      record: {
-        id: conversation.id,
-        title: conversation.title,
-        text: conversation.text,
-        create_time: conversation.create_time,
-        update_time: conversation.update_time,
-        source: conversation.source,
-        upload_id: uploadId,
-        notebook_id: context.notebookId,
-        source_id: context.sourceId,
-        chunk_id: conversation.id,
-        content_hash: context.contentHash,
-      } satisfies ConversationRecord,
-    }))
-  )
-
-  // Mark conversations as processed in KV
-  await Promise.all(fresh.map(({ id }) => env.KV.put(`processed:${id}`, uploadId)))
-  fresh.forEach(() => report.indexed())
 }
 
 // -- Helpers --
-
-function readId(item: unknown): string | null {
-  const { id, uuid } = (item ?? {}) as { id?: unknown; uuid?: unknown }
-  return [id, uuid].find((value): value is string => typeof value === 'string') ?? null
-}
 
 async function getProgress(
   env: Env,

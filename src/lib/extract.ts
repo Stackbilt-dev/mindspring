@@ -19,7 +19,8 @@ export interface ExtractedMessage {
 }
 
 export interface ExtractedConversation {
-  id: string
+  /** Null when the export has none. */
+  id: string | null
   title: string
   source: 'gpt' | 'claude'
   create_time: number
@@ -83,7 +84,7 @@ export function extractConversation(item: unknown): ExtractedConversation | null
 
   const created = readTime(item.create_time ?? item.created_at) ?? Date.now() / 1000
   return {
-    id: firstText(item.id, item.uuid, item.conversation_id) ?? crypto.randomUUID(),
+    id: firstText(item.id, item.uuid, item.conversation_id) ?? null,
     title: firstText(item.title, item.name) ?? 'Untitled Conversation',
     source,
     create_time: created,

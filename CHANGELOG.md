@@ -7,7 +7,8 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 ### Upgrade steps
 
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
-- The import fixes below apply only to conversations imported from now on. Importing the same export again does not repair conversations that are already stored; the upload status counts them as `already_imported`.
+- Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
+- **Do not deploy this state yet.** New imports go to the new storage, but search and browse still read the old one. The next two changes switch them over and rebuild existing installs from the stored uploads.
 
 ### Fixed
 
@@ -34,6 +35,10 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
+- Importing a newer export updates the conversations that changed, removes what is gone from them, and writes nothing for the others. It used to skip every conversation it knew.
+- An older export never replaces a newer conversation. The upload status counts it as `older_version`.
+- Imports run one at a time (`max_concurrency = 1`), and a long one continues in new queue messages.
 - The upload status has `indexedConversations` and `skipped`, with counts by reason for everything left out, and the upload page shows them. A `chat_export` source lists what it left out in its job's `errorMessage`, also when the job completed.
 - Messages that ChatGPT hides, model reasoning, and Claude tool calls and results are not indexed.
 - The chat model is set by the new `CHAT_MODEL` variable. The default is `@cf/google/gemma-4-26b-a4b-it`.

@@ -1381,8 +1381,6 @@ components:
           type: integer
         lastCheckpointIndex:
           type: integer
-        completedBatches:
-          type: integer
         indexedConversations:
           type: integer
           description: Conversations stored by this upload
@@ -1404,7 +1402,7 @@ components:
       properties:
         conversations:
           type: object
-          description: 'Reasons: already_imported, no_messages, unrecognized_format, unreadable_json'
+          description: 'Reasons: unchanged, older_version, duplicate, no_messages, unrecognized_format, unreadable_json'
           additionalProperties:
             type: integer
         messages:

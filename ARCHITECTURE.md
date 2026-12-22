@@ -16,7 +16,7 @@
 
 - Primary primitive: conversation archive
 - Storage pattern:
-  - full conversation text in KV (`conv:*`)
+  - conversations and messages in D1; notebook chunk text in KV (`conv:*`)
   - vector metadata in Vectorize
 - Ingestion supports JSON array/object conversation exports
 

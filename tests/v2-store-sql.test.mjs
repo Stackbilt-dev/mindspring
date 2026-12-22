@@ -1,26 +1,13 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { d1 } from './d1.mjs'
 import { emptySearchNote, listChunkIds, notebookExists } from '../src/lib/v2-store'
 
-const migrations = new URL('../migrations/', import.meta.url)
 let env
 
-/** The part of the D1 API these functions use, on real SQLite with the real migrations. */
-function d1(db) {
-  const prepare = (sql, params = []) => ({
-    bind: (...values) => prepare(sql, values),
-    first: async () => db.prepare(sql).get(...params) ?? null,
-    all: async () => ({ results: db.prepare(sql).all(...params) }),
-  })
-  return { prepare: (sql) => prepare(sql) }
-}
-
 beforeEach(() => {
-  const db = new DatabaseSync(':memory:')
-  for (const file of readdirSync(migrations).sort()) db.exec(readFileSync(new URL(file, migrations), 'utf8'))
+  const db = d1()
   const insert = (table, row) =>
-    db.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row))
+    db.sqlite.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row))
   const notebook = (id, workspace_id, deleted_at = null) =>
     insert('notebooks', { id, workspace_id, title: id, type: 'dev_docs', instructions: '', created_at: 'now', updated_at: 'now', deleted_at })
   notebook('full', 'w')
@@ -35,7 +22,7 @@ beforeEach(() => {
   for (const n of [4, 1, 5, 3, 2]) chunk(`c${n}`, 'full', 'w')
   chunk('d1', 'deleted', 'w')
   chunk('o1', 'other', 'elsewhere')
-  env = { DB: d1(db) }
+  env = { DB: db }
 })
 
 describe('notebook SQL', () => {

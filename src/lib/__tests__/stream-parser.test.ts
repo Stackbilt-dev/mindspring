@@ -6,18 +6,35 @@
  * Validates correct behavior for:
  *   - JSON arrays (ChatGPT export format)
  *   - JSON objects (some Claude export formats)
- *   - Batched processing
- *   - Resume/checkpoint scenarios (skip already-processed batches)
+ *   - Resuming from the position of any item
  *   - Whitespace and formatting variations
  *   - Edge cases: empty files, single items, nested deep objects
  */
 
 import { describe, it, expect } from 'vitest'
-import {
-  streamParseJSON,
-  streamParseBatched,
-  streamParseNdjsonBatched,
-} from '../stream-parser'
+import { parseJsonItems, parseNdjsonItems, type ParsedItem } from '../stream-parser'
+
+type Item = Record<string, unknown>
+
+/** Collects items through callbacks. */
+async function streamParseJSON(
+  stream: ReadableStream<Uint8Array>,
+  callbacks: { onItem(item: Item): Promise<void>; onEnd(total: number): Promise<void>; onError?(e: Error, raw: string, index: number): void }
+) {
+  let total = 0
+  for await (const { index, value, next } of parseJsonItems(stream)) {
+    total = next.index
+    if ('error' in value) callbacks.onError?.(value.error, '', index)
+    else await callbacks.onItem(value.item as Item)
+  }
+  await callbacks.onEnd(total)
+}
+
+async function collect(items: AsyncIterable<ParsedItem>) {
+  const all: ParsedItem[] = []
+  for await (const item of items) all.push(item)
+  return all
+}
 
 /** Helper: convert a string to a ReadableStream of Uint8Array chunks. */
 function stringToStream(
@@ -231,66 +248,30 @@ describe('streamParseJSON', () => {
   })
 })
 
-describe('streamParseBatched', () => {
-  it('batches items correctly', async () => {
-    const conversations = Array.from({ length: 250 }, (_, i) => ({
-      id: String(i),
-      title: `Conversation ${i}`,
-    }))
-    const json = JSON.stringify(conversations)
+describe('resuming', () => {
+  const plants = [{ id: '1', t: 'Tomate 🍅 größer' }, { id: '2', nested: { a: ['}', ']', '"', '\\'] } }, { id: '3', t: '庭' }]
+  const files = {
+    array: [JSON.stringify(plants, null, 1), parseJsonItems],
+    object: [JSON.stringify({ 'a: "ü"': plants[0], b: plants[1], '}': plants[2] }), parseJsonItems],
+    'array with a byte order mark': ['\uFEFF' + JSON.stringify(plants), parseJsonItems],
+    ndjson: [plants.map((p) => JSON.stringify(p)).join('\r\n\n') + '\n', parseNdjsonItems],
+    'ndjson without a last newline': [plants.map((p) => JSON.stringify(p)).join('\n'), parseNdjsonItems],
+  } as const
 
-    const batches: Array<{
-      items: Array<Record<string, unknown>>
-      batchIndex: number
-      startIndex: number
-    }> = []
-
-    const result = await streamParseBatched(
-      stringToStream(json),
-      100,
-      async (items, batchIndex, startIndex) => {
-        batches.push({ items: [...items], batchIndex, startIndex })
+  it.each(Object.entries(files))('continues an %s from every item, at every chunk size', async (_name, [file, parse]) => {
+    const bytes = new TextEncoder().encode(file)
+    for (const size of [1, 2, 7, 1000]) {
+      const all = await collect(parse(stringToStream(file, size)))
+      expect(all.map(({ value }) => value)).toEqual(plants.map((item) => ({ item })))
+      expect(all.map(({ index }) => index)).toEqual([0, 1, 2])
+      for (const { next } of all) {
+        const rest = new Response(bytes.slice(next.offset)).body as ReadableStream<Uint8Array>
+        expect(await collect(parse(rest, next))).toEqual(all.slice(next.index))
       }
-    )
-
-    expect(result.totalItems).toBe(250)
-    expect(result.batchCount).toBe(3)
-    expect(batches[0].items).toHaveLength(100)
-    expect(batches[0].startIndex).toBe(0)
-    expect(batches[1].items).toHaveLength(100)
-    expect(batches[1].startIndex).toBe(100)
-    expect(batches[2].items).toHaveLength(50)
-    expect(batches[2].startIndex).toBe(200)
+    }
   })
-})
 
-describe('streamParseNdjsonBatched', () => {
-  it('parses NDJSON lines in batches', async () => {
-    const ndjson = [
-      JSON.stringify({ id: '1', title: 'One' }),
-      JSON.stringify({ id: '2', title: 'Two' }),
-      JSON.stringify({ id: '3', title: 'Three' }),
-    ].join('\n')
-
-    const batches: Array<{
-      items: Array<Record<string, unknown>>
-      batchIndex: number
-      startIndex: number
-    }> = []
-
-    const result = await streamParseNdjsonBatched(
-      stringToStream(ndjson, 5),
-      2,
-      async (items, batchIndex, startIndex) => {
-        batches.push({ items: [...items], batchIndex, startIndex })
-      }
-    )
-
-    expect(result.totalItems).toBe(3)
-    expect(result.batchCount).toBe(2)
-    expect(batches[0].items).toHaveLength(2)
-    expect(batches[0].startIndex).toBe(0)
-    expect(batches[1].items).toHaveLength(1)
-    expect(batches[1].startIndex).toBe(2)
+  it('refuses a file that is not a JSON array or object', async () => {
+    await expect(collect(parseJsonItems(stringToStream('PK\u0003\u0004')))).rejects.toThrow('not a JSON array or object')
   })
 })
