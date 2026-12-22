@@ -64,7 +64,7 @@ export async function importItems(items: unknown[], upload: Upload, env: Env, re
     } else changed.push(conversation)
   }
 
-  await store.touch(newerTime)
+  await store.touch(newerTime, upload)
   await store.replace(changed, upload)
   const written = [...changed, ...unfinished]
   if (written.length === 0) return

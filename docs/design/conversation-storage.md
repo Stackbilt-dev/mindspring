@@ -1,6 +1,6 @@
 # Conversation storage, chunking and re-import
 
-**Status: approved on 2026-12-21. The three pull requests listed below build it.** Limits and prices were read on developers.cloudflare.com on 2026-12-21.
+**Status: approved on 2026-12-21, and the order of the upgrade on 2026-12-22. The three pull requests listed below build it.** Limits and prices were read on developers.cloudflare.com on 2026-12-21.
 
 ## Problem
 
@@ -10,7 +10,7 @@
 
 ## Design
 
-**Storage (D1).** KV keeps API keys, upload progress and telemetry.
+**Storage (D1).** KV keeps API keys, upload progress, telemetry, the text of notebook chunks and the records of conversations from before this change.
 
 | Table | Holds |
 |---|---|
@@ -44,9 +44,9 @@
 
 **Search.** Vector results and FTS5 results are merged by reciprocal rank fusion, grouped by conversation. For a query of three words or more, conversations that contain it as an exact phrase come before the merged list if there are at most 10, so a pasted error message ranks first and a common phrase does not take over. A message has to contain a third of the query to be a keyword match, with rare words weighing more, or ordinary questions would match on words like "what". When the words of a query occur more than 500,000 times in total, the most common ones are ignored. `score` stays the vector similarity and is `null` for a keyword-only hit, which is a breaking change. FTS5's default tokenizer does not split Chinese or Japanese into words, so those rely on the vector side.
 
-**Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A batch ends early at 8 MB of the file, because D1 allows 30 seconds for the whole `db.batch()` call. A run handles up to 10 batches. D1 allows 1,000 queries per run on the paid plan and 50 on the free one, and a `db.batch()` counts as one. What happens to each conversation, with the writes of a whole batch grouped together:
+**Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A batch ends early at 8 MB of the file, because D1 allows 30 seconds for the whole `db.batch()` call. A run handles up to 10 batches. D1 allows 1,000 queries per run on the paid plan and 50 on the free one, and a `db.batch()` counts as one. A batch with changes needs about six calls, so on the free plan a run can hit the limit. The retry gets through, because finished batches need only one. What happens to each conversation, with the writes of a whole batch grouped together:
 
-1. Same hash and `ready`: write nothing, unless its update time is later. Then only that time is stored, so that an older export cannot replace it later. The upload time stays as it was, because a file imported twice must write nothing.
+1. Same hash and `ready`: write nothing, unless its update time is later. Then that file's update time and upload time are stored, so that an older export cannot replace it later. The two always come from the same file: a mixed pair could beat a version that is really newer. Importing one file twice still writes nothing.
 2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
 3. Embed and upsert every chunk that is not marked as embedded.
 4. Delete the stale vectors. Then one transaction marks the chunks as embedded, clears the stale list and sets `ready`.
@@ -55,13 +55,13 @@ A crash at any point leaves `ready` unset, so a retry finishes the work with the
 
 An older export does not overwrite a newer conversation. Versions are compared by update time, then by when the file was uploaded:
 
-- The update time is the export's own. Without one it is the time of the newest message, then the creation time, then "unknown", which is older than any known time.
-- With equal times, the later upload wins. This covers exports that only carry a creation time.
+- The update time is the export's own. Without one it is the time of the newest message or the creation time, whichever is later. Without any time it is "unknown", which is older than any known time.
+- With equal times, the later upload wins. This covers exports that only carry a creation time. It also means that uploading an older file later replaces the newer version, if both have the same update time. Nothing in the files tells them apart.
 - The older version is skipped and reported as `older_version`.
 
 Queues does not guarantee order and runs consumers in parallel by default, so two exports could pass this check together. The consumer therefore runs one at a time (`max_concurrency = 1`). Notebook jobs share the queue, so they wait for conversation imports too.
 
-One case depends on the order. A conversation changes and then changes back, and the exports have equal update times. The third export then matches the first, so nothing is written, and the second one looks newer if it arrives last. Exports uploaded one after the other arrive in order unless the queue swaps them. The upgrade below does not leave it to the queue.
+One case depends on the order. A conversation changes and then changes back, and the exports have equal update times. If the third export arrives before the second, it matches the first, so nothing is written, and then the second one looks newer. Exports uploaded one after the other arrive in order unless the queue swaps them. The upgrade below imports in upload order, which gives the right version whatever was stored before.
 
 **Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. A run stops after 10 batches and queues a message with the byte offset where the next one starts reading and the file's root type, and the counts of what was skipped. The CPU limit stays at its default: parsing 100 MB took about 0.9 seconds of CPU in Node.
 
@@ -69,15 +69,18 @@ One case depends on the order. A conversation changes and then changes back, and
 
 **Upgrade.** The Worker never deletes uploads from R2. An admin-only endpoint imports every stored upload again, **one file at a time, oldest upload first**. Nothing imports by itself after deploying: the user starts it.
 
-- It lists the files in R2 into a D1 table with their upload time. One queue message works through the table, and sends the next message only when its own part is done. So the queue holds one message for the whole upgrade, new uploads and notebook jobs get their turn in between, and the free plan's 24-hour message lifetime is not a problem.
+- It lists the files in R2 into a D1 table with their upload time. One queue message works through the table, and sends the next message only when its own part is done. So new uploads and notebook jobs get their turn in between, and the free plan's 24-hour message lifetime is not a problem. Each message carries the name of its start and a step number, and one that is delivered twice or belongs to an earlier start does nothing.
 - When all files are done, it lists R2 again and continues with files uploaded in the meantime. Such a file has been imported once already. Doing it again in its place settles the case above.
 - The upload time is the one R2 stores with the file, for normal imports too. So the order of the list and the comparison of versions use the same clock.
 - The table holds each file's state and where to continue in it. A crash repeats at most one batch run. Starting again while it is unfinished continues, and starting again when it has finished goes through all files again, which writes nothing for unchanged conversations.
-- A file that fails four times is marked `failed` with the reason, and the next one starts. When the daily Workers AI allowance is used up, the upgrade waits and tries again every hour, and marks nothing as failed.
+- A file that fails three times is marked `failed` with the reason, and the next one starts. Attempts are counted in the table before the work begins, because a run that is stopped for its memory or CPU use cannot report anything.
+- When the daily Workers AI allowance is used up, the upgrade sends itself a message with a delay of one hour, and marks nothing as failed. Any other lasting outage, such as D1's daily write limit on the free plan, can stop it. Starting it again continues where it was.
 - Files also used by a notebook are included. A file without conversations, such as notebook text, is noted and is not a failure.
 - The page shows progress, because search covers only what has been imported again.
 
-**Conversations whose file is gone.** For these the KV record `conv:<id>` is the only full copy. After the files, the upgrade goes through those records. It skips notebook chunks and conversations that D1 has. It also skips records from an upload that was imported completely: those conversations are in D1, under a new ID if the export had none, because the old version made up a random one.
+**Conversations whose file is gone.** For these the KV record `conv:<id>` is the only full copy. After the files, the upgrade goes through those records. It skips notebook chunks and conversations that D1 has. It goes through them in pages, because a Worker run may make 1,000 KV calls.
+
+It also skips records from an upload that was imported completely, meaning that every item in the file could be read and recognized. Those conversations are in D1, under a new ID if the export had none, because the old version made up a random one. The exception is a conversation in which nothing is left to show: only hidden messages, empty prompts, reasoning or tool output. The old version stored those. They are dropped on purpose, and counted as `no_messages`. A ChatGPT conversation whose current branch is empty is not one of them: then the newest branch is imported.
 
 Each record that is left becomes one conversation with one plain-text message, because the old record has no message structure. It gets update time and upload time 0. **So it never replaces an imported conversation, and any file imported later replaces it.** The times in the old records are not used for this: the previous version stored the import time for Claude conversations. If a file was imported only in part, a conversation without an ID can appear twice.
 
