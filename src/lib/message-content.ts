@@ -71,20 +71,27 @@ function readGptPart(part: unknown): string | null {
   return null
 }
 
+const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
+
 /** One entry of `chat_messages` in a Claude export. */
 export function readClaudeContent(message: Json): MessageContent {
   const leftOut: MessageSkipReason[] = []
   const texts: string[] = []
+  const marks: string[] = []
   for (const block of asArray(message.content)) {
     if (!isObject(block)) continue
     if (block.type === 'text') texts.push(asText(block.text))
     else if (block.type === 'thinking') leftOut.push('reasoning')
     else if (block.type === 'tool_use' || block.type === 'tool_result') leftOut.push('tool_content')
-    else if (block.type === 'image') texts.push('[Image]')
+    else if (block.type === 'image') marks.push('[Image]')
     else leftOut.push('unsupported_content')
   }
 
-  const parts = [joinParts(texts) || asText(message.text)]
+  // `text` usually repeats the blocks. Keep whatever only one of them has.
+  const whole = asText(message.text)
+  const parts = squash(texts.join(' ')).includes(squash(whole))
+    ? [...texts, ...marks]
+    : [whole, ...texts.filter((text) => !squash(whole).includes(squash(text))), ...marks]
   const named = new Set<string>()
   for (const file of [...asArray(message.attachments), ...asArray(message.files)]) {
     if (!isObject(file)) continue

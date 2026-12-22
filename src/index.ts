@@ -7,7 +7,7 @@ import { SearchFailedError } from './lib/search-error'
 import { requireAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
 import { rateLimit } from './lib/rate-limit'
-import { validateBodySize, validateUpload, validateSearchParams } from './lib/validate'
+import { validateBodySize, validateUpload, validateLimit, validateSearchParams } from './lib/validate'
 import { upload } from './routes/upload'
 import { search } from './routes/search'
 import { conversations } from './routes/conversations'
@@ -95,6 +95,8 @@ app.route('/api/chat', chat)
 // --- Conversations: requires 'read' scope ---
 app.use('/api/conversations', requireAuth('read'))
 app.use('/api/conversations/*', requireAuth('read'))
+app.use('/api/conversations', validateLimit())
+app.use('/api/conversations/*', validateLimit())
 app.use('/api/conversations', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
 app.use('/api/conversations/*', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
 app.route('/api/conversations', conversations)
