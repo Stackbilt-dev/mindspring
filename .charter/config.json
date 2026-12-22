@@ -24,7 +24,7 @@
   },
   "locBudgets": {
     "paths": [
-      { "pattern": "src/lib/__tests__/**", "warn": 500, "fail": 800 },
+      { "pattern": "src/**/__tests__/**", "warn": 500, "fail": 800 },
       { "pattern": "src/**", "warn": 300, "fail": 400 },
       { "pattern": "frontend/**", "warn": 1200, "fail": 1400 }
     ]

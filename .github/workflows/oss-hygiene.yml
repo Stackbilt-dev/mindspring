@@ -22,7 +22,8 @@ jobs:
           blocked_regex='(^|/)(AGENTS(\.override)?\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.cursorrules|\.windsurfrules|copilot-instructions\.md|[^/]*\.instructions\.md|[^/]*\.pre-adf-migrate\.bak|(\.env|\.dev\.vars)(\.[^/]*)?)$|(^|/)\.cursor/rules/|(^|/)\.clinerules(/|$)|(^|/)\.charter/(telemetry|\.backup)/|(^|/)\.ai/(\.backup/|context\.adf$|context\.snapshot\.json$)'
           allowed_regex='^(AGENTS|CLAUDE)\.md$|(^|/)(\.env|\.dev\.vars)\.example$'
 
-          blocked=$(git ls-files | grep -iE "$blocked_regex" | grep -vE "$allowed_regex" || true)
+          # Without quotepath=off, Git quotes paths with non-ASCII characters.
+          blocked=$(git -c core.quotepath=off ls-files | grep -iE "$blocked_regex" | grep -vE "$allowed_regex" || true)
 
           if [[ -n "$blocked" ]]; then
             echo "Blocked files are tracked in this repository:"
