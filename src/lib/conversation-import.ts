@@ -1,7 +1,7 @@
 import { chunkMessages } from './chunk'
 import { documentInput, embedDocuments } from './conversation-embeddings'
 import { ConversationStore, conversationKey, vectorId, type ChunkMetadata, type PreparedConversation, type Upload } from './conversation-store'
-import { extractConversation, type ExtractedConversation } from './extract'
+import { extractConversation, type ExtractedConversation, type ExtractedMessage } from './extract'
 import { sha256Hex } from './hash'
 import type { ImportReport } from './import-report'
 import type { Env } from './types'
@@ -123,8 +123,9 @@ async function prepare(conversation: ExtractedConversation): Promise<PreparedCon
   const id = conversation.id ?? `content-${(await sha256Hex(JSON.stringify(content))).slice(0, 32)}`
   const chunks = await Promise.all(
     chunkMessages(messages).map(async (chunk) => {
-      const passage = messages.slice(chunk.first_position, chunk.last_position + 1)
-      const create_time = passage.find((m) => m.create_time !== null)?.create_time ?? conversation.create_time
+      const isDated = (m: ExtractedMessage) => m.create_time !== null
+      const dated = messages.slice(chunk.first_position, chunk.last_position + 1).find(isDated) ?? messages.slice(0, chunk.first_position).reverse().find(isDated)
+      const create_time = dated?.create_time ?? conversation.create_time
       const metadata: ChunkMetadata = { source: conversation.source, ...(create_time === null ? {} : { create_time }) }
       // With the metadata, because Vectorize can change that only together with the vector.
       return { ...chunk, metadata, text_hash: await sha256Hex(JSON.stringify([documentInput(title, chunk.text), metadata])) }
