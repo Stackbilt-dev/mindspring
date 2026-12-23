@@ -182,6 +182,24 @@ describe('links to messages', () => {
     expect(page.html()).toContain('message-1')
   })
 
+  it('leaves another page alone when a reply arrives after the user moved on', async () => {
+    for (const [start, status] of [['search', 200], ['search', 500], ['ask', 200], ['ask', 500]]) {
+      let arrive
+      const page = openChat([new Promise((resolve) => { arrive = () => resolve({ status, body: status === 200 ? { results: [], answer: 'The answer', sources: [] } : { error: 'Failed' } }) })])
+      await page[start]('garden')
+      for (const other of ['settings', start === 'ask' ? 'search' : 'chat']) page.go(other)
+      const main = page.element('app-main')
+      main.innerHTML += '<!-- what the user typed -->'
+      arrive()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(main.innerHTML, `${start} ${status}`).toContain('what the user typed')
+      if (start === 'ask') {
+        page.go('chat')
+        expect(page.html()).toContain(status === 200 ? 'The answer' : 'Failed')
+      }
+    }
+  })
+
   it('does not open a slow conversation after the user moved on', async () => {
     let arrive
     const page = openChat([new Promise((resolve) => { arrive = () => resolve(reply('c1')) })])

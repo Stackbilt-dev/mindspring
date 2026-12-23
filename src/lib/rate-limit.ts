@@ -4,7 +4,7 @@ import type { Env, AppVariables } from './types'
 /**
  * Lightweight rate limiter backed by KV.
  *
- * Uses a sliding window approximation with per-key counters.
+ * Counts requests per key in fixed windows, such as each minute of the clock.
  * Each window is a KV entry with TTL equal to the window duration.
  *
  * KV key format: ratelimit:{group}:{identifier}:{windowKey}

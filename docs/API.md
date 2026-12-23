@@ -98,7 +98,7 @@ KV-backed rate limits protect these endpoints. Each group has its own count, for
 | Uploads | 20 requests/minute per key |
 | Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Their responses have these headers, and a `429` also has `Retry-After`:
+Responses to accepted keys have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets

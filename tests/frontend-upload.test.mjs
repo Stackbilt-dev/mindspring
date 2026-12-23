@@ -62,6 +62,11 @@ describe('the conversations in an export .zip', () => {
     expect(await texts(await openExport(file(zip(chatgpt))))).toEqual([['conversations-002.json', '[2]'], ['conversations-010.json', '[10]']])
   })
 
+  it('sorts numbers of different lengths', async () => {
+    const found = await openExport(file(zip({ 'conversations-10.json': '[]', 'conversations-9.json': '[]' })))
+    expect(found.map(({ name }) => name)).toEqual(['conversations-9.json', 'conversations-10.json'])
+  })
+
   it('finds a file in a folder', async () => {
     expect(await texts(await openExport(file(zip({ 'personal/conversations/conversations.json': '["é"]', 'users.json': '[]' }))))).toEqual([['conversations.json', '["é"]']])
   })
@@ -178,6 +183,40 @@ describe('uploading', () => {
     for (let i = 0; i < 4; i++) await page.passTime()
     expect(page.urls.map((url) => url.split('/').at(-2))).toEqual(['u1', 'u2', 'u3', 'u1'])
     expect(page.waits.filter((wait) => wait === 2000)).toHaveLength(4) // The other ones are of messages on the page
+  })
+
+  it('leaves the page alone that is open while files are uploaded and imported', async () => {
+    const page = openChat((url) => (url.endsWith('/status') ? { status: 200, body: { status: 'processing', processedConversations: 1 } } : url.includes('/similar') ? { status: 200, body: { results: [] } } : api(url)))
+    const pages = { chat: undefined, settings: undefined, detail: { id: 'c1', title: 'T', position: 0, messages: [{ position: 0, role: 'user', text: 'Hi' }] } }
+    for (const [name, data] of Object.entries(pages)) {
+      page.go('upload')
+      page.drop(file('[1]', 'a.json'), file('[2]', 'b.json'))
+      page.go(name, data)
+      const main = page.element('app-main')
+      main.innerHTML += '<!-- what the user typed -->'
+      const before = page.scrolled.length
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      for (let i = 0; i < 4; i++) await page.passTime()
+      expect(main.innerHTML, name).toContain('what the user typed')
+      expect(page.scrolled.length, name).toBe(before)
+    }
+    expect(page.urls.filter((url) => url.endsWith('/status')).length).toBeGreaterThan(5)
+    page.go('upload')
+    expect(page.html()).toMatch(/Processing\.\.\. \d conversations/)
+  })
+
+  it('asks again after a while when it could not get the progress, and stops when all is done', async () => {
+    let fails = true
+    const page = openChat((url) => (url.endsWith('/status') && fails ? { status: 500, body: { error: 'x' } } : api(url)))
+    await page.choose(file('[]', 'a.json'))
+    await page.passTime()
+    expect(page.waits.at(-1)).toBe(10_000)
+    fails = false
+    await page.passTime()
+    const asked = page.urls.length
+    for (let i = 0; i < 3; i++) await page.passTime()
+    expect(page.urls.length).toBe(asked)
+    expect(page.messages()).toContain('a.json: Indexed 1 conversations')
   })
 
   it('takes files that are dropped, and no others until those are uploaded', async () => {

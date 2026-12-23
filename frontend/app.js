@@ -107,6 +107,11 @@
 
   let lastRenderedPage = null;
 
+  /** Shows what changed on a page, unless another one is open: rendering that would lose what the user typed there. */
+  function refresh(page) {
+    if (currentPage === page) render();
+  }
+
   function render() {
     const main = document.getElementById('app-main');
     const navBtns = document.querySelectorAll('.nav-btn');
@@ -251,7 +256,7 @@
     if (!query.trim()) {
       searchResults = [];
       searchResults._query = '';
-      render();
+      refresh('search');
       return;
     }
 
@@ -269,7 +274,7 @@
       searchResults._error = err.message;
     }
     searchResults._query = query;
-    render();
+    refresh('search');
   }
 
   async function openConversation(id, position) {
@@ -396,8 +401,7 @@
     const asked = { role: 'user', content: question };
     chatHistory.push(asked);
     chatLoading = true;
-    lastRenderedPage = null; // Force full re-render
-    render();
+    refresh('chat');
 
     let sources = [];
     let incomplete = false;
@@ -434,8 +438,7 @@
     }
 
     chatLoading = false;
-    lastRenderedPage = null;
-    render();
+    refresh('chat');
   }
 
   // ── Detail Page ─────────────────────────────
@@ -643,14 +646,14 @@
 
   async function uploadAll(files) {
     uploads = (await Promise.all(files.map(findUploads))).flat();
-    render();
+    refresh('upload');
 
     // One at a time. A file that fails does not keep the others from being uploaded.
     for (const upload of uploads) {
       if (upload.status !== 'waiting') continue;
       try {
         upload.status = 'uploading';
-        render();
+        refresh('upload');
         await (upload.fileSize <= SIMPLE_MAX ? uploadSimple(upload) : uploadInParts(upload));
         upload.status = 'processing';
         upload.uploadProgress = 100;
@@ -659,7 +662,7 @@
       } catch (err) {
         failUpload(upload, err);
       }
-      render();
+      refresh('upload');
     }
   }
 
@@ -686,7 +689,7 @@
       if (/\.json$/i.test(file.name)) return [upload];
       if (!/\.zip$/i.test(file.name)) throw new Error('Not a .zip or .json file');
       const found = await window.MindSpringExport.openExport(file);
-      if (found.length === 0) throw new Error('There is no conversations.json in this .zip. Is it a ChatGPT or Claude export?');
+      if (found.length === 0) throw new Error('There is no conversations.json in this .zip, so nothing was uploaded from it');
       return found.map((source) => waiting(source, `${file.name}: ${source.name}`));
     } catch (err) {
       failUpload(upload, err);
@@ -704,10 +707,10 @@
     const data = await res.json();
     if (res.status === 429) {
       upload.paused = Math.max(1, Number(data.retryAfter) || 60);
-      render();
+      refresh('upload');
       await new Promise((resolve) => setTimeout(resolve, upload.paused * 1000));
       upload.paused = 0;
-      render();
+      refresh('upload');
       return uploadApi(upload, path, init);
     }
     if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
@@ -744,7 +747,7 @@
       );
       uploadedParts.push({ partNumber, etag });
       upload.uploadProgress = Math.min(Math.round((partNumber * CHUNK_SIZE / source.size) * 100), 100);
-      render();
+      refresh('upload');
     }
 
     await uploadApi(upload, `/api/uploads/${uploadId}/complete`, { headers: json, body: JSON.stringify({ multipartUploadId, parts: uploadedParts }) });
@@ -764,10 +767,10 @@
       const data = await api(`/api/uploads/${upload.uploadId}/status`);
       // The name on the page also says which .zip it is from
       Object.assign(upload, data, { fileName: upload.fileName });
-      render();
+      refresh('upload');
       finished = data.status !== 'processing' && data.status !== 'uploading';
-      if (data.status === 'completed') toast(indexedText(data), 'success');
-      if (data.status === 'failed') toast(`Ingestion failed: ${data.errorMessage || 'Unknown error'}`, 'error');
+      if (data.status === 'completed') toast(`${upload.fileName}: ${indexedText(data)}`, 'success');
+      if (data.status === 'failed') toast(`${upload.fileName}: import failed: ${data.errorMessage || 'Unknown error'}`, 'error');
       wait = importing.length > 1 ? 2000 : 5000;
     } catch (err) {
       console.warn('Could not get the progress of an import, trying again', err);
