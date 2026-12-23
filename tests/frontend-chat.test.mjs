@@ -182,6 +182,15 @@ describe('links to messages', () => {
     expect(page.html()).toContain('message-1')
   })
 
+  it('opens search with "/", but not while the user types', () => {
+    const page = openChat([])
+    page.press('/', 'TEXTAREA')
+    page.press('/', 'INPUT')
+    expect(page.html()).toContain('chat-input')
+    page.press('/', 'BODY')
+    expect(page.html()).toContain('search-input')
+  })
+
   it('leaves another page alone when a reply arrives after the user moved on', async () => {
     for (const [start, status] of [['search', 200], ['search', 500], ['ask', 200], ['ask', 500]]) {
       let arrive

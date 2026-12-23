@@ -219,6 +219,25 @@ describe('uploading', () => {
     expect(page.messages()).toContain('a.json: Indexed 1 conversations')
   })
 
+  it('says so when it will never get the progress, and goes on with the others', async () => {
+    for (const status of [401, 403, 404]) {
+      const page = openChat((url) => (url.endsWith('/status') ? { status, body: { error: 'No <such> upload' } } : api(url)))
+      await page.choose(file('[]', 'a.json'), file('[]', 'b.json'))
+      for (let i = 0; i < 6; i++) await page.passTime()
+      expect(page.urls.filter((url) => url.endsWith('/status'))).toHaveLength(2)
+      expect(page.html().match(/Progress unknown: No &lt;such&gt; upload/g)).toHaveLength(2)
+    }
+  })
+
+  it('uploads a file with a name in another script, and takes more files afterwards', async () => {
+    const page = openChat(api)
+    await page.upload(file('[1]', '对话.json'))
+    expect(page.sent[0].name).toBe('__.json')
+    expect(page.html()).toContain('对话.json')
+    await page.upload(file('[2]', 'b.json'))
+    expect(page.sent).toHaveLength(2)
+  })
+
   it('takes files that are dropped, and no others until those are uploaded', async () => {
     const page = openChat(api)
     page.go('upload')
