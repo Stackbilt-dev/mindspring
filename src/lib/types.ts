@@ -33,10 +33,9 @@ export interface Env {
   DB?: D1Database
 
   // Vars
-  EMBEDDING_MODEL: string
-  EMBEDDING_DIMENSION: string
-  BATCH_SIZE: string
   CHAT_MODEL?: string
+  /** Secret. An admin key that works from the first deploy on. */
+  ADMIN_KEY?: string
 }
 
 // Queue message for ingestion jobs

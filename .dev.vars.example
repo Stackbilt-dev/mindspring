@@ -1,6 +1,3 @@
-# Local development — copy to .dev.vars
-# Used by `wrangler dev`, never deployed
-#
-# No secrets required — all services (Vectorize, AI, KV, R2, Queue)
-# are accessed via Cloudflare bindings. Wrangler dev handles auth
-# automatically when logged in.
+# Secrets for "wrangler dev". Copy to .dev.vars.
+# An admin key of 32 characters or more. "npm run setup" makes one for the deployed Worker.
+ADMIN_KEY=

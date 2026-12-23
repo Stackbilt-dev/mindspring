@@ -11,11 +11,12 @@ Thanks for your interest in contributing. This document covers the conventions a
    npm install
    ```
 
-2. **Configure**: Copy `.env.example` to `.env` and add your `CLOUDFLARE_API_TOKEN`.
+2. **Configure**: Copy `.dev.vars.example` to `.dev.vars` and set an `ADMIN_KEY` of at least 32 characters.
 
-3. **Run locally**:
+3. **Run locally**. Workers AI and Vectorize have no local version, so search, chat and imports do not work there. The tests use stand-ins for them:
    ```bash
-   wrangler dev
+   npx wrangler d1 migrations apply DB --local
+   npm run dev
    ```
 
 4. **Run checks**:

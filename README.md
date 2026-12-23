@@ -79,88 +79,36 @@ MindSpring includes a vanilla HTML/CSS/JS single-page application served as stat
 
 ## Quick Start
 
-### Prerequisites
+You need:
 
-- [Node.js](https://nodejs.org/) 22.19 or later
-- [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) (`npm i -g wrangler`)
-- A [Cloudflare account](https://dash.cloudflare.com/sign-up) (Workers paid plan for Queue + AI + Vectorize)
-
-### 1. Clone and install
+- [Node.js](https://nodejs.org/) 22.19 or later, and Git
+- A [Cloudflare account](https://dash.cloudflare.com/sign-up) with [R2 turned on](https://dash.cloudflare.com/?to=/:account/r2)
 
 ```bash
 git clone https://github.com/Stackbilt-dev/mindspring.git
 cd mindspring
 npm install
+npx wrangler login
+npm run setup
 ```
 
-### 2. Create Cloudflare resources
+`npm run setup` creates what MindSpring needs in your account, sets up the database and deploys. It prints an **admin key** once: store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed.
+
+Then open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), go to **Settings**, enter the admin key, and upload your export.
+
+If setup stops, it says which command failed. Fix that and run it again: it continues with what is missing.
+
+### Updating
 
 ```bash
-# KV namespace for state, auth keys, and telemetry
-wrangler kv namespace create MINDSPRING_KV
-wrangler kv namespace create MINDSPRING_KV --preview
-
-# R2 bucket for uploaded conversation files
-wrangler r2 bucket create mindspring-uploads
-
-# Vectorize index for notebooks
-wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
-# Lets notebook search look inside one notebook. Create it before adding notebook content.
-wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
-# Vectorize index for conversations
-wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
-
-# D1 database for conversations, messages and notebooks
-wrangler d1 create mindspring-db
-
-# Queue for async ingestion
-wrangler queues create mindspring-ingestion
-wrangler queues create mindspring-ingestion-dlq
+git pull
+npm install
+npm run setup
 ```
 
-Paste the KV namespace IDs into `wrangler.toml`, and the D1 `database_id` under `[[d1_databases]]`:
+This applies new database migrations before it deploys. Your data and your admin key stay. If you come from a version before v0.5, also read [Upgrading conversations](#upgrading-conversations-to-v05) and [Upgrading notebooks](#upgrading-notebooks-to-v05).
 
-```toml
-[[kv_namespaces]]
-binding = "KV"
-id = "<your-kv-id>"
-preview_id = "<your-preview-kv-id>"
-```
-
-### 3. Configure environment
-
-```bash
-cp .env.example .env
-# Edit .env with your CLOUDFLARE_API_TOKEN
-```
-
-### 4. Deploy
-
-```bash
-wrangler d1 migrations apply mindspring-db --remote
-wrangler deploy
-```
-
-### 5. Bootstrap an admin API key
-
-```bash
-wrangler kv key put --binding KV "apikey:your-initial-admin-key" \
-  '{"name":"bootstrap","scope":"admin","createdAt":"2025-01-01T00:00:00Z","lastUsedAt":null,"revoked":false}' \
-  --preview false --remote
-```
-
-Then use this key to create scoped keys via the API:
-
-```bash
-curl -X POST https://mindspring.<your-subdomain>.workers.dev/api/auth/keys \
-  -H "Authorization: Bearer your-initial-admin-key" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "my-ingest-key", "scope": "ingest"}'
-```
-
-### 6. Use the frontend
-
-Open your Worker URL in a browser. Go to **Settings**, paste your API key, and save. You can now search conversations and upload files through the UI.
+You can also deploy with `npx wrangler deploy`, but then create new indexes and apply migrations yourself first.
 
 ## API Reference
 
@@ -353,7 +301,15 @@ API keys have one of three scopes, with hierarchical access:
 
 **One deployment is one trust boundary.** A key is not tied to a workspace: any `read` key can read every conversation and every workspace in the deployment. A workspace ID only groups notebooks. To keep people's data apart, give each their own deployment.
 
-Keys are stored in KV. The bootstrap key is created via `wrangler kv key put`; subsequent keys are managed through the `/api/auth/keys` endpoints.
+The first admin key is the `ADMIN_KEY` secret of the Worker. `npm run setup` generates it, and `npx wrangler secret put ADMIN_KEY` replaces it. It needs at least 32 characters, or it is ignored. Use it to create keys with a lower scope, one for each client:
+
+```bash
+curl -X POST "$MINDSPRING_URL/api/auth/keys" \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "my-laptop", "scope": "read"}'
+```
+
+These are stored in KV and can be listed and revoked through `/api/auth/keys`. `ADMIN_KEY` is not in that list.
 
 ## Telemetry
 
@@ -389,8 +345,10 @@ Rate limit headers are included in every response:
 # Install dependencies
 npm install
 
-# Local development
-wrangler dev
+# Local development: put an ADMIN_KEY in .dev.vars, and create the local tables once
+cp .dev.vars.example .dev.vars
+npx wrangler d1 migrations apply DB --local
+npm run dev
 
 # Type check
 npm run type-check
@@ -399,7 +357,7 @@ npm run type-check
 npm test
 
 # Deploy
-wrangler deploy
+npm run setup
 ```
 
 ## Project Structure
@@ -450,9 +408,6 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EMBEDDING_MODEL` | `@cf/baai/bge-large-en-v1.5` | Not read by the code. Notebooks use this model; conversations use `@cf/google/embeddinggemma-2` |
-| `EMBEDDING_DIMENSION` | `1024` | Not read by the code |
-| `BATCH_SIZE` | `100` | Not read by the code |
 | `CHAT_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI text generation model used by chat. Cloudflare retires models, so check the [catalog](https://developers.cloudflare.com/workers-ai/models/) if chat reports that yours is gone |
 
 ### Cloudflare Bindings

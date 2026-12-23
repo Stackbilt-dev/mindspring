@@ -47,11 +47,15 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
+- `npm run setup` creates everything MindSpring needs in your Cloudflare account, applies migrations and deploys. It can be run again to update.
+- The first admin key is the `ADMIN_KEY` secret of the Worker, set when it is deployed, instead of a record you write to KV by hand. Keys that are in KV keep working.
 - Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Deleted conversations stay deleted when an export contains them again, and the upload status counts them as `deleted`. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
 - `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
 
 ### Changed
 
+- `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace and the D1 database of the Worker that is deployed.
+- The variables `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` and `BATCH_SIZE` are gone. The code did not read them.
 - Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.
 - **Breaking:** in conversation search, "similar" and chat sources, `score` is `null` when only keywords matched. Results are not sorted by `score`. Clients that calculate with it must handle `null`.
 - **Breaking:** browse returns the newest conversations first, and cursors from earlier versions return 400. `/api/health` has the checks `database`, `conversations`, `notebooks` and `ai` instead of `vectorize` and `ai`.

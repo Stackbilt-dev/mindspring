@@ -7,7 +7,7 @@ This guide is for AI agents and automation clients that need deterministic acces
 Required environment variables:
 
 ```bash
-export MINDSPRING_BASE_URL="https://mindspring.blue-pine-edf6.workers.dev"
+export MINDSPRING_BASE_URL="https://mindspring.<your-subdomain>.workers.dev"
 export MINDSPRING_API_KEY="<ingest-or-admin-key>"
 ```
 
