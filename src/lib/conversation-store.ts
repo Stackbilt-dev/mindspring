@@ -50,17 +50,18 @@ export function parseVectorId(id: string): ChunkRef {
 export const conversationKey = async (id: string) => (await sha256Hex(id)).slice(0, 32)
 
 const KEYS = 'IN (SELECT value FROM json_each(?))'
+const FROM_DELETED_UPLOAD = 'upload_id IN (SELECT target FROM deletion_jobs)'
+const DELETED = `(key IN (SELECT key FROM deleted_conversations) OR uploaded_at <= ${RESET_AT} OR ${FROM_DELETED_UPLOAD})`
 
 export class ConversationStore {
   constructor(private readonly db: D1Database) {}
 
-  /** What is known about these conversations. One that is still there while everything is being deleted is left out. */
   async find(keys: string[]): Promise<Map<string, StoredConversation>> {
     const json = JSON.stringify(keys)
     const { results } = await this.db
       .prepare(
         `SELECT key, content_hash, update_time, upload_id, uploaded_at, ready, 0 AS deleted
-         FROM conversations WHERE key ${KEYS} AND uploaded_at > ${RESET_AT}
+         FROM conversations WHERE key ${KEYS}
          UNION ALL SELECT key, '', 0, '', 0, 0, 1 FROM deleted_conversations WHERE key ${KEYS}`
       )
       .bind(json, json)
@@ -118,8 +119,10 @@ export class ConversationStore {
       this.db
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
-      // Deleted while this import was running. They are still on the list to sweep, because that runs after this.
-      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND key IN (SELECT key FROM deleted_conversations)`).bind(keys),
+      // What was deleted while this import was running must not show again, not even for a moment.
+      this.db.prepare(`INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE key ${KEYS} AND ${DELETED}`).bind(keys),
+      this.db.prepare(`INSERT OR IGNORE INTO deleted_conversations SELECT key FROM conversations WHERE key ${KEYS} AND ${FROM_DELETED_UPLOAD}`).bind(keys),
+      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND ${DELETED}`).bind(keys),
     ])
   }
 

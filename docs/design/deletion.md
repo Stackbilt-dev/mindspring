@@ -1,6 +1,6 @@
 # Deleting conversations and uploads
 
-**Status: the rules were approved on 2026-12-22.** Limits were read on developers.cloudflare.com on 2026-12-22. Nothing here has run on a real Cloudflare account.
+**Status: the rules were approved on 2026-12-22.** Limits were read on developers.cloudflare.com on 2026-12-22. Nothing here has run on a real Cloudflare account, including whether D1 there accepts the FTS5 setting below.
 
 ## Rules
 
@@ -15,10 +15,12 @@
 ## How it works
 
 1. The request deletes the row in `conversations` in one D1 transaction. Search, chat, browse and the conversation page show nothing without it, so the conversation is hidden when the reply arrives.
-2. The transaction also lists its key in `conversations_to_sweep`. The queue consumer then deletes messages, keyword index, chunks and vectors in small steps.
+2. The transaction also lists what is left in `conversations_to_sweep` and `old_records_to_delete`. The queue consumer then deletes messages, keyword index, chunks, vectors and records from before v0.5 in small steps.
 3. For an upload or everything, a row in `deletion_jobs` says how far the consumer is with files, upload records and records from before v0.5.
 
-The consumer runs one message at a time, so it never overlaps with an import. The request does overlap. So the transaction that stores a conversation removes it again if it is on the deleted list, and after the files are gone the consumer looks once more for conversations from them.
+The consumer runs one message at a time, so it never overlaps with an import. The request does overlap. So the transaction that stores a conversation also checks for deletions, and what was deleted meanwhile never shows, however long the rest takes.
+
+**The words in the keyword index.** By default FTS5 only marks deleted words, and they stay readable in its tables until a later merge. The migration turns on its [`secure-delete`](https://sqlite.org/fts5.html#the_secure_delete_configuration_option) setting, which removes them at once. It also applies when a newer version replaces a conversation.
 
 **Failures.** Every step can be repeated. After a failure the consumer waits five minutes and goes on with fewer items at a time. `GET /api/admin/deletions` shows what is left and the last problem. If the request itself fails, or nothing moves any more, send it again.
 

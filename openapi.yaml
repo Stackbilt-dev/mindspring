@@ -981,13 +981,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [finished, conversations_left, jobs, problem, updated_at]
+                required: [finished, conversations_left, old_records_left, jobs, problem, updated_at]
                 properties:
                   finished:
                     type: boolean
                   conversations_left:
                     type: integer
                     description: Hidden conversations of which something is still stored
+                  old_records_left:
+                    type: integer
+                    description: Conversations whose record from before v0.5 still has to be deleted
                   jobs:
                     type: array
                     items:

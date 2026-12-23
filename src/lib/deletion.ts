@@ -1,7 +1,7 @@
 import { ConversationStore, conversationKey, vectorId } from './conversation-store'
 import { DeletionStore, EVERYTHING, type DeletionJob, type DeletionPhase, type NotebookUse } from './deletion-store'
-import { OLD_RECORD_PREFIX, parseOldRecord } from './old-records'
-import type { ConversationRecord, Env, UploadProgress } from './types'
+import { parseOldRecord } from './old-records'
+import { OLD_RECORD_PREFIX, type ConversationRecord, type Env, type UploadProgress } from './types'
 
 type OldRecordRef = Pick<ConversationRecord, 'id' | 'upload_id'>
 
@@ -14,8 +14,8 @@ type OldRecordRef = Pick<ConversationRecord, 'id' | 'upload_id'>
  */
 
 const PHASES: Record<'upload' | 'everything', DeletionPhase[]> = {
-  upload: ['files', 'records', 'conversations', 'finished'],
-  everything: ['files', 'uploads', 'records', 'markers', 'conversations', 'finished'],
+  upload: ['files', 'records', 'finished'],
+  everything: ['files', 'uploads', 'records', 'markers', 'finished'],
 }
 /** The free plan allows 50 D1 queries in a run, and every plan 1,000 calls to other services. */
 const STEPS_PER_RUN = 5
@@ -44,16 +44,13 @@ export async function deleteConversation(
 ): Promise<{ upload: { upload_id: string; file_name: string } | null; notebooks: NotebookUse[] } | null> {
   const deletions = store(env)
   const key = await conversationKey(id)
-  const name = OLD_RECORD_PREFIX + id
   const known = (await new ConversationStore(env.DB!).find([key])).get(key)
   const inKv = bytes(MARKER_PREFIX + id) <= MAX_KV_KEY
-  const record = inKv ? parseOldRecord(name, await env.KV.get(name)) : null
+  const record = inKv ? await readOldRecord(id, env) : null
   if (!known && !record) return null
 
-  await deletions.removeConversation(key, name)
+  await deletions.removeConversation(key, id, inKv)
   await wake(env)
-  if (record) await deleteOldRecords([record], env)
-  else if (inKv) await env.KV.delete(MARKER_PREFIX + id)
 
   const uploadId = (known?.deleted ? '' : known?.upload_id) || record?.upload_id
   if (!uploadId) return { upload: null, notebooks: [] }
@@ -137,6 +134,16 @@ async function advance(deletions: DeletionStore, atOnce: number, env: Env): Prom
     return true
   }
 
+  const ids = await deletions.oldRecordsToDelete(atOnce)
+  if (ids.length > 0) {
+    const records = await Promise.all(ids.map((id) => readOldRecord(id, env)))
+    await deleteOldRecords(records.filter((record) => record !== null), env)
+    // A marker can be there without a record.
+    for (const id of ids) await env.KV.delete(MARKER_PREFIX + id)
+    await deletions.oldRecordsDeleted(ids)
+    return true
+  }
+
   const job = await deletions.nextJob()
   if (!job) return false
   const cursor = await WORK[job.phase](job, deletions, atOnce, env)
@@ -168,13 +175,15 @@ const WORK: Record<DeletionPhase, Work> = {
   },
 
   /** The status of each upload, which has its file name. */
-  async uploads({ requested_at, cursor }, deletions, atOnce, env) {
+  async uploads({ requested_at, cursor }, _, atOnce, env) {
     const { items, next } = await readKeys('upload:', cursor, atOnce, env, (name, value) => {
       const upload = parseProgress(value)
-      return { name, file: upload?.r2Key ?? '', isNew: upload !== null && Date.parse(upload.createdAt) / 1000 > requested_at }
+      return { name, file: upload?.r2Key, isNew: upload !== null && Date.parse(upload.createdAt) / 1000 > requested_at }
     })
-    const used = await deletions.usedFiles(items.map((item) => item.file))
-    for (const { name, file, isNew } of items) if (!isNew && !used.has(file)) await env.KV.delete(name)
+    for (const { name, file, isNew } of items) {
+      // A file that is still there is used by a notebook, or was completed after the request.
+      if (!isNew && !(file && (await env.UPLOADS_BUCKET.head(file)))) await env.KV.delete(name)
+    }
     return next
   },
 
@@ -202,13 +211,6 @@ const WORK: Record<DeletionPhase, Work> = {
     return page.list_complete ? null : page.cursor
   },
 
-  /** An import that was running during the request can have stored more. Its file is gone now. */
-  async conversations({ target }, deletions) {
-    if (target === EVERYTHING) await deletions.hideRestOfEverything()
-    else await deletions.hideRestOfUpload(target)
-    return null
-  },
-
   async finished() {
     return null
   },
@@ -229,6 +231,8 @@ async function readKeys<T>(
   }
   return { items, next: page.list_complete ? null : page.cursor }
 }
+
+const readOldRecord = async (id: string, env: Env) => parseOldRecord(OLD_RECORD_PREFIX + id, await env.KV.get(OLD_RECORD_PREFIX + id))
 
 /** The record goes last: as long as it is there, a second try finds the rest. */
 async function deleteOldRecords(records: OldRecordRef[], env: Env): Promise<void> {

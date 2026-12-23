@@ -12,11 +12,16 @@ CREATE TABLE conversations_to_sweep (
     key TEXT PRIMARY KEY
 ) WITHOUT ROWID;
 
+-- IDs of conversations whose record from before v0.5 still has to be deleted from KV.
+CREATE TABLE old_records_to_delete (
+    id TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
 -- Finished ones stay, because they say which files must not be imported any more.
 CREATE TABLE deletion_jobs (
     target TEXT PRIMARY KEY,         -- an upload ID, or 'everything'
     requested_at REAL NOT NULL,      -- seconds since 1970
-    phase TEXT NOT NULL CHECK (phase IN ('files', 'uploads', 'records', 'markers', 'conversations', 'finished')),
+    phase TEXT NOT NULL CHECK (phase IN ('files', 'uploads', 'records', 'markers', 'finished')),
     cursor TEXT                      -- next page in this phase
 ) WITHOUT ROWID;
 
@@ -33,3 +38,8 @@ INSERT INTO deletion_state (id) VALUES (1);
 CREATE TABLE imported_uploads (
     upload_id TEXT PRIMARY KEY
 ) WITHOUT ROWID;
+INSERT INTO imported_uploads SELECT DISTINCT upload_id FROM reindex_files WHERE status = 'imported';
+
+-- Without this, FTS5 only marks deleted words as deleted, and they stay in its tables until
+-- a later merge (https://sqlite.org/fts5.html#the_secure_delete_configuration_option).
+INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', 1);

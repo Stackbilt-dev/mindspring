@@ -1,12 +1,10 @@
 import { ConversationStore, conversationKey } from './conversation-store'
 import type { ExtractedConversation } from './extract'
 import type { ReindexStore } from './reindex-store'
-import type { ConversationRecord, Env } from './types'
+import { OLD_RECORD_PREFIX, type ConversationRecord, type Env } from './types'
 
 /** Each record takes one read, and a run of 10 pages may make 1,000 KV calls. */
 const RECORDS_PER_PAGE = 50
-export const OLD_RECORD_PREFIX = 'conv:'
-
 export const recordKey = ({ id }: ConversationRecord) => OLD_RECORD_PREFIX + id
 
 export interface OldRecord {

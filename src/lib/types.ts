@@ -116,6 +116,9 @@ export interface ConversationMetadata {
   content_hash?: string
 }
 
+/** KV keys of conversations from before v0.5, and of notebook chunks. */
+export const OLD_RECORD_PREFIX = 'conv:'
+
 // Full conversation record stored in KV
 export interface ConversationRecord {
   id: string

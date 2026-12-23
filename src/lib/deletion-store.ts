@@ -1,6 +1,7 @@
 import type { ChunkRef } from './conversation-store'
+import { OLD_RECORD_PREFIX } from './types'
 
-export type DeletionPhase = 'files' | 'uploads' | 'records' | 'markers' | 'conversations' | 'finished'
+export type DeletionPhase = 'files' | 'uploads' | 'records' | 'markers' | 'finished'
 
 export interface DeletionJob {
   target: string
@@ -30,24 +31,30 @@ export class DeletionStore {
   constructor(private readonly db: D1Database) {}
 
   /** Hide a conversation at once, and keep it from being imported again. */
-  removeConversation(key: string, recordKey: string): Promise<unknown> {
+  removeConversation(key: string, id: string, mayHaveRecord: boolean): Promise<unknown> {
     return this.db.batch([
       this.db.prepare('INSERT OR IGNORE INTO deleted_conversations VALUES (?)').bind(key),
       this.db.prepare('INSERT OR IGNORE INTO conversations_to_sweep VALUES (?)').bind(key),
       this.db.prepare('DELETE FROM conversations WHERE key = ?').bind(key),
-      this.db.prepare('DELETE FROM reindex_files WHERE r2_key = ?').bind(recordKey),
+      this.db.prepare('DELETE FROM reindex_files WHERE r2_key = ?').bind(OLD_RECORD_PREFIX + id),
+      ...(mayHaveRecord ? [this.db.prepare('INSERT OR IGNORE INTO old_records_to_delete VALUES (?)').bind(id)] : []),
     ])
   }
 
   /** Begin deleting an upload, or begin again. Returns how many conversations that hides. */
   async removeUpload(uploadId: string): Promise<number> {
-    const [, count] = await this.db.batch<{ n: number }>([this.startJob(uploadId), ...this.hideUpload(uploadId)])
+    const [, count] = await this.db.batch<{ n: number }>([
+      this.startJob(uploadId),
+      ...[
+        'SELECT COUNT(*) AS n FROM conversations WHERE upload_id = ?',
+        'INSERT OR IGNORE INTO deleted_conversations SELECT key FROM conversations WHERE upload_id = ?',
+        'INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE upload_id = ?',
+        'DELETE FROM conversations WHERE upload_id = ?',
+        'DELETE FROM reindex_files WHERE upload_id = ?',
+        'DELETE FROM imported_uploads WHERE upload_id = ?',
+      ].map((sql) => this.db.prepare(sql).bind(uploadId)),
+    ])
     return count.results[0].n
-  }
-
-  /** Conversations that an import stored while the upload was being deleted. */
-  hideRestOfUpload(uploadId: string): Promise<unknown> {
-    return this.db.batch(this.hideUpload(uploadId))
   }
 
   /** Begin deleting everything, or begin again. Returns how many conversations that hides. */
@@ -61,13 +68,6 @@ export class DeletionStore {
       ),
     ])
     return count.results[0].n
-  }
-
-  hideRestOfEverything(): Promise<unknown> {
-    return this.db.batch([
-      this.db.prepare(`INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE uploaded_at <= ${RESET_AT}`),
-      this.db.prepare(`DELETE FROM conversations WHERE uploaded_at <= ${RESET_AT}`),
-    ])
   }
 
   /** Whether this upload was deleted, and when everything was, or null. */
@@ -140,6 +140,15 @@ export class DeletionStore {
     ])
   }
 
+  async oldRecordsToDelete(limit: number): Promise<string[]> {
+    const { results } = await this.db.prepare('SELECT id FROM old_records_to_delete LIMIT ?').bind(limit).all<{ id: string }>()
+    return results.map((row) => row.id)
+  }
+
+  oldRecordsDeleted(ids: string[]): Promise<unknown> {
+    return this.db.prepare(`DELETE FROM old_records_to_delete WHERE id ${KEYS}`).bind(JSON.stringify(ids)).run()
+  }
+
   /** Keep conversations of which only an old record existed from being imported again. */
   rememberMissing(keys: string[]): Promise<unknown> {
     return this.db
@@ -195,28 +204,21 @@ export class DeletionStore {
 
   async status() {
     const row = await this.db
-      .prepare('SELECT problem, updated_at, (SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left FROM deletion_state')
-      .first<{ problem: string | null; updated_at: string | null; conversations_left: number }>()
+      .prepare(
+        `SELECT problem, updated_at, (
+           SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left, (SELECT COUNT(*) FROM old_records_to_delete) AS old_records_left
+         FROM deletion_state`
+      )
+      .first<{ problem: string | null; updated_at: string | null; conversations_left: number; old_records_left: number }>()
     const { results: jobs } = await this.db
       .prepare(`SELECT target, phase FROM deletion_jobs WHERE phase <> 'finished' ORDER BY requested_at LIMIT 50`)
       .all<{ target: string; phase: DeletionPhase }>()
-    return { finished: jobs.length === 0 && row!.conversations_left === 0, ...row!, jobs }
+    return { finished: jobs.length === 0 && row!.conversations_left + row!.old_records_left === 0, ...row!, jobs }
   }
 
   private startJob(target: string): D1PreparedStatement {
     return this.db
       .prepare(`INSERT OR REPLACE INTO deletion_jobs (target, requested_at, phase) VALUES (?, ?, 'files')`)
       .bind(target, Date.now() / 1000)
-  }
-
-  private hideUpload(uploadId: string): D1PreparedStatement[] {
-    return [
-      'SELECT COUNT(*) AS n FROM conversations WHERE upload_id = ?',
-      'INSERT OR IGNORE INTO deleted_conversations SELECT key FROM conversations WHERE upload_id = ?',
-      'INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE upload_id = ?',
-      'DELETE FROM conversations WHERE upload_id = ?',
-      'DELETE FROM reindex_files WHERE upload_id = ?',
-      'DELETE FROM imported_uploads WHERE upload_id = ?',
-    ].map((sql) => this.db.prepare(sql).bind(uploadId))
   }
 }

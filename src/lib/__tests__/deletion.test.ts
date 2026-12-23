@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import migration from '../../../migrations/0007_deletion.sql?raw'
 import { chat, deployment, turns } from './deployment'
 import { ADMIN_KEY, INGEST_KEY, READ_KEY } from './fake-env'
 
@@ -42,6 +43,7 @@ const everywhere = (app: App) =>
     app.state(),
     app.all('SELECT * FROM reindex_files'),
     app.all('SELECT * FROM deletion_jobs'),
+    app.all('SELECT * FROM old_records_to_delete'),
     app.files,
     [...app.kv].filter(([key]) => !SHOWN.some((prefix) => key.startsWith(prefix))).sort(),
     app.vectors.map((v) => v.id),
@@ -81,6 +83,34 @@ describe('deleting one conversation', () => {
     expect(app.files['uploads/u1/conversations.json']).toContain('zebra')
   })
 
+  it.each([['one conversation', (app: App) => remove(app, '/api/conversations/a')], ['everything', removeEverything]] as const)(
+    'leaves none of its words in the data of the keyword index, for %s',
+    async (_, run) => {
+      const app = deployment()
+      await app.upload([...Array.from({ length: 200 }, (_, n) => chat(`c${n}`, turns(20))), secret('a', 'xylophone')])
+      const blocks = () => app.all('SELECT block FROM messages_fts_data').filter((row) => new TextDecoder('latin1').decode(row.block as Uint8Array).includes('xylophone')).length
+      expect(blocks()).toBeGreaterThan(0)
+      await run(app)
+      await app.deliver()
+      expect(blocks()).toBe(0)
+      await expectClean(app)
+    }
+  )
+
+  it('does not say it has finished while an old record is still there', async () => {
+    const app = deployment()
+    oldRecord(app, 'a', 'gone', 'human: zebra')
+    const original = app.env.KV.delete
+    app.env.KV.delete = async () => { throw new Error('KV DELETE failed: daily limit') }
+    await remove(app, '/api/conversations/a')
+    await app.deliver(3)
+    expect(await left(app)).toMatchObject({ finished: false, problem: expect.stringContaining('daily limit') })
+    app.env.KV.delete = original
+    await app.deliver()
+    expect(everywhere(app)).not.toContain('zebra')
+    await expectClean(app)
+  })
+
   it('stays deleted when any export contains it again, and the import says so', async () => {
     const app = deployment()
     await app.upload([secret('a', 'zebra'), secret('b', 'otter')])
@@ -105,6 +135,15 @@ describe('deleting one conversation', () => {
     expect([...app.kv.keys()].filter((key) => /^(conv|processed):/.test(key))).toEqual(['conv:b', 'processed:b'])
     expect(app.vectors.map((v) => v.id)).toEqual(['b'])
     await expectClean(app)
+  })
+
+  it('deletes the marker of an earlier version, also without a record', async () => {
+    const app = deployment()
+    await app.upload([secret('a', 'zebra')])
+    app.kv.set('processed:a', '1')
+    await remove(app, '/api/conversations/a')
+    await app.deliver()
+    expect(app.kv.has('processed:a')).toBe(false)
   })
 
   it('takes a record that could not be copied off the list of failures', async () => {
@@ -251,6 +290,7 @@ describe('deleting everything', () => {
     app.store('# zebra', 'zebra.md')
     app.kv.set('upload:broken', 'zebra')
     app.kv.set('processed:zebra', '1') // Its record is gone
+    app.all("INSERT INTO imported_uploads VALUES ('u1')")
     for (let n = 0; n < 60; n++) oldRecord(app, `old${n}`, 'gone', 'human: zebra')
     await remove(app, '/api/conversations/c')
     return app
@@ -277,7 +317,7 @@ describe('deleting everything', () => {
     expect([...app.kv.keys()].filter((key) => !SHOWN.some((prefix) => key.startsWith(prefix))).sort()).toEqual(['conv:chunk', 'upload:u4'])
     expect(app.vectors.map((v) => v.id)).toEqual(['chunk'])
     expect(app.conversationVectors.size).toBe(0)
-    expect(app.all('SELECT * FROM deleted_conversations')).toEqual([])
+    for (const table of ['deleted_conversations', 'imported_uploads', 'reindex_files']) expect(app.all(`SELECT * FROM ${table}`), table).toEqual([])
     expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'not_started', problem: null })
     await expectClean(app)
   })
@@ -313,7 +353,7 @@ describe('deleting everything', () => {
     }) as typeof batch
     app.sent.push({ uploadId, r2Key: key })
     await app.deliver(1)
-    expect(ids(app)).toEqual(['a'])
+    expect(ids(app)).toEqual([])
     const waiting = app.sent.splice(0)
     await app.upload(file, undefined, LATER)
     app.sent.push(...waiting)
@@ -376,6 +416,21 @@ describe('deleting everything', () => {
     await app.deliver()
     expect([ids(app), app.files]).toEqual([[], {}])
     expect(app.all('SELECT * FROM reindex')).toEqual([]) // An error in it can have a file name
+    await expectClean(app)
+  })
+
+  it('imports a large upload that was started before, and completed after the request', async () => {
+    const app = await filled()
+    await removeEverything(app)
+    const { uploadId, key } = app.store([secret('late', 'otter')], undefined, LATER)
+    app.kv.set(`upload:${uploadId}`, JSON.stringify({ status: 'processing', r2Key: key, fileName: 'conversations.json', createdAt: '2026-01-01T00:00:00Z' }))
+    app.sent.push({ uploadId, r2Key: key })
+    // This one was started after the request, and has no file yet.
+    app.kv.set('upload:new', JSON.stringify({ status: 'uploading', r2Key: 'uploads/new/c.json', createdAt: '2100-01-01T00:00:00Z' }))
+    await app.deliver()
+    expect(app.kv.has('upload:new')).toBe(true)
+    expect(ids(app)).toEqual(['late'])
+    expect(JSON.parse(app.kv.get(`upload:${uploadId}`)!)).toMatchObject({ status: 'completed' })
     await expectClean(app)
   })
 
@@ -507,12 +562,24 @@ describe('when something fails, or happens at the same time', () => {
           return deleteByIds(keys)
         }
         app.sent.push({ uploadId: second, r2Key: key })
+        // The clean-up cannot get anywhere at first, and still nothing may show again.
+        const deleteFromKv = app.env.KV.delete
+        app.env.KV.delete = async () => { throw new Error('KV DELETE failed: daily limit') }
+        await app.deliver(8)
+        if (requested) {
+          const shown = (await app.call('/api/conversations')).body.conversations.map((c: { id: string }) => c.id).sort()
+          expect(shown, `${name}, during call ${at}`).toEqual(rest)
+        }
+        app.env.KV.delete = deleteFromKv
         await app.deliver()
         if (!requested) {
           expect(at, name).toBeGreaterThan(3)
           break
         }
         expect(ids(app), `${name}, call ${at}`).toEqual(rest)
+        // Those of an upload stay deleted, also the one that was only just being stored.
+        const remembered = { 'one conversation': 1, 'an upload': 3, everything: 0 }[name]
+        expect(app.all('SELECT * FROM deleted_conversations'), `${name}, call ${at}`).toHaveLength(remembered!)
         expect(JSON.stringify(app.state()), `${name}, call ${at}`).not.toContain('zebra')
         await expectClean(app)
       }
@@ -562,6 +629,16 @@ describe('when something fails, or happens at the same time', () => {
     const app = deployment()
     for (const key of [READ_KEY, INGEST_KEY]) expect((await app.call('/api/admin/deletions', undefined, key)).status).toBe(403)
   })
+})
+
+it('knows after the migration which files an earlier reindex imported completely', async () => {
+  const app = deployment()
+  app.store([secret('a', 'zebra')])
+  app.store([secret('b', 'zebra'), { odd: true }])
+  await reindex(app)
+  app.all('DELETE FROM imported_uploads')
+  app.all(/^INSERT INTO imported_uploads.*;$/m.exec(migration)![0])
+  expect(app.all('SELECT * FROM imported_uploads')).toEqual([{ upload_id: 'u1' }])
 })
 
 it('does not bring back conversations of a completely imported file that is gone from R2', async () => {
