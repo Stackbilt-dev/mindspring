@@ -65,7 +65,7 @@ One case depends on the order. A conversation changes and then changes back, and
 
 **Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. A run stops after 10 batches and queues a message with the byte offset where the next one starts reading and the file's root type, and the counts of what was skipped. The CPU limit stays at its default: parsing 100 MB took about 0.9 seconds of CPU in Node.
 
-**Before deploying.** D1 is optional today and becomes required. The new vector index and the migrations have to exist before the new version is deployed.
+**Before deploying.** D1 is optional today and becomes required. The new vector index with its metadata indexes, and the migrations, have to exist before the new version is deployed.
 
 **Upgrade.** The Worker never deletes uploads from R2. An admin-only endpoint imports every stored upload again, **one file at a time, oldest upload first**. Nothing imports by itself after deploying: the user starts it.
 

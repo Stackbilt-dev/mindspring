@@ -29,7 +29,7 @@ You can also deploy with `npx wrangler deploy`. Then do the first step of both s
 
 Conversations are now stored in D1 and in a new Vectorize index. Those from earlier versions have to be imported again, from the uploads that are still in R2. You need the D1 database for this, also if you had left it out before.
 
-1. Before deploying, create the index, its metadata indexes and the tables. The metadata indexes are for filters by date and source, which search does not have yet. Vectorize leaves out what was stored before they exist. Importing again does not repair that, because it skips unchanged conversations: you would have to delete everything and upload your exports again:
+1. Before deploying, create the index, its metadata indexes and the tables. The metadata indexes are for filters by date and source, which search does not have yet. Vectorize leaves out what was stored before they exist. If you missed that, see "If the metadata indexes came too late" below:
 
    ```bash
    npx wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
@@ -57,6 +57,16 @@ Conversations are now stored in D1 and in a new Vectorize index. Those from earl
    ```
 
 A conversation whose file is no longer in R2 is copied from its old record, as one plain-text message. Importing a file that contains it replaces the copy. The old records stay in KV. Conversations in which only hidden messages, model reasoning, Claude's tool calls or empty prompts are left are not imported.
+
+### If the metadata indexes came too late
+
+Importing again does not help by itself, because it skips unchanged conversations. This marks every conversation as not indexed yet, and deletes nothing:
+
+```bash
+npx wrangler d1 execute DB --remote --command "UPDATE conversation_chunks SET embedded = 0; UPDATE conversations SET ready = 0"
+```
+
+Then start the import as in step 2. It makes every vector again, which costs as much as the first time. Until it has finished, conversations it has not reached can be found by keyword only. If you removed files from R2 by hand, upload those exports again.
 
 ## Notebooks
 
