@@ -95,7 +95,8 @@ KV-backed rate limits protect these endpoints. Each group has its own count, for
 
 | Endpoint Group | Limit |
 |---------------|-------|
-| Search / Browse / Conversations | 60 requests/minute per key |
+| Search | 60 requests/minute per key |
+| Conversations: browse, open, similar, delete | 60 requests/minute per key |
 | Chat (RAG) | 20 requests/minute per key |
 | Upload status polling | 60 requests/minute per key |
 | Uploads | 20 requests/minute per key |
@@ -107,6 +108,8 @@ Responses to accepted keys have these headers, and a `429` also has `Retry-After
 - `X-RateLimit-Reset` — unix timestamp when the window resets
 
 ## Request log
+
+This is MindSpring's own log. Cloudflare has one too, in the dashboard. `wrangler.toml` limits it to error messages, because it would otherwise hold the address of every request, with what you search for.
 
 Every API request and ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
 

@@ -56,6 +56,15 @@ binding = "AI"
 binding = "DB"
 database_name = "mindspring-db"
 
+# --- Logs in the Cloudflare dashboard ---
+# Cloudflare logs the address of every request by default, with what you search for.
+[observability]
+redact_query_string = true
+
+[observability.logs]
+enabled = true   # Error messages
+invocation_logs = false
+
 # --- Environment variables ---
 [vars]
 # Any text generation model from https://developers.cloudflare.com/workers-ai/models/
