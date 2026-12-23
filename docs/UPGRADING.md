@@ -54,7 +54,7 @@ Conversations are now stored in D1 and in a new Vectorize index. Those from earl
      -d '{"cursor": ""}'
    ```
 
-A conversation whose file is no longer in R2 is copied from its old record, as one plain-text message. Importing a file that contains it replaces the copy. The old records stay in KV. Conversations in which only hidden messages, model reasoning, tool output or empty prompts are left are not imported.
+A conversation whose file is no longer in R2 is copied from its old record, as one plain-text message. Importing a file that contains it replaces the copy. The old records stay in KV. Conversations in which only hidden messages, model reasoning, Claude's tool calls or empty prompts are left are not imported.
 
 ## Notebooks
 
