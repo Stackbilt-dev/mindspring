@@ -71,6 +71,7 @@ function account({ failing = () => false, declining = () => false, worker = null
     if (a === 'deploy') {
       expect(state.migrated, 'migrations before the deploy').toBeGreaterThan(0)
       if (declining(command)) return done()
+      for (const queue of ['mindspring-ingestion', 'mindspring-ingestion-dlq']) expect(state.queues).toContain(queue)
       expect(args.slice(1)).toEqual(['--config', 'temporary.toml', '--secrets-file', 'secrets.json'])
       // Without a namespace to keep, Wrangler would try to create one with the same name.
       const deployed = state.worker && state.bindings.find(({ name }) => name === 'KV')?.namespace_id
@@ -192,6 +193,10 @@ describe('npm run setup', () => {
     const { state, install } = account({ worker: {}, bindings, wrangler })
     install()
     expect([[...state.databases], [...state.buckets], state.namespaces, state.namespace]).toEqual([['my-db'], ['my-bucket'], [], 'kv-of-the-user'])
+    // Only the ID was needed before v0.5, so the name can still be the one of this repository.
+    const onlyId = account({ worker: {}, bindings, wrangler: wrangler.replace('database_name = "my-db"', 'database_name = "mindspring-db"') })
+    onlyId.install()
+    expect([...onlyId.state.databases]).toEqual(['my-db'])
     const elsewhere = account({ worker: {}, bindings, wrangler: wrangler.replace('"kv-of-the-user"', '"another"') })
     expect(elsewhere.install).toThrow('KV: kv-of-the-user is deployed, another is in wrangler.toml')
   })
