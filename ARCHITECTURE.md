@@ -49,7 +49,7 @@
 
 ## Deletion Model
 
-- Conversations and uploads are deleted for good: hidden in one D1 transaction, then removed from every store by the queue consumer. See `docs/design/deletion.md`
+- Conversations and uploads are deleted for good: hidden in one D1 transaction, then removed from every store by the queue consumer. The uploaded file goes only with its upload, not with one conversation. See `docs/design/deletion.md`
 - Deleting a notebook only hides it and its sources (`deleted_at` in D1)
 
 ## Design Constraints

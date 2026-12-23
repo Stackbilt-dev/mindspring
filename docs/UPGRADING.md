@@ -1,6 +1,6 @@
 # Upgrading to v0.5
 
-`npm run setup` creates the new index, the new tables and the metadata index, and deploys. If you use it, skip the first step of both sections. The other steps are still needed.
+`npm run setup` creates the new index, the new tables and the metadata index, and deploys. If you use it, skip the first step of both sections. The other steps are still needed. The [changelog](../CHANGELOG.md) lists what breaks: for example, a `read` key can no longer create or change notebooks.
 
 ```bash
 git pull
@@ -18,6 +18,10 @@ git pull
 ```
 
 You do not need the IDs any more. Copy your other changes to the new file, such as another `CHAT_MODEL`. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
+
+If your Worker has no `ADMIN_KEY` secret yet, setup creates one and prints it. The keys you have keep working.
+
+You can also deploy with `npx wrangler deploy`. Then do the first step of both sections before it. It does not compare the names in `wrangler.toml` with your Worker, as setup does.
 
 `MINDSPRING_URL` is the address of your deployment, and `ADMIN_KEY` an `admin` key.
 

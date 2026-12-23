@@ -517,7 +517,7 @@
     return `
       <div class="upload-page">
         <h2>Upload Conversations</h2>
-        <p>Import your ChatGPT or Claude export: the .zip as you downloaded it, or its conversations files. From a .zip, only the conversations are uploaded, not images or attachments.</p>
+        <p>Import your ChatGPT or Claude export: the .zip as you downloaded it, or its conversations files. From a .zip, only the conversations files are uploaded, not images or other files. Claude puts the text of documents you attached into the conversations, so that text is uploaded and searchable too.</p>
         ${keyWarning}
         <div class="upload-zone ${hasKey ? '' : 'disabled'}" id="upload-zone">
           <input type="file" accept=".zip,.json" multiple class="upload-file-input" id="upload-input" />

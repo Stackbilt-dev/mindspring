@@ -248,6 +248,12 @@ describe('uploading', () => {
     expect(page.sent.map(({ name }) => name)).toEqual(['a.json', 'b.json'])
   })
 
+  it('says that the text of files attached in Claude is uploaded', () => {
+    const page = openChat(api)
+    page.go('upload')
+    expect(page.html()).toContain('the text of documents you attached')
+  })
+
   it('says what to do with a list of links from Claude', async () => {
     const page = openChat(api)
     await page.upload(file('{}', 'manifest.json'))

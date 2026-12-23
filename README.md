@@ -22,9 +22,10 @@ MindSpring takes your ChatGPT and Claude exports and makes them one searchable h
 You need:
 
 - [Node.js](https://nodejs.org/) 22.19 or later, and Git
-- A [Cloudflare account](https://dash.cloudflare.com/sign-up) with [R2 turned on](https://dash.cloudflare.com/?to=/:account/r2) and the [Workers Paid plan](https://developers.cloudflare.com/workers/platform/pricing/). See [what it costs](#limits).
+- A [Cloudflare account](https://dash.cloudflare.com/sign-up) with the [Workers Paid plan](https://developers.cloudflare.com/workers/platform/pricing/), and an [R2 subscription](https://developers.cloudflare.com/r2/get-started/) for file storage, which you add in the Cloudflare dashboard. See [what it costs](#limits).
+- Your export. **Ask for it now**, because it can take a while: OpenAI says up to 7 days. Go to the settings of [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You get a link that works for 24 hours, and Claude's may work only once.
 
-**1. Install.** This creates everything in your account and deploys:
+**1. Install.** Run this in a terminal. `wrangler login` opens your browser to connect your account, and `npm run setup` creates everything in it and deploys:
 
 ```bash
 git clone https://github.com/Stackbilt-dev/mindspring.git
@@ -34,25 +35,29 @@ npx wrangler login
 npm run setup
 ```
 
-Setup prints an **admin key** once. Store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed. If setup stops, it says which command failed. Fix that and run it again. If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` to the one to use.
+Setup prints an **admin key** once. Store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed. If setup stops, it says which command failed. Fix that and run it again. If you have more than one Cloudflare account, put the ID of the one to use in a file called `.env`, as `CLOUDFLARE_ACCOUNT_ID=<id>`.
 
-**2. Get your export** from [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You ask for it in the settings, and get a .zip to download later. Claude's link works for 24 hours.
+**2. Upload your export.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it, and uploads no images or other files. Keep the page open until the upload is done. The import then goes on without it.
 
-**3. Upload it.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it. Images and attachments are not uploaded. If your export came as several .zip files, drop them all: the page says which ones have no conversations. If you only got a `manifest.json` from Claude, open it and download the files it links to.
+If your export came as several .zip files, drop them all: the page says which ones have no conversations. If you only got a `manifest.json` from Claude, open it and download the files it links to.
 
 Upload a newer export whenever you like: what changed is updated, and the rest stays as it is.
 
-**To update MindSpring**, run `git pull`, `npm install` and `npm run setup`. Your data and your key stay. From a version before v0.5, or if you changed `wrangler.toml`, first read [UPGRADING.md](docs/UPGRADING.md).
+**To update MindSpring**, run `git pull`, `npm install` and `npm run setup`. Your data and your keys stay. From a version before v0.5, or if you changed `wrangler.toml`, first read [UPGRADING.md](docs/UPGRADING.md).
 
 ## Use it from your own tools
 
-Create a key that can only read, and search:
+Create a key that can only read, and search. These commands are for bash. On Windows, use Git Bash, which comes with Git.
 
 ```bash
+MINDSPRING_URL=https://mindspring.<your-subdomain>.workers.dev
+ADMIN_KEY=<the key that setup printed>
+
 curl -X POST "$MINDSPRING_URL/api/auth/keys" \
   -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
   -d '{"name": "my-laptop", "scope": "read"}'
 
+READ_KEY=<the apiKey in the reply, which is shown only once>
 curl "$MINDSPRING_URL/api/search?q=retry+with+backoff&limit=5" -H "Authorization: Bearer $READ_KEY"
 ```
 
@@ -71,7 +76,7 @@ chat   → the 8 best conversations → a Workers AI model → answer with sourc
 - One Cloudflare Worker serves the API, the web page and the import. [Hono](https://hono.dev/) is its only dependency.
 - Each question and its answer is one vector, or several if they are long. The model is `@cf/google/embeddinggemma-2` with 512 dimensions.
 - Keyword and vector results are merged by rank. A phrase that few conversations contain goes first.
-- Imports read the file as a stream, 100 conversations at a time, and continue where they were if a run fails.
+- Imports read the file as a stream, 100 conversations at a time, and continue where they were if a run fails. After three failed retries, the upload is marked as failed, with the reason.
 
 The reasons are in [conversation-storage.md](docs/design/conversation-storage.md).
 
@@ -80,7 +85,7 @@ The reasons are in [conversation-storage.md](docs/design/conversation-storage.md
 - **Where your conversations are:** in the R2 bucket, D1 database, Vectorize index and KV namespace that setup creates in your Cloudflare account. The Worker's code calls no service outside Cloudflare, and sends nothing to the makers of MindSpring.
 - **What Cloudflare processes:** all of it. Text goes to Workers AI to make embeddings, and for chat. See [what Cloudflare says about that data](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
 - **Who can read it:** anyone with a key, and anyone with access to your Cloudflare account. The address itself is public. One deployment is for one person: every `read` key can read everything.
-- **In your browser:** the web page keeps your key in the browser's local storage, and loads its fonts from Google, which sees that a page asked for them.
+- **In your browser:** the web page keeps your key in the browser's local storage, and loads its fonts from Google, which sees your IP address and the address of your deployment.
 - **Request log:** the time, path, status and key name of each request are kept for 7 days. A path can hold the ID of a conversation, but not what you searched for.
 - **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
 
@@ -88,8 +93,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Limits
 
-- **Cost:** the Workers Paid plan is at least [$5 a month](https://developers.cloudflare.com/workers/platform/pricing/), and use beyond what it includes costs extra. The free plan has not been tested. Its limits include 10 ms of CPU time per request, 1,000 KV writes a day (MindSpring writes to KV on every API request) and 100,000 D1 rows written a day.
-- **What is imported:** text you and the model wrote, on the branch of the conversation you kept. Hidden messages, model reasoning, tool calls, images and attachments are left out, and the upload page says how many.
+- **Cost:** the Workers Paid plan is at least [$5 a month](https://developers.cloudflare.com/workers/platform/pricing/), and use beyond what it includes costs extra. By [Cloudflare's prices](https://developers.cloudflare.com/workers-ai/platform/pricing/), making a million tokens of conversations searchable costs $0.0017 in Workers AI, and the first 10,000 neurons a day are included: enough for about 60 million such tokens. Chat uses more. The free plan has not been tested. Its limits include 10 ms of CPU time per request, 1,000 KV writes a day (MindSpring writes to KV on every API request) and 100,000 D1 rows written a day.
+- **What is imported:** the messages on the branch of the conversation you kept. That includes the **text of documents you attached in Claude**, and code, tool output and quoted web pages in ChatGPT. Hidden messages, model reasoning and Claude's tool calls are left out, and the upload page says how many. Images and other files are only named, as `[Image]` or `[Attachment: name]`.
 - **Formats:** ChatGPT and Claude exports. Exports from other AI apps are not supported.
 - **Search:** keywords are looked up in messages, not in titles. Meaning is compared with the 100 closest passages, and `incomplete: true` says when others may be missing.
 - **Deleting has no undo,** and there are no buttons for it on the web page yet.
