@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-export const source = readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8')
+const read = (file) => readFileSync(new URL(`../frontend/${file}`, import.meta.url), 'utf8')
+export const source = read('app.js')
+const zipSource = read('export-zip.js')
+
+/** The API of frontend/export-zip.js. */
+export function openZipReader() {
+  const window = {}
+  vm.runInNewContext(zipSource, { window, Blob, DataView, DecompressionStream, TextDecoder, Uint8Array })
+  return window.MindSpringExport
+}
 
 /** Runs the real frontend/app.js against a minimal DOM and a scripted fetch. */
 export function openChat(replies, hash = '', reindex = { status: 200, body: { phase: 'not_started', files: {}, problem: null } }, saved = '') {
@@ -21,7 +30,8 @@ export function openChat(replies, hash = '', reindex = { status: 200, body: { ph
   const onDocument = {}
   const cards = {}
   const created = []
-  const window = { addEventListener: (type, fn) => { listeners[type] = fn } }
+  const window = { addEventListener: (type, fn) => { listeners[type] = fn }, MindSpringExport: openZipReader() }
+  const sent = []
   const location = { hash, pathname: '/', search: '' }
   const urls = []
   const scrolled = []
@@ -42,18 +52,22 @@ export function openChat(replies, hash = '', reindex = { status: 200, body: { ph
       if (url.endsWith('/api/reindex')) return { ok: reindex.status < 400, status: reindex.status, json: async () => reindex.body }
       urls.push(url)
       requests.push(typeof init.body === 'string' && JSON.parse(init.body))
+      if (init.body instanceof Blob) sent.push({ url, name: init.headers['X-File-Name'], text: await init.body.text() })
       const { status, body } = await (typeof replies === 'function' ? replies(url) : replies.shift())
       return { ok: status < 400, status, json: async () => body }
     },
     setTimeout: (fn) => timers.push(fn),
     clearTimeout() {},
     console,
+    Blob,
   })
   ready()
   if (!hash) window._msNavigate('chat')
 
   return {
     requests,
+    /** The files and parts of files that were sent. */
+    sent,
     urls,
     scrolled,
     messages: () => created.map((e) => e.innerHTML).join(),
@@ -108,14 +122,17 @@ export function openChat(replies, hash = '', reindex = { status: 200, body: { ph
       byId('search-input').listeners.keydown({ key: 'Enter' })
       await new Promise((resolve) => setImmediate(resolve))
     },
-    /** Uploads a file, then polls its status once. */
-    async upload(name = 'conversations.json') {
+    /** Uploads files, then polls the status of each once. */
+    async upload(...files) {
       window._msNavigate('upload')
-      byId('upload-input').files = [{ name, size: 10 }]
+      if (files.length === 0) files = ['conversations.json']
+      byId('upload-input').files = files.map((file) => (typeof file === 'string' ? new File(['[]'], file) : file))
       byId('upload-input').listeners.change()
-      await new Promise((resolve) => setImmediate(resolve))
+      for (let waits = 0; waits < 500 && (waits === 0 || />\s*(Uploading|Waiting for)/.test(byId('app-main').innerHTML)); waits++) {
+        await new Promise((resolve) => setTimeout(resolve, 2))
+      }
       timers.splice(0).forEach((fn) => fn())
-      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise((resolve) => setTimeout(resolve, 2))
     },
     open: (conversation) => window._msNavigate('detail', conversation),
     async ask(question) {

@@ -47,6 +47,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
+- The upload page takes the export .zip from ChatGPT or Claude, and several files at once, such as `conversations-000.json`, `conversations-001.json` and so on. Your browser opens the .zip and uploads only the conversations.
 - `npm run setup` creates everything MindSpring needs in your Cloudflare account, applies migrations and deploys. It can be run again to update.
 - The first admin key is the `ADMIN_KEY` secret of the Worker, set when it is deployed, instead of a record you write to KV by hand. Keys that are in KV keep working.
 - Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Deleted conversations stay deleted when an export contains them again, and the upload status counts them as `deleted`. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
