@@ -17,7 +17,7 @@ Status: proposal. Nothing here is built. Documentation was read on 2026-12-22 an
 
 - Every result has the `url` of the message, so that you can check what the model says.
 - `incomplete` and failures are passed on as text the model can read. A failed search never looks like "nothing found".
-- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
+- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage (or of the conversation, if it has none) and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
 - `/mcp` is outside `/api`, so it needs its own rate limit, size limit and request log. Without a limit, a leaked key can run embeddings at your cost.
 
 ## Who can use it
@@ -25,17 +25,18 @@ Status: proposal. Nothing here is built. Documentation was read on 2026-12-22 an
 Only `read` keys. `ingest` and `admin` keys are refused, because a client has no need for them.
 
 1. **First: API keys.** Claude's custom connectors [accept a bearer token](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), and so do clients that let you set a header.
-2. **Then: OAuth. ChatGPT needs this:** its [documentation](https://developers.openai.com/api/docs/guides/developer-mode) lists only OAuth or no authentication. Use [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider), and do not write it ourselves. It covers what the [MCP specification of 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) asks. It needs a KV namespace `OAUTH_KV` and the flag `global_fetch_strictly_public`.
+2. **Then: OAuth. ChatGPT needs this:** its [documentation](https://developers.openai.com/api/docs/guides/developer-mode) lists only OAuth or no authentication. Use [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider), and do not write it ourselves. It covers what the [MCP specification of 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) asks. It needs a KV namespace `OAUTH_KV`, and for the way of registering clients that the specification prefers, the flag `global_fetch_strictly_public`.
 
 For OAuth, these have to be designed first:
 
-- **Both kinds of access.** The library refuses tokens it did not issue, so keys would stop working on `/mcp`. Proposal: keys keep `/mcp`, and OAuth gets a path of its own.
+- **Both kinds of access.** The library can be told to accept our keys too (`resolveExternalToken`), but by its own documentation that is outside the MCP rules for authorization. Proposal: keys keep `/mcp`, and OAuth gets a path of its own.
+- **The address of the server.** The library has to know it exactly, and every installation has another one.
 - **The consent page**, where you type your admin key. A client can call itself anything. The page shows the host of the redirect address, warns when it is `localhost`, escapes everything, cannot be framed, and is protected against CSRF. The library has helpers for this.
 - **Seeing and revoking** what you allowed. Revoking an API key does not do that.
 
 ## Packages to approve
 
-Hono is the only runtime dependency now.
+Hono is the only runtime dependency now. The first package brings two more: `@modelcontextprotocol/core` and `@opentelemetry/api`.
 
 | Package | For | Step |
 |---|---|---|
@@ -43,7 +44,7 @@ Hono is the only runtime dependency now.
 | `zod` | Tool inputs | 1 |
 | `@cloudflare/workers-oauth-provider` | OAuth | 2 |
 
-Cloudflare's `agents` is not needed. It wraps the first package, and checks the `Origin` and `Host` headers, which we then do ourselves. A test bundle with one tool is about 1,340 KiB without `agents`, and MindSpring is 247 KiB now. The limit is 64 MiB. Starting time and CPU time are still to be measured.
+Cloudflare's `agents` is not needed. It wraps the first package, and checks the `Origin` and `Host` headers, for which that package has functions too. A test bundle with one tool is about 1,340 KiB without `agents`, and MindSpring is 247 KiB now. The limit is 64 MiB. Starting time and CPU time are still to be measured.
 
 ## Your history is untrusted input
 
@@ -66,7 +67,7 @@ According to the [documentation](https://developers.cloudflare.com/workers/platf
 | Does it work without resource IDs in `wrangler.toml`? | The page asks for default values, and ours has none on purpose |
 | How do you update? | By merging from this repository into your copy, or people stay on their first version |
 
-The script runs on every push, so it has to check what exists, as `npm run setup` does. The admin key is asked for on the setup page, and you make it up yourself. R2 and the paid plan stay work by hand.
+The script runs on every push, so it has to check what exists, as `npm run setup` does. The admin key is asked for on the setup page, and you make it up yourself: with fewer than 32 characters it does not work, so the page has to say so. R2 and the paid plan stay work by hand.
 
 ## The free plan does not fit a large history
 
