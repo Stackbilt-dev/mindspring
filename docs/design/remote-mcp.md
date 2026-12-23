@@ -74,7 +74,7 @@ Updating means merging from this repository into your copy. This has to be descr
 The free plan is a guess until a large import was run on it. By the published limits, these are the likely problems:
 
 - 10 ms of CPU time per request. The documentation has no separate number for queue consumers, and an import parses JSON for much longer.
-- 1,000 KV writes a day. MindSpring now writes at least twice per API request, for the rate limit and the request log. That is about 500 requests a day, and one MCP conversation can make dozens. **Move both to something cheaper, or drop them, before v0.6, also for paid plans.**
+- 1,000 KV writes a day. MindSpring now writes to its request log on every API request, and search, chat and conversations also write a count for the rate limit. That is about 500 such requests a day, and one MCP conversation can make dozens. **Move both to something cheaper, or drop them, before v0.6, also for paid plans.**
 - 100,000 D1 rows written a day. The full-text index adds rows to those of the messages.
 - 10,000 Workers AI neurons a day. Embedding is cheap (154 neurons per million tokens). Chat is not (27,273 per million output tokens).
 
