@@ -674,6 +674,41 @@ describe('when something fails, or happens at the same time', () => {
     await expectClean(app)
   })
 
+  it.each(['is killed', 'fails'])('has one retry waiting, however often it is asked for again while each run %s', async (how) => {
+    const app = await prepare()
+    const { deleteByIds } = app.index
+    app.index.deleteByIds = async () => (how === 'fails' ? Promise.reject(new Error('daily limit')) : app.kill())
+    for (let request = 0; request < 5; request++) {
+      await remove(app, '/api/conversations/a')
+      await app.deliver(3)
+    }
+    // Every run that gets this far tries to delete vectors. Only one of the messages may do that.
+    let tries = 0
+    app.index.deleteByIds = async () => {
+      tries++
+      throw new Error('daily limit')
+    }
+    await app.deliver(app.sent.length)
+    expect(app.sent).toHaveLength(1)
+    expect(tries).toBe(1)
+    app.index.deleteByIds = deleteByIds
+    await app.deliver()
+    await expectClean(app)
+  })
+
+  it('still tries again when D1 cannot remember which retry is the newest', async () => {
+    const app = await prepare()
+    await remove(app, '/api/conversations/a')
+    const { batch, prepare: prepareSql } = app.env.DB!
+    app.env.DB!.prepare = (() => { throw new Error('D1 is down') }) as typeof prepareSql
+    app.env.DB!.batch = async () => { throw new Error('D1 is down') }
+    await app.deliver(10)
+    expect(app.deadLetters).toEqual([])
+    Object.assign(app.env.DB!, { prepare: prepareSql, batch })
+    await app.deliver()
+    await expectClean(app)
+  })
+
   it.each(['is killed', 'fails'])('gets past a run that %s whenever it does more than one conversation at once', async (how) => {
     const app = deployment()
     await app.upload(['a', 'b', 'c', 'd'].map((id) => secret(id, 'zebra')))

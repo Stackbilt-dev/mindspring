@@ -35,7 +35,7 @@ const store = (env: Env) => {
   return new DeletionStore(env.DB)
 }
 const bytes = (text: string) => new TextEncoder().encode(text).length
-const wake = (env: Env, delaySeconds = 0) => env.INGESTION_QUEUE.send({ deletion: true }, { delaySeconds })
+const wake = (env: Env) => env.INGESTION_QUEUE.send({ deletion: true })
 
 /** Returns null if there is no such conversation. Deleting one again is harmless and finishes what is left. */
 export async function deleteConversation(
@@ -100,11 +100,27 @@ export async function isDeletedUpload(uploadId: string, r2Key: string, env: Env)
   return !file || file.uploaded.getTime() / 1000 <= everything
 }
 
+/**
+ * Try again in a while, in place of any other retry that is waiting. Otherwise each
+ * request made during a failure would add one more that tries every few minutes.
+ */
+async function tryLater(deletions: DeletionStore, env: Env): Promise<void> {
+  let retry: string | undefined = crypto.randomUUID()
+  try {
+    await deletions.expectRetry(retry)
+  } catch (err) {
+    console.error('Could not store which retry is the newest:', err)
+    retry = undefined // Then it always counts, so that the work goes on
+  }
+  await env.INGESTION_QUEUE.send({ deletion: true, retry }, { delaySeconds: RETRY_SECONDS })
+}
+
 /** Handle one queue message. If this throws, the queue should deliver the message again. */
-export async function continueDeletion(attempt: number, env: Env): Promise<void> {
+export async function continueDeletion(attempt: number, retry: string | undefined, env: Env): Promise<void> {
   const deletions = store(env)
   // The queue delivers a message only 4 times. After a run that was killed, go on in a new one.
-  if (attempt > 1) return void (await wake(env, RETRY_SECONDS))
+  if (attempt > 1) return tryLater(deletions, env)
+  if (retry && !(await deletions.isExpected(retry))) return
   try {
     for (let step = 0; step < STEPS_PER_RUN; step++) {
       const starts = await deletions.countStart()
@@ -116,7 +132,7 @@ export async function continueDeletion(attempt: number, env: Env): Promise<void>
   } catch (err) {
     console.error('Deleting failed:', err)
     await deletions.note(String(err))
-    return void (await wake(env, RETRY_SECONDS))
+    return tryLater(deletions, env)
   }
   await wake(env)
 }
