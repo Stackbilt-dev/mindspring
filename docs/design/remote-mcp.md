@@ -17,7 +17,7 @@ Status: proposal. Nothing here is built. Documentation was read on 2026-12-22, a
 
 - Every result has the `url` of the message, so that you can check what the model says.
 - `incomplete` and failures are passed on as text the model can read. A failed search never looks like "nothing found".
-- **Dates and sources are in the index since v0.5.** Each vector holds the date of its passage (or of the conversation, or none if both are unknown) and the source, and both can be filtered. Keyword search needs the same filters in D1.
+- **Dates and sources are in the index since v0.5.** Each vector holds the date of its passage (or of the conversation, or none if both are unknown) and the source, with metadata indexes. **To try on a real account:** whether a date filter leaves out passages without a date. The documentation does not say. Keyword search needs the same filters in D1.
 - `/mcp` is outside `/api`, so it needs its own rate limit, size limit and request log. Without a limit, a leaked key can run embeddings at your cost.
 
 ## Who can use it

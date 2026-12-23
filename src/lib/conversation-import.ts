@@ -10,7 +10,7 @@ import type { Env } from './types'
  * Part of every content hash. Raise it when extraction or chunking changes, so
  * that the next import of an unchanged conversation indexes it again.
  */
-const INDEX_VERSION = 1
+const INDEX_VERSION = 2
 
 /** Vectorize accepts 1,000 vectors per upsert. It states no limit for deletes. */
 const VECTORS_PER_UPSERT = 500
@@ -117,11 +117,10 @@ async function prepare(conversation: ExtractedConversation): Promise<PreparedCon
   // SQLite's text functions stop at a NUL character. Chunks are made again from the
   // stored text later, so they have to be made without it here too.
   const messages = conversation.messages.map((m) => ({ ...m, text: m.text.replaceAll('\0', '') }))
-  const content_hash = await sha256Hex(
-    JSON.stringify([INDEX_VERSION, title, messages.map((m) => [m.id, m.role, m.text, m.create_time])])
-  )
-  // Without an ID, the same content still has to map to the same conversation.
-  const id = conversation.id ?? `content-${content_hash.slice(0, 32)}`
+  const content = [title, messages.map((m) => [m.id, m.role, m.text, m.create_time])]
+  const content_hash = await sha256Hex(JSON.stringify([INDEX_VERSION, ...content, conversation.source, conversation.create_time]))
+  // Without an ID, the same content still has to map to the same conversation, also in a later version.
+  const id = conversation.id ?? `content-${(await sha256Hex(JSON.stringify(content))).slice(0, 32)}`
   const chunks = await Promise.all(
     chunkMessages(messages).map(async (chunk) => {
       const passage = messages.slice(chunk.first_position, chunk.last_position + 1)

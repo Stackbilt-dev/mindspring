@@ -85,7 +85,9 @@ export function setup({ run, log, config, withFiles }) {
     // Before any vector is stored: Vectorize leaves older ones out of a metadata index.
     const existing = json(['vectorize', 'list-metadata-index', name]).map((index) => index.propertyName)
     for (const [property, type] of Object.entries(metadata)) {
-      if (!existing.includes(property)) must(['vectorize', 'create-metadata-index', name, `--property-name=${property}`, `--type=${type}`])
+      if (existing.includes(property)) continue
+      must(['vectorize', 'create-metadata-index', name, `--property-name=${property}`, `--type=${type}`])
+      if (indexes.has(name) && binding === 'CONVERSATION_INDEX') log(`Conversations that are already in the index ${name} cannot be filtered by ${property}. See docs/UPGRADING.md.`)
     }
   }
 
