@@ -17,7 +17,7 @@ git checkout wrangler.toml
 git pull
 ```
 
-You do not need the IDs any more. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
+You do not need the IDs any more. Copy your other changes to the new file, such as another `CHAT_MODEL`. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
 
 `MINDSPRING_URL` is the address of your deployment, and `ADMIN_KEY` an `admin` key.
 
