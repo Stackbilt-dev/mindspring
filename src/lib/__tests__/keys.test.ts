@@ -118,6 +118,7 @@ describe('API keys', () => {
   it('does not write to KV for every request to remember that', async () => {
     const app = deployment()
     const { apiKey } = (await create(app, 'laptop')).body
+    await backgroundWork() // Of the admin key that created it
     let writes = 0
     const { put } = app.env.KV
     app.env.KV.put = (async (key: string, ...rest: [string]) => {
