@@ -149,7 +149,7 @@ async function queryVectors(vector: number[], threshold: number, env: Env): Prom
     .prepare(
       `SELECT c.conversation_key, c.n, c.first_position, c.preview FROM json_each(?) AS ref
        JOIN conversation_chunks c ON c.conversation_key = ref.value ->> 0 AND c.n = ref.value ->> 1
-       WHERE c.embedded = 1`
+       WHERE c.embedded = 1 AND c.conversation_key IN (SELECT key FROM conversations)`
     )
     .bind(JSON.stringify(refs.map((ref) => [ref.conversation_key, ref.n])))
     .all<ChunkRef & { first_position: number; preview: string }>()

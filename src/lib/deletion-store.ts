@@ -150,10 +150,11 @@ export class DeletionStore {
   }
 
   /** Keep conversations of which only an old record existed from being imported again. */
-  rememberMissing(keys: string[]): Promise<unknown> {
+  rememberMissing(keys: string[], { requested_at }: DeletionJob): Promise<unknown> {
+    // Not if everything was deleted since, because that begins with an empty list.
     return this.db
-      .prepare(`INSERT OR IGNORE INTO deleted_conversations SELECT value FROM json_each(?) WHERE value ${NOT_STORED}`)
-      .bind(JSON.stringify(keys))
+      .prepare(`INSERT OR IGNORE INTO deleted_conversations SELECT value FROM json_each(?) WHERE value ${NOT_STORED} AND ? > ${RESET_AT}`)
+      .bind(JSON.stringify(keys), requested_at)
       .run()
   }
 

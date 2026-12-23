@@ -50,8 +50,9 @@ export function parseVectorId(id: string): ChunkRef {
 export const conversationKey = async (id: string) => (await sha256Hex(id)).slice(0, 32)
 
 const KEYS = 'IN (SELECT value FROM json_each(?))'
-const FROM_DELETED_UPLOAD = 'upload_id IN (SELECT target FROM deletion_jobs)'
-const DELETED = `(key IN (SELECT key FROM deleted_conversations) OR uploaded_at <= ${RESET_AT} OR ${FROM_DELETED_UPLOAD})`
+/** Fails, and so undoes the whole transaction, because there is a row 1 already. */
+const REFUSE_DELETED_UPLOAD = `INSERT INTO deletion_state (id)
+  SELECT 1 WHERE ?1 <= ${RESET_AT} OR EXISTS (SELECT 1 FROM deletion_jobs WHERE target = ?2)`
 
 export class ConversationStore {
   constructor(private readonly db: D1Database) {}
@@ -74,6 +75,9 @@ export class ConversationStore {
    *
    * A chunk whose text did not change keeps its `embedded` flag. Chunks past the
    * new end are listed as stale vectors.
+   *
+   * Throws, and changes nothing, if the upload was deleted while this import was
+   * running: writing first would destroy the version of an older upload.
    */
   async replace(conversations: PreparedConversation[], upload: Upload): Promise<void> {
     if (conversations.length === 0) return
@@ -84,6 +88,7 @@ export class ConversationStore {
       WHERE size.value ->> 0 = conversation_key AND n >= size.value ->> 1)`
 
     await this.db.batch([
+      this.db.prepare(REFUSE_DELETED_UPLOAD).bind(upload.uploaded_at, upload.id),
       this.db
         .prepare(`INSERT OR IGNORE INTO stale_vectors SELECT conversation_key, n FROM conversation_chunks WHERE conversation_key ${KEYS} AND ${beyondEnd}`)
         .bind(keys, sizes),
@@ -119,10 +124,8 @@ export class ConversationStore {
       this.db
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
-      // What was deleted while this import was running must not show again, not even for a moment.
-      this.db.prepare(`INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE key ${KEYS} AND ${DELETED}`).bind(keys),
-      this.db.prepare(`INSERT OR IGNORE INTO deleted_conversations SELECT key FROM conversations WHERE key ${KEYS} AND ${FROM_DELETED_UPLOAD}`).bind(keys),
-      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND ${DELETED}`).bind(keys),
+      // Deleted while this import was running, so it is still on the list to sweep.
+      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND key IN (SELECT key FROM deleted_conversations)`).bind(keys),
     ])
   }
 

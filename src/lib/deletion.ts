@@ -17,7 +17,7 @@ const PHASES: Record<'upload' | 'everything', DeletionPhase[]> = {
   upload: ['files', 'records', 'finished'],
   everything: ['files', 'uploads', 'records', 'markers', 'finished'],
 }
-/** The free plan allows 50 D1 queries in a run, and every plan 1,000 calls to other services. */
+/** The free plan allows 50 D1 queries in a run and 1,000 calls to other services. A page takes about 150. */
 const STEPS_PER_RUN = 5
 const KEYS_PER_PAGE = 50
 const CONVERSATIONS_PER_SWEEP = 25
@@ -139,7 +139,7 @@ async function advance(deletions: DeletionStore, atOnce: number, env: Env): Prom
     const records = await Promise.all(ids.map((id) => readOldRecord(id, env)))
     await deleteOldRecords(records.filter((record) => record !== null), env)
     // A marker can be there without a record.
-    for (const id of ids) await env.KV.delete(MARKER_PREFIX + id)
+    for (const id of ids.filter((_, i) => !records[i])) await env.KV.delete(MARKER_PREFIX + id)
     await deletions.oldRecordsDeleted(ids)
     return true
   }
@@ -188,7 +188,8 @@ const WORK: Record<DeletionPhase, Work> = {
   },
 
   /** Conversations as versions before v0.5 stored them. Notebook chunks have the same prefix. */
-  async records({ target, cursor }, deletions, atOnce, env) {
+  async records(job, deletions, atOnce, env) {
+    const { target, cursor } = job
     const { items, next } = await readKeys(OLD_RECORD_PREFIX, cursor, atOnce, env, (name, value): OldRecordRef | null => {
       const record = parseOldRecord(name, value)
       return record && { id: record.id, upload_id: record.upload_id } // Without the text, which can be large
@@ -199,7 +200,7 @@ const WORK: Record<DeletionPhase, Work> = {
       return next
     }
     const keys = await Promise.all(records.map((record) => conversationKey(record.id)))
-    await deletions.rememberMissing(keys.filter((_, i) => records[i].upload_id === target))
+    await deletions.rememberMissing(keys.filter((_, i) => records[i].upload_id === target), job)
     const stored = await new ConversationStore(env.DB!).find(keys)
     await deleteOldRecords(records.filter((record, i) => record.upload_id === target || stored.get(keys[i])?.deleted), env)
     return next

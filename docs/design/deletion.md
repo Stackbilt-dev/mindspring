@@ -18,9 +18,9 @@
 2. The transaction also lists what is left in `conversations_to_sweep` and `old_records_to_delete`. The queue consumer then deletes messages, keyword index, chunks, vectors and records from before v0.5 in small steps.
 3. For an upload or everything, a row in `deletion_jobs` says how far the consumer is with files, upload records and records from before v0.5.
 
-The consumer runs one message at a time, so it never overlaps with an import. The request does overlap. So the transaction that stores a conversation also checks for deletions, and what was deleted meanwhile never shows, however long the rest takes.
+The consumer runs one message at a time, so it never overlaps with an import. The request does overlap. So the transaction that stores conversations also checks for deletions. If the upload was deleted meanwhile, it changes nothing and the import ends, so versions from older uploads stay. What was deleted never shows again, however long the rest takes.
 
-**The words in the keyword index.** By default FTS5 only marks deleted words, and they stay readable in its tables until a later merge. The migration turns on its [`secure-delete`](https://sqlite.org/fts5.html#the_secure_delete_configuration_option) setting, which removes them at once. It also applies when a newer version replaces a conversation.
+**The words in the keyword index.** By default FTS5 only marks deleted words, and they stay readable in its tables until a later merge. The migration turns on its [`secure-delete`](https://sqlite.org/fts5.html#the_secure_delete_configuration_option) setting, which removes them at once. It also applies when a newer version replaces a conversation. It does not clean up what was deleted before migration 0007, which matters only for a database that ran an unreleased version of v0.5.
 
 **Failures.** Every step can be repeated. After a failure the consumer waits five minutes and goes on with fewer items at a time. `GET /api/admin/deletions` shows what is left and the last problem. If the request itself fails, or nothing moves any more, send it again.
 
@@ -35,7 +35,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 - Vectorize removes vectors some seconds after it is told to, and other locations can see deleted KV values for a minute or more.
 - Request logs keep the path, which contains the ID, for 7 days.
 - The status of another upload can list the ID of a conversation it skipped.
-- A large upload that was started and never completed. R2 removes it after 7 days by default.
+- A large upload that was started and never completed. R2 removes its parts after 7 days by default. One that is still being sent when its upload or everything is deleted has to be started again.
 - An export without conversation IDs: MindSpring derives the ID from the content, so the conversation comes back when it has changed. Its record from before v0.5 has a made-up ID and stays, until its upload or everything is deleted.
 - Copies outside MindSpring, such as the export on your computer.
 

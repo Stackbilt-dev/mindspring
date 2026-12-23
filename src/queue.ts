@@ -114,14 +114,20 @@ async function importUpload(message: IngestionMessage, uploadId: string, r2Key: 
   if (!progress) throw new Error(`No progress record for upload ${uploadId}`)
 
   let progressAt = Date.now()
-  const { done, checkpoint, foundConversation } = await importFile({ r2Key, uploadId, fileName: progress.fileName }, env, {
+  const result = await importFile({ r2Key, uploadId, fileName: progress.fileName }, env, {
     resume: message.resume,
     onBatch: async (position, counts) => {
       if (Date.now() - progressAt < PROGRESS_INTERVAL_MS) return
       progressAt = Date.now()
       await showProgress({ position, ...counts })
     },
+  }).catch(async (err) => {
+    // Deleted meanwhile, so there is nothing to report or to try again.
+    if (await isDeletedUpload(uploadId, r2Key, env)) return null
+    throw err
   })
+  if (!result) return
+  const { done, checkpoint, foundConversation } = result
   // Only for display, so a failure to store it does not stop the import.
   async function showProgress({ position, indexed, skipped }: ImportCheckpoint): Promise<void> {
     await logFailure('progress', () =>

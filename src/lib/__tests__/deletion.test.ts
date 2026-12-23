@@ -111,6 +111,27 @@ describe('deleting one conversation', () => {
     await expectClean(app)
   })
 
+  it('does not crowd out the other results while its text is being deleted', async () => {
+    const app = deployment()
+    await app.upload(Array.from({ length: 150 }, (_, n) => secret(`c${n}`, 'zebra')))
+    await app.upload([chat('kept', [['Is the zebra still there, behind the zebra door, or is it somewhere else?', 'Yes.']])])
+    await remove(app, '/api/uploads/u1')
+    for (const q of ['zebra', 'behind the zebra door']) {
+      const { results } = (await app.call(`/api/search?q=${encodeURIComponent(q)}&limit=5`)).body
+      expect(results.map((r: { id: string }) => r.id), q).toEqual(['kept'])
+    }
+  })
+
+  it('does not crowd out similar conversations either', async () => {
+    const app = deployment()
+    await app.upload(Array.from({ length: 30 }, (_, n) => secret(`c${n}`, 'zebra')))
+    await app.upload([secret('kept', 'zebra'), secret('also-kept', 'zebra stripes')])
+    await remove(app, '/api/uploads/u1')
+    const { status, body } = await app.call('/api/conversations/kept/similar?limit=5')
+    expect(status).toBe(200)
+    expect(body.results.map((r: { id: string }) => r.id)).toEqual(['also-kept'])
+  })
+
   it('stays deleted when any export contains it again, and the import says so', async () => {
     const app = deployment()
     await app.upload([secret('a', 'zebra'), secret('b', 'otter')])
@@ -241,6 +262,35 @@ describe('deleting an upload', () => {
     expect((await remove(app, '/api/uploads/u1')).status).toBe(409)
     await app.deliver()
     expect((await remove(app, '/api/uploads/u1')).status).toBe(202)
+  })
+
+  it('takes nothing from an older upload when it is deleted while it is imported', async () => {
+    const list = (day: number) => Array.from({ length: 300 }, (_, n) => secret(`c${n}`, 'zebra', day))
+    for (const [at, hidden] of [[1, 0], [2, 100], [3, 200]]) {
+      const app = deployment()
+      await app.upload(list(1))
+      const { uploadId, key } = app.store(list(5))
+      const { batch } = app.env.DB!
+      let writes = 0
+      let reply
+      app.env.DB!.batch = (async (statements: D1PreparedStatement[]) => {
+        // Each 100 conversations take two: one to store them and one to mark them ready.
+        if (++writes === 2 * at - 1) {
+          app.env.DB!.batch = batch
+          reply = await remove(app, `/api/uploads/${uploadId}`)
+        }
+        return batch.call(app.env.DB!, statements)
+      }) as typeof batch
+      app.sent.push({ uploadId, r2Key: key })
+      const { deliveries, messages } = await app.deliver()
+      expect(deliveries).toBe(messages) // Not a failure to try again
+      expect(reply).toMatchObject({ status: 202, body: { conversations: hidden } })
+      expect(ids(app)).toHaveLength(300 - hidden)
+      expect(app.all('SELECT DISTINCT upload_id FROM conversations')).toEqual([{ upload_id: 'u1' }])
+      expect(app.all('SELECT * FROM deleted_conversations')).toHaveLength(hidden)
+      expect(app.sent).toEqual([])
+      await expectClean(app)
+    }
   })
 
   it('says which notebooks keep a copy, and leaves that alone', async () => {
@@ -388,7 +438,9 @@ describe('deleting everything', () => {
     notebookWith(app, 'uploads/u1/conversations.json')
     await reindex(app)
     oldRecord(app, 'made-up', 'u1')
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 60_000 })
     await remove(app, '/api/uploads/u1')
+    vi.useRealTimers()
     await removeEverything(app)
     await app.deliver()
     expect(app.files).toEqual({})
@@ -431,6 +483,25 @@ describe('deleting everything', () => {
     expect(app.kv.has('upload:new')).toBe(true)
     expect(ids(app)).toEqual(['late'])
     expect(JSON.parse(app.kv.get(`upload:${uploadId}`)!)).toMatchObject({ status: 'completed' })
+    await expectClean(app)
+  })
+
+  it('ends with an empty list of deleted conversations, also when an upload was just being deleted', async () => {
+    const app = await filled()
+    await reindex(app)
+    oldRecord(app, 'made-up', 'u1')
+    await remove(app, '/api/uploads/u1')
+    const { get } = app.env.KV
+    app.env.KV.get = (async (key: string) => {
+      const value = await get(key)
+      if (key === 'conv:made-up') {
+        app.env.KV.get = get
+        await removeEverything(app)
+      }
+      return value
+    }) as typeof get
+    await app.deliver()
+    expect(app.all('SELECT * FROM deleted_conversations')).toEqual([])
     await expectClean(app)
   })
 
@@ -543,10 +614,13 @@ describe('when something fails, or happens at the same time', () => {
         const originals = { prepare: db.prepare, batch: db.batch }
         const { upsert } = app.index
         let requested = false
+        let hidden = 0
         const request = async () => {
           if (requested || ++calls !== at) return
           requested = true
-          expect((await run(app)).status).toBe(202)
+          const { status, body } = (await run(app)) as { status: number; body: { conversations: number } }
+          expect(status).toBe(202)
+          hidden = body.conversations
         }
         db.batch = (async (statements: D1PreparedStatement[]) => {
           await request()
@@ -577,8 +651,8 @@ describe('when something fails, or happens at the same time', () => {
           break
         }
         expect(ids(app), `${name}, call ${at}`).toEqual(rest)
-        // Those of an upload stay deleted, also the one that was only just being stored.
-        const remembered = { 'one conversation': 1, 'an upload': 3, everything: 0 }[name]
+        // Exactly those that the reply counted stay deleted.
+        const remembered = { 'one conversation': 1, 'an upload': hidden, everything: 0 }[name]
         expect(app.all('SELECT * FROM deleted_conversations'), `${name}, call ${at}`).toHaveLength(remembered!)
         expect(JSON.stringify(app.state()), `${name}, call ${at}`).not.toContain('zebra')
         await expectClean(app)
