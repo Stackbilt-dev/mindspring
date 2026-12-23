@@ -100,7 +100,7 @@ All observable events should write a `TelemetryEnvelope` to KV via `logEvent()` 
 2. Export a `Hono` instance with your route handlers.
 3. Mount it in `src/index.ts` with the appropriate auth and rate limit middleware.
 4. Add the endpoint to the root `/` endpoint listing.
-5. Document it in `openapi.yaml` and `README.md`.
+5. Document it in `openapi.yaml` and `docs/API.md`.
 
 ## Adding a New Library Module
 

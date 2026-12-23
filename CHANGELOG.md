@@ -6,9 +6,9 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Upgrade steps
 
-- Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
+- Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Notebooks" in docs/UPGRADING.md. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 - Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
-- After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Upgrading conversations to v0.5" in the README.
+- After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Conversations" in docs/UPGRADING.md.
 
 ### Breaking
 
@@ -55,6 +55,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- The README is about searching your conversations. The API is in docs/API.md, the upgrade steps in docs/UPGRADING.md, and notebooks, which are now marked as experimental, in docs/NOTEBOOKS.md.
 - `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace and the D1 database of the Worker that is deployed.
 - The variables `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` and `BATCH_SIZE` are gone. The code did not read them.
 - Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.

@@ -34,5 +34,4 @@ copilot-instructions.md
 # cc-taskrunner worktree protection
 C:*
 
-# Internal planning documents — PRD.md is already tracked but future changes should be assessed
-# before committing. Consider docs/design-rationale.md for public-facing design context.
+# Internal planning documents do not belong here. The first plan is in docs/archive/PRD.md.

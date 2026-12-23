@@ -1,6 +1,6 @@
 # MindSpring Agent API Guide
 
-This guide is for AI agents and automation clients that need deterministic access to the MindSpring backend.
+This guide is for AI agents and automation clients that use [notebooks](NOTEBOOKS.md), which are experimental. To search conversations, see [API.md](API.md).
 
 ## Base Configuration
 
@@ -96,7 +96,7 @@ curl -sS -X POST "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/noteb
   -d '{"query":"What are recurring ingestion themes?","limit":10,"threshold":0.0}'
 ```
 
-An empty result with a `note` means the content is stored but not searchable yet. Without a `note`, nothing matched in the content that is searchable. After an upgrade from before v0.5, older chunks can be missing from results without a `note` until the README's notebook upgrade steps are finished. A 502 with a `code` means the search did not run. `limit` is at most 50.
+An empty result with a `note` means the content is stored but not searchable yet. Without a `note`, nothing matched in the content that is searchable. After an upgrade from before v0.5, older chunks can be missing from results without a `note` until the notebook steps in [UPGRADING.md](UPGRADING.md) are finished. A 502 with a `code` means the search did not run. `limit` is at most 50.
 
 ### 6) Notebook-scoped chat
 

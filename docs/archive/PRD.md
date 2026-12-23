@@ -1,6 +1,6 @@
 # MindSpring Cloud — Product Requirements Document
 
-> **Note:** This PRD was written during initial planning and references Qdrant Cloud as the vector store. During implementation, the project pivoted to **Cloudflare Vectorize** to keep the entire stack Cloudflare-native. Full conversation text is stored in KV (`conv:{id}`) due to Vectorize's 10KB metadata limit. All other architectural decisions remain as described. See `README.md` for the current architecture.
+> **Note:** This PRD was written during initial planning and references Qdrant Cloud as the vector store. During implementation, the project pivoted to **Cloudflare Vectorize** to keep the entire stack Cloudflare-native. Full conversation text is stored in KV (`conv:{id}`) due to Vectorize's 10KB metadata limit. All other architectural decisions remain as described. See `ARCHITECTURE.md` for the current architecture.
 
 ## 1. Overview
 

@@ -1,0 +1,115 @@
+# API
+
+Every endpoint needs an API key, in `Authorization: Bearer <key>` or `X-API-Key: <key>`. The full specification is in [`openapi.yaml`](../openapi.yaml). Notebook endpoints are in [NOTEBOOKS.md](NOTEBOOKS.md).
+
+## Search & Chat
+
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `GET` | `/api/search?q=<query>` | `read` | Search conversations by meaning and by keyword. Params: `q` (required), `limit` (max 50), `threshold` (0-1, for matches by meaning only). Each result has the `position` of the message and a `url` that opens it; `score` is null when only keywords matched. Keyword search covers messages, not titles. It needs about a third of the query in one message, where rare and misspelled words count more than common ones, and uses the first 64 different words of a query, without the most common ones when there are very many matches to go through. `incomplete: true` means a few long conversations filled the 100 closest matches, so others may be missing. Returns 502 with `error` and `code` when search cannot run. |
+| `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
+| `GET` | `/api/conversations` | `read` | Browse all conversations, newest first. Params: `limit` (max 100), `cursor`. `next_cursor` is null on the last page. |
+| `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID, with its `messages`. |
+| `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). A conversation of about 100 exchanges or more can find only itself; the result is then short, with `incomplete: true`. |
+
+## Upload & Ingestion
+
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `POST` | `/api/uploads/simple` | `ingest` | Direct upload for files under 5MB. Send file as body with `X-File-Name` header. |
+| `POST` | `/api/uploads` | `ingest` | Initiate multipart upload for large files. Body: `{"fileName": "...", "fileSize": N}`. |
+| `POST` | `/api/uploads/:id/part` | `ingest` | Upload a part. Query: `partNumber`, `multipartUploadId`. |
+| `POST` | `/api/uploads/:id/complete` | `ingest` | Finalize upload and start ingestion. Body: `{"multipartUploadId": "...", "parts": [...]}`. |
+| `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. |
+| `DELETE` | `/api/uploads/:id` | `admin` | Delete the file and the conversations last imported from it. See "Deleting". |
+
+## Admin
+
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `POST` | `/api/auth/keys` | `admin` | Create a new API key. Body: `{"name": "...", "scope": "read\|ingest\|admin"}`. |
+| `GET` | `/api/auth/keys` | `admin` | List all API keys (metadata only). |
+| `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke an API key by name. KV can take a minute or more to apply this everywhere. |
+| `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
+| `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
+| `POST` | `/api/admin/notebook-vectors/rewrite` | `admin` | Make older notebook chunks searchable. See [UPGRADING.md](UPGRADING.md). |
+| `POST` | `/api/admin/reindex` | `admin` | Import every stored upload again, or continue doing so. See [UPGRADING.md](UPGRADING.md). |
+| `GET` | `/api/admin/reindex` | `admin` | Progress, and the files that failed or were imported in part. |
+| `POST` | `/api/admin/reindex/cleanup` | `admin` | Delete the conversation vectors from before v0.5. See [UPGRADING.md](UPGRADING.md). |
+| `POST` | `/api/admin/delete-everything` | `admin` | Delete every conversation and upload. Body: `{"confirm": "delete everything"}`. |
+| `GET` | `/api/admin/deletions` | `admin` | What is left to delete, and the last problem. |
+
+## System
+
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `GET` | `/api/stats` | `read` | Number of conversations and messages, and the conversation index statistics. |
+| `GET` | `/api/health` | `read` | Service health check (D1, both Vectorize indexes, Workers AI). |
+| `GET` | `/api/reindex` | `read` | Progress of importing the stored uploads again. |
+| `GET` | `/` | public | Service info and endpoint listing (or frontend UI if assets are deployed). |
+
+## Deleting
+
+Deleting needs an `admin` key and cannot be undone. The conversations are hidden as soon as the reply arrives, and the rest is deleted in the background. `GET /api/admin/deletions` says `"finished": true` when nothing is left. If a request fails, send it again.
+
+- **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text.
+- **One upload:** the file goes, and every conversation last imported from it, even if another upload contains it too.
+- **Everything:** notebooks and the files they use stay.
+
+A deleted conversation stays deleted when you upload an export that contains it. To make that possible, MindSpring keeps part of a hash of its ID. Only "delete everything" clears that list.
+
+```bash
+curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+Some copies are out of reach: D1's own history (7 days on the free plan, 30 on the paid one), text in notebooks, and your own copies of the export. See the [full list](design/deletion.md#what-deleting-does-not-reach).
+
+## Keys and scopes
+
+API keys have one of three scopes, with hierarchical access:
+
+| Scope | Access |
+|-------|--------|
+| `read` | Search, chat, browse conversations and notebooks, stats, health |
+| `ingest` | Everything in `read` + upload files, create and change notebooks, add sources, create artifacts |
+| `admin` | Everything in `ingest` + delete conversations, uploads and notebooks, manage keys, telemetry, maintenance |
+
+**One deployment is one trust boundary.** A key is not tied to a workspace: any `read` key can read every conversation and every workspace in the deployment. A workspace ID only groups notebooks. To keep people's data apart, give each their own deployment.
+
+The first admin key is the `ADMIN_KEY` secret of the Worker. `npm run setup` generates it, and `npx wrangler secret put ADMIN_KEY` replaces it. It needs at least 32 characters, or it is ignored. Use it to create keys with a lower scope, one for each client:
+
+```bash
+curl -X POST "$MINDSPRING_URL/api/auth/keys" \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "my-laptop", "scope": "read"}'
+```
+
+These are stored in KV and can be listed and revoked through `/api/auth/keys`. `ADMIN_KEY` is not in that list.
+
+## Rate limits
+
+KV-backed sliding window rate limiting protects all endpoints:
+
+| Endpoint Group | Limit |
+|---------------|-------|
+| Search / Browse / Conversations | 60 requests/minute per key |
+| Chat (RAG) | 20 requests/minute per key |
+| Upload status polling | 60 requests/minute per key |
+| Upload mutations | 20 requests/minute per key |
+
+Rate limit headers are included in every response:
+- `X-RateLimit-Limit` — max requests per window
+- `X-RateLimit-Remaining` — requests remaining
+- `X-RateLimit-Reset` — unix timestamp when the window resets
+
+## Request log
+
+Every API request and ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
+
+- Request ID, timestamp, HTTP method/path/status
+- Duration in milliseconds
+- Auth key identity (name, not the raw key)
+- Ingestion progress (started, batch_complete, completed, failed)
+- Error details with stack traces
+
+Query telemetry via `GET /api/telemetry` (admin scope required).

@@ -49,9 +49,8 @@
 
 ## Deletion Model
 
-- Notebook delete is soft-delete (`deleted_at`) in D1
-- Sources under notebook are soft-deleted together
-- This avoids irreversible data loss and enables async cleanup workflows
+- Conversations and uploads are deleted for good: hidden in one D1 transaction, then removed from every store by the queue consumer. See `docs/design/deletion.md`
+- Deleting a notebook only hides it and its sources (`deleted_at` in D1)
 
 ## Design Constraints
 
