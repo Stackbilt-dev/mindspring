@@ -3,7 +3,8 @@
 # "npm run setup" creates everything this file names, and deploys. See README.md.
 #
 # There are no resource IDs here on purpose. Without them, Wrangler keeps using the
-# KV namespace and the database of the Worker that is deployed. Do not commit yours.
+# KV namespace of the Worker that is deployed, and its database if that has the name
+# below. Do not commit yours.
 
 name = "mindspring"
 main = "src/index.ts"

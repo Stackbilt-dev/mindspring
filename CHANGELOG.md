@@ -56,7 +56,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
-- `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace and the D1 database of the Worker that is deployed.
+- `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace of the Worker that is deployed, and its D1 database if that has the name in `wrangler.toml`. If you changed this file, read [Updating](README.md#updating) first.
 - The variables `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` and `BATCH_SIZE` are gone. The code did not read them.
 - Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.
 - **Breaking:** in conversation search, "similar" and chat sources, `score` is `null` when only keywords matched. Results are not sorted by `score`. Clients that calculate with it must handle `null`.
