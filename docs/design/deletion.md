@@ -33,7 +33,8 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 - D1 keeps its history: Time Travel can restore the database to any minute of the last 7 days on the free plan and 30 days on the paid one.
 - Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it.
 - Vectorize removes vectors some seconds after it is told to, and other locations can see deleted KV values for a minute or more.
-- Request logs keep the path, which contains the ID, for 7 days.
+- Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads, or everything, removes them.
+- Request logs keep the path, which contains the ID, for 7 days. Cloudflare's own logs of requests were on by default before v0.5, and are kept for up to 7 days.
 - The status of another upload can list the ID of a conversation it skipped.
 - A large upload that was started and never completed. R2 removes its parts after 7 days by default. One that is still being sent when its upload or everything is deleted has to be started again.
 - An export without conversation IDs: MindSpring derives the ID from the content, so the conversation comes back when it has changed. Its record from before v0.5 has a made-up ID and stays, until its upload or everything is deleted.

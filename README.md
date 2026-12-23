@@ -22,8 +22,8 @@ MindSpring takes your ChatGPT and Claude exports and makes them one searchable h
 You need:
 
 - [Node.js](https://nodejs.org/) 22.19 or later, and Git
-- A [Cloudflare account](https://dash.cloudflare.com/sign-up) with the [Workers Paid plan](https://developers.cloudflare.com/workers/platform/pricing/), and an [R2 subscription](https://developers.cloudflare.com/r2/get-started/) for file storage, which you add in the Cloudflare dashboard. See [what it costs](#limits).
-- Your export. **Ask for it now**, because it can take a while: OpenAI says up to 7 days. Go to the settings of [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You get a link that works for 24 hours, and Claude's may work only once.
+- A [Cloudflare account](https://dash.cloudflare.com/sign-up) with the [Workers Paid plan](https://developers.cloudflare.com/workers/platform/pricing/), and an [R2 subscription](https://developers.cloudflare.com/r2/get-started/) for file storage: a checkout in the Cloudflare dashboard, with free monthly usage included. See [what it costs](#limits).
+- Your export. **Ask for it now**, because it can take a while: OpenAI says up to 7 days. Go to the settings of [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You get a link that works for 24 hours, and Claude's may work only once. ChatGPT Business and Enterprise have no export for yourself.
 
 **1. Install.** Run this in a terminal. `wrangler login` opens your browser to connect your account, and `npm run setup` creates everything in it and deploys:
 
@@ -82,19 +82,20 @@ The reasons are in [conversation-storage.md](docs/design/conversation-storage.md
 
 ## Privacy
 
-- **Where your conversations are:** in the R2 bucket, D1 database, Vectorize index and KV namespace that setup creates in your Cloudflare account. The Worker's code calls no service outside Cloudflare, and sends nothing to the makers of MindSpring.
+- **Where your conversations are:** in your own Cloudflare account. R2 keeps the files you upload, D1 (a database) the messages, and Vectorize the search index. KV has keys, logs and progress, and conversations from before v0.5. The Worker's code calls no service outside Cloudflare, and sends nothing to the makers of MindSpring.
 - **What Cloudflare processes:** all of it. Text goes to Workers AI to make embeddings, and for chat. See [what Cloudflare says about that data](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
 - **Who can read it:** anyone with a key, and anyone with access to your Cloudflare account. The address itself is public. One deployment is for one person: every `read` key can read everything.
 - **In your browser:** the web page keeps your key in the browser's local storage, and loads its fonts from Google, which sees your IP address and the address of your deployment.
-- **Request log:** the time, path, status and key name of each request are kept for 7 days. A path can hold the ID of a conversation, but not what you searched for.
-- **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
+- **Logs:** MindSpring keeps the time, path, status and key name of each request for 7 days. A path can hold the ID of a conversation, but not what you searched for. Cloudflare's [own log](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) would hold that, so `wrangler.toml` limits it to error messages, for up to 7 days.
+- **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). Deleting one conversation leaves the export files you uploaded, which still contain it: delete those uploads too, or everything. Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Limits
 
-- **Cost:** the Workers Paid plan is at least [$5 a month](https://developers.cloudflare.com/workers/platform/pricing/), and use beyond what it includes costs extra. By [Cloudflare's prices](https://developers.cloudflare.com/workers-ai/platform/pricing/), making a million tokens of conversations searchable costs $0.0017 in Workers AI, and the first 10,000 neurons a day are included: enough for about 60 million such tokens. Chat uses more. The free plan has not been tested. Its limits include 10 ms of CPU time per request, 1,000 KV writes a day (MindSpring writes to KV on every API request) and 100,000 D1 rows written a day.
-- **What is imported:** the messages on the branch of the conversation you kept. That includes the **text of documents you attached in Claude**, and code, tool output and quoted web pages in ChatGPT. Hidden messages, model reasoning and Claude's tool calls are left out, and the upload page says how many. Images and other files are only named, as `[Image]` or `[Attachment: name]`.
+- **Cost:** the Workers Paid plan is at least [$5 a month](https://developers.cloudflare.com/workers/platform/pricing/), and use beyond what it includes costs extra. The AI models have [their own prices](https://developers.cloudflare.com/workers-ai/platform/pricing/): making a million tokens of conversations searchable costs $0.0017, and about 60 million a day are within the free daily allowance. Chat uses the same allowance, faster.
+- **Free plan:** not tested. Its limits include 10 ms of CPU time per request, 1,000 KV writes a day (MindSpring writes to KV on every API request) and 100,000 D1 rows written a day.
+- **What is imported:** the messages on the branch of the conversation you kept. That includes the **text of documents you attached in Claude**, and code, tool output and quoted web pages in ChatGPT. Other branches, hidden messages, model reasoning and Claude's tool calls cannot be searched, but stay in the uploaded file. The upload page says how many there were: keep it open until the import is done if you want to know. Images, audio and other files are only named, as `[Image]` or `[Attachment: name]`.
 - **Formats:** ChatGPT and Claude exports. Exports from other AI apps are not supported.
 - **Search:** keywords are looked up in messages, not in titles. Meaning is compared with the 100 closest passages, and `incomplete: true` says when others may be missing.
 - **Deleting has no undo,** and there are no buttons for it on the web page yet.

@@ -116,6 +116,11 @@ describe('npm run setup', () => {
     expect(config).not.toMatch(/[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-/)
   })
 
+  it('keeps what people search for out of the logs of Cloudflare, which are on by default', () => {
+    expect(config).toMatch(/^\[observability\]\nredact_query_string = true$/m)
+    expect(config).toMatch(/^\[observability\.logs\]\nenabled = true.*\ninvocation_logs = false$/m)
+  })
+
   it('changes nothing but the code the second time, and keeps the admin key', () => {
     const { state, install } = account()
     install()
