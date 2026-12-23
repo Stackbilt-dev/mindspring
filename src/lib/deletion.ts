@@ -85,6 +85,9 @@ export async function deleteEverything(env: Env): Promise<{ conversations: numbe
   return { conversations, kept: await store(env).kept() }
 }
 
+/** Let one conversation, or all with null, be imported again. Returns how many, or null while an upload is being deleted. */
+export const forgetDeleted = async (id: string | null, env: Env) => store(env).forget(id === null ? null : await conversationKey(id))
+
 export const deletionStatus = (env: Env) => store(env).status()
 
 /** Whether this file was deleted, or is only still there for a notebook, so that it must not be imported. */

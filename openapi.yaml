@@ -992,7 +992,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [finished, conversations_left, old_records_left, jobs, problem, updated_at]
+                required: [finished, conversations_left, old_records_left, deleted_conversations, jobs, problem, updated_at]
                 properties:
                   finished:
                     type: boolean
@@ -1002,6 +1002,9 @@ paths:
                   old_records_left:
                     type: integer
                     description: Conversations whose record from before v0.5 still has to be deleted
+                  deleted_conversations:
+                    type: integer
+                    description: Deleted conversations that no import brings back
                   jobs:
                     type: array
                     items:
@@ -1025,6 +1028,52 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: The key does not have admin scope
+
+  /api/admin/deletions/forget:
+    post:
+      summary: Let deleted conversations be imported again
+      description: Restores nothing by itself. The next import of a file that contains them does.
+      operationId: forgetDeletedConversations
+      tags: [admin]
+      x-auth-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Either `id` or `all`
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: ID of one conversation
+                all:
+                  type: boolean
+                  enum: [true]
+                  description: Every deleted conversation
+      responses:
+        '200':
+          description: They can be imported again
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [forgotten, note]
+                properties:
+                  forgotten:
+                    type: integer
+                  note:
+                    type: string
+        '400':
+          description: Neither or both of `id` and `all`
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+        '404':
+          description: This conversation was not deleted
+        '409':
+          description: An upload is still being deleted
 
   /api/telemetry:
     get:

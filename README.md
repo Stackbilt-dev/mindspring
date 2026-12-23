@@ -87,7 +87,7 @@ The reasons are in [conversation-storage.md](docs/design/conversation-storage.md
 - **Who can read it:** anyone with a key, and anyone with access to your Cloudflare account. The address itself is public. One deployment is for one person: every `read` key can read everything.
 - **In your browser:** the web page keeps your key in the browser's local storage, and loads its fonts from Google, which sees your IP address and the address of your deployment.
 - **Logs:** MindSpring keeps the time, path, status and key name of each request, and the errors of imports, for 7 days. A path can hold the ID of a conversation, but not what you searched for. Cloudflare's [own log](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) would hold that, so `wrangler.toml` limits it to error messages, for up to 7 days. An error message can quote a few words of your text.
-- **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). **Read the rules there first.** Deleting an upload also deletes every conversation last imported from it. If you uploaded one export, that is all of them, and uploading it again does not bring them back. Deleting one conversation leaves the export files you uploaded, and they still contain it. Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
+- **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). **Read the rules there first.** Deleting an upload also deletes every conversation last imported from it. If you uploaded one export, that is all of them, and uploading it again does not bring them back unless you [allow it first](docs/API.md#deleting). Deleting one conversation leaves the export files you uploaded, and they still contain it. Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -98,7 +98,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **What is imported:** the messages on the branch of the conversation you kept. That includes the **text of documents you attached in Claude**, and code, tool output and quoted web pages in ChatGPT. Other branches, hidden messages, model reasoning and Claude's tool calls cannot be searched, but stay in the uploaded file. The upload page says how many there were: keep it open until the import is done if you want to know. Images, audio and other files are only named, as `[Image]` or `[Attachment: name]`.
 - **Formats:** ChatGPT and Claude exports. Exports from other AI apps are not supported.
 - **Search:** keywords are looked up in messages, not in titles. Meaning is compared with the 100 closest passages, and `incomplete: true` says when others may be missing.
-- **Deleting has no undo,** and there are no buttons for it on the web page yet.
+- **Deleting has no undo.** Only an export you still have can bring a conversation back. There are no buttons for deleting on the web page yet.
 - **Notebooks** (`/api/v2`) are [experimental](docs/NOTEBOOKS.md).
 
 ## Development

@@ -70,6 +70,22 @@ export class DeletionStore {
     return count.results[0].n
   }
 
+  /**
+   * Take conversations off the list of deleted ones, or all with null, so that they can be
+   * imported again. Does nothing and returns null while an upload is being deleted, because
+   * that adds to the list until it is done.
+   */
+  async forget(key: string | null): Promise<number | null> {
+    const chosen = `(?1 IS NULL OR key = ?1)`
+    const adding = `EXISTS (SELECT 1 FROM deletion_jobs WHERE phase <> 'finished' AND target <> '${EVERYTHING}')`
+    const [before] = await this.db.batch<{ busy: number; n: number }>([
+      this.db.prepare(`SELECT ${adding} AS busy, (SELECT COUNT(*) FROM deleted_conversations WHERE ${chosen}) AS n`).bind(key),
+      this.db.prepare(`DELETE FROM deleted_conversations WHERE ${chosen} AND NOT ${adding}`).bind(key),
+    ])
+    const { busy, n } = before.results[0]
+    return busy ? null : n
+  }
+
   /** Whether this upload was deleted, and when everything was, or null. */
   async removed(uploadId: string): Promise<{ upload: boolean; everything: number | null }> {
     const row = await this.db
@@ -216,10 +232,11 @@ export class DeletionStore {
     const row = await this.db
       .prepare(
         `SELECT problem, updated_at, (
-           SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left, (SELECT COUNT(*) FROM old_records_to_delete) AS old_records_left
+           SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left, (SELECT COUNT(*) FROM old_records_to_delete) AS old_records_left,
+           (SELECT COUNT(*) FROM deleted_conversations) AS deleted_conversations
          FROM deletion_state`
       )
-      .first<{ problem: string | null; updated_at: string | null; conversations_left: number; old_records_left: number }>()
+      .first<{ problem: string | null; updated_at: string | null; conversations_left: number; old_records_left: number; deleted_conversations: number }>()
     const { results: jobs } = await this.db
       .prepare(`SELECT target, phase FROM deletion_jobs WHERE phase <> 'finished' ORDER BY requested_at LIMIT 50`)
       .all<{ target: string; phase: DeletionPhase }>()

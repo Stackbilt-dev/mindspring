@@ -1,5 +1,5 @@
 import { Hono, type HonoRequest } from 'hono'
-import { deleteEverything, deletionStatus } from '../lib/deletion'
+import { deleteEverything, deletionStatus, forgetDeleted } from '../lib/deletion'
 import { readOldRecords } from '../lib/old-records'
 import { reindexStatus, reindexStore, startReindex } from '../lib/reindex'
 import type { Env } from '../lib/types'
@@ -82,6 +82,25 @@ admin.post('/delete-everything', async (c) => {
 
 /** GET /api/admin/deletions — what is left to delete. */
 admin.get('/deletions', async (c) => c.json(await deletionStatus(c.env)))
+
+/**
+ * POST /api/admin/deletions/forget — let deleted conversations be imported again.
+ * This restores nothing by itself: the next import of a file that has them does.
+ */
+admin.post('/deletions/forget', async (c) => {
+  const body = await c.req.json<{ id?: unknown; all?: unknown } | null>().catch(() => null)
+  const id = typeof body?.id === 'string' && body.id ? body.id : null
+  if ((id !== null) === (body?.all === true) || (id === null && body?.id !== undefined)) {
+    return c.json({ error: 'Send {"id": "<conversation ID>"}, or {"all": true} for every deleted conversation.' }, 400)
+  }
+  const forgotten = await forgetDeleted(id, c.env)
+  if (forgotten === null) {
+    return c.json({ error: 'An upload is still being deleted. Wait until GET /api/admin/deletions says that it has finished.' }, 409)
+  }
+  if (id !== null && forgotten === 0) return c.json({ error: 'This conversation is not on the list of deleted ones.' }, 404)
+  const note = 'Upload an export that has them again. If the file is still stored, POST /api/admin/reindex imports it again.'
+  return c.json({ forgotten, note })
+})
 
 const CURSOR_ERROR = 'Send a JSON object. cursor must be a string.'
 
