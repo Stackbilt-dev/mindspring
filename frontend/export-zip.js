@@ -19,6 +19,16 @@
   };
   const long = (view, at) => Number(view.getBigUint64(at, true));
 
+  const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
+    for (let bit = 0; bit < 8; bit++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
+    return n;
+  });
+  /** The checksum that a .zip has of each file, over one more piece. Starts and ends inverted. */
+  const checksum = (crc, bytes) => {
+    for (let i = 0; i < bytes.length; i++) crc = CRC[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return crc;
+  };
+
   /** Where the list of files is, from the end of the .zip. */
   async function findDirectory(file) {
     // The end record is 22 bytes, and a comment of up to 65,535 bytes can follow it.
@@ -52,8 +62,16 @@
     return entry;
   }
 
-  /** The conversation files: `{ name, size, stream() }`, in the order of their names. */
+  /** The conversation files: `{ name, size, crc, stream() }`, in the order of their names. */
   async function openExport(file) {
+    try {
+      return await findConversations(file);
+    } catch (err) {
+      throw err?.name === 'RangeError' ? new Error(DAMAGED) : err; // What DataView throws for a wrong length
+    }
+  }
+
+  async function findConversations(file) {
     const directory = await findDirectory(file);
     const view = await read(file, directory.offset, directory.size);
     const found = [];
@@ -69,6 +87,7 @@
           path,
           encrypted: (view.getUint16(at + 8, true) & 1) === 1,
           method: view.getUint16(at + 10, true),
+          crc: view.getUint32(at + 16, true),
           packed: view.getUint32(at + 20, true),
           size: view.getUint32(at + 24, true),
           offset: view.getUint32(at + 42, true),
@@ -80,7 +99,7 @@
     return Promise.all(found.map((entry) => openEntry(file, entry)));
   }
 
-  async function openEntry(file, { name, encrypted, method, packed, size, offset }) {
+  async function openEntry(file, { name, encrypted, method, crc, packed, size, offset }) {
     if (encrypted) throw new Error('This .zip has a password. Unpack it and upload the .json files.');
     if (method !== 0 && method !== 8) throw new Error('This .zip is packed in a way that MindSpring cannot read. Unpack it and upload the .json files.');
     const header = await read(file, offset, 30);
@@ -88,7 +107,7 @@
     const start = offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
     if (start + packed > file.size) throw new Error(DAMAGED);
     const data = file.slice(start, start + packed);
-    return { name, size, stream: () => (method === 0 ? data.stream() : data.stream().pipeThrough(new DecompressionStream('deflate-raw'))) };
+    return { name, size, crc, stream: () => (method === 0 ? data.stream() : data.stream().pipeThrough(new DecompressionStream('deflate-raw'))) };
   }
 
   /** The content in Blobs of exactly `partSize`, and a last one with the rest. Holds one part in memory. */
@@ -96,12 +115,14 @@
     let chunks = [];
     let length = 0;
     let total = 0;
+    let crc = -1;
     const reader = source.stream().getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.length;
+        if (source.crc !== undefined) crc = checksum(crc, value);
         for (let rest = value; rest.length > 0; ) {
           const piece = rest.subarray(0, partSize - length);
           chunks.push(piece);
@@ -116,7 +137,7 @@
     } catch (err) {
       throw err?.name === 'TypeError' ? new Error(DAMAGED) : err; // What DecompressionStream throws
     }
-    if (total !== source.size) throw new Error(DAMAGED);
+    if (total !== source.size || (source.crc !== undefined && (~crc >>> 0) !== source.crc)) throw new Error(DAMAGED);
     if (length > 0) yield new Blob(chunks);
   }
 
