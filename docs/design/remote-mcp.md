@@ -1,6 +1,6 @@
 # v0.6: remote MCP server and one-click deploy
 
-Status: proposal. Nothing here is built. Documentation was read on 2026-12-22, and nothing was tried against a real account or client.
+Status: proposal. Nothing here is built, except that v0.5 already stores dates and sources in the index. Documentation was read on 2026-12-22, and nothing was tried against a real account or client.
 
 **Goal:** you add one address to Claude, ChatGPT or another client, and it can search your history.
 

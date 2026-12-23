@@ -13,7 +13,7 @@ export interface PreparedConversation extends ExtractedConversation {
 
 /**
  * What Vectorize can filter by. Each property needs a metadata index from before the
- * vector was stored (tools/setup.mjs), so a new one also needs a higher INDEX_VERSION and importing everything again.
+ * vector was stored (tools/setup.mjs), so a new one also means storing every vector again (docs/UPGRADING.md has a way).
  */
 export type ChunkMetadata = { source: ExtractedConversation['source']; create_time?: number }
 

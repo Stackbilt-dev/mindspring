@@ -9,7 +9,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 `npm run setup` creates the indexes and tables that the first two steps are about, and deploys. The rewrite of notebook content and the import of stored uploads are still up to you.
 
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Notebooks" in docs/UPGRADING.md. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
-- Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
+- Create the new conversation index **and its two metadata indexes**, then apply the database migrations, all before you deploy. The commands are in "Conversations" in docs/UPGRADING.md.
 - After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Conversations" in docs/UPGRADING.md.
 
 ### Breaking
