@@ -103,6 +103,10 @@ export function openChat(replies, hash = '', reindex = { status: 200, body: { ph
       byId('save-key-btn').listeners.click()
       await new Promise((resolve) => setImmediate(resolve))
     },
+    /** Presses a key in an element. */
+    press(key, tagName) {
+      onDocument.keydown({ key, target: { tagName }, preventDefault() {} })
+    },
     go: (page, data) => window._msNavigate(page, data),
     html: () => byId('app-main').innerHTML,
     results: () => byId('search-results').innerHTML,

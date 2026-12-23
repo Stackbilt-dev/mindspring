@@ -21,7 +21,7 @@
 
     const res = await fetch(url, { ...opts, headers });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
     return data;
   }
 
@@ -527,6 +527,7 @@
           </div>
           <div class="upload-zone-hint">.zip, conversations.json, conversations-000.json, …</div>
         </div>
+        ${uploading ? '<p class="hint">Keep this page open until all files are uploaded. The import goes on without it.</p>' : ''}
         ${progressHTML}
       </div>`;
   }
@@ -574,13 +575,15 @@
     const indeterminate = s.status === 'processing' && !s.totalConversations;
 
     const statusColor = s.status === 'completed' ? 'completed'
-      : s.status === 'failed' ? 'failed'
+      : s.status === 'failed' || s.status === 'unknown' ? 'failed'
       : s.status === 'uploading' ? 'processing' : 'processing';
 
     const statusText = s.status === 'waiting'
       ? 'Waiting for the files before it'
       : s.paused
       ? `Paused for ${s.paused} seconds, because of the limit on requests per minute`
+      : s.status === 'unknown'
+      ? `Progress unknown: ${s.errorMessage}`
       : s.status === 'uploading'
       ? `Uploading ${s.fileName}... ${uploadPct}%`
       : s.status === 'completed'
@@ -641,6 +644,7 @@
       await uploadAll(files);
     } finally {
       uploading = false;
+      refresh('upload');
     }
   }
 
@@ -722,7 +726,7 @@
     const parts = [];
     for await (const part of window.MindSpringExport.readParts(source, SIMPLE_MAX)) parts.push(part);
     const { uploadId } = await uploadApi(upload, '/api/uploads/simple', {
-      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': source.name },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': source.name.replace(/[^ -~]/g, '_') }, // A header takes no other characters
       body: new Blob(parts),
     });
     upload.uploadId = uploadId;
@@ -773,7 +777,12 @@
       if (data.status === 'failed') toast(`${upload.fileName}: import failed: ${data.errorMessage || 'Unknown error'}`, 'error');
       wait = importing.length > 1 ? 2000 : 5000;
     } catch (err) {
-      console.warn('Could not get the progress of an import, trying again', err);
+      // The key or the upload is gone, so asking again does not help
+      finished = [401, 403, 404].includes(err.status);
+      if (finished) {
+        Object.assign(upload, { status: 'unknown', errorMessage: err.message });
+        refresh('upload');
+      } else console.warn('Could not get the progress of an import, trying again', err);
     }
     importing.shift();
     if (!finished) importing.push(upload);
@@ -999,7 +1008,7 @@
 
     // Keyboard shortcut: / focuses search
     document.addEventListener('keydown', (e) => {
-      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
         e.preventDefault();
         navigate('search');
         setTimeout(() => document.getElementById('search-input')?.focus(), 50);

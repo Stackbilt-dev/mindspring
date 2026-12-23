@@ -50,7 +50,8 @@ src/
 frontend/
 ├── index.html     — App shell
 ├── styles.css     — Design system (CSS custom properties, no preprocessor)
-└── app.js         — Vanilla JS SPA (no build step, no framework)
+├── app.js         — Vanilla JS SPA (no build step, no framework)
+└── export-zip.js  — Finds the conversations in an export .zip
 ```
 
 - **`lib/`** contains pure logic and middleware that doesn't depend on route structure.
