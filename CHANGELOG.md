@@ -59,6 +59,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- The web page loads its fonts from your deployment. It used to load them from Google, which saw your IP address and the address of your deployment.
 - Cloudflare's own log keeps only error messages, for up to 7 days. They can quote a few words of your text. By default it also holds the address of every request, with what you searched for, and headers with IP addresses. To change this, edit `[observability]` in `wrangler.toml`.
 - The README is about searching your conversations. The API is in docs/API.md, the upgrade steps in docs/UPGRADING.md, and notebooks, which are now marked as experimental, in docs/NOTEBOOKS.md.
 - `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace of the Worker that is deployed, and its D1 database if that has the name in `wrangler.toml`. If you changed this file, read [UPGRADING.md](docs/UPGRADING.md) first.
