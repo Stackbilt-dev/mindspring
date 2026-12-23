@@ -88,16 +88,17 @@ These are stored in KV and can be listed and revoked through `/api/auth/keys`. `
 
 ## Rate limits
 
-KV-backed sliding window rate limiting protects all endpoints:
+KV-backed rate limits protect these endpoints. Each group has its own count, for each minute of the clock. KV can be up to a minute behind, so the limits are approximate:
 
 | Endpoint Group | Limit |
 |---------------|-------|
 | Search / Browse / Conversations | 60 requests/minute per key |
 | Chat (RAG) | 20 requests/minute per key |
 | Upload status polling | 60 requests/minute per key |
-| Upload mutations | 20 requests/minute per key |
+| Uploads | 20 requests/minute per key |
+| Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Rate limit headers are included in every response:
+Their responses have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets

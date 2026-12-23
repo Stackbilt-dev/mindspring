@@ -46,6 +46,8 @@
   const INCOMPLETE_HINT = '<p class="hint">Some matching conversations may be missing. Try a more specific search.</p>';
   /** The files of the last upload, each with its progress. */
   let uploads = [];
+  let uploading = false;
+  let importing = []; // Uploads whose progress is asked for, the next one first
   let chatHistory = [];
   let chatLoading = false;
 
@@ -574,6 +576,8 @@
 
     const statusText = s.status === 'waiting'
       ? 'Waiting for the files before it'
+      : s.paused
+      ? `Paused for ${s.paused} seconds, because of the limit on requests per minute`
       : s.status === 'uploading'
       ? `Uploading ${s.fileName}... ${uploadPct}%`
       : s.status === 'completed'
@@ -628,8 +632,16 @@
   async function handleUpload(files) {
     if (files.length === 0) return;
     if (!getApiKey()) { toast('Configure your API key in Settings first', 'error'); return; }
-    if (uploads.some((u) => u.status === 'waiting' || u.status === 'uploading')) { toast('Wait until the current upload has finished', 'error'); return; }
+    if (uploading) { toast('Wait until the current upload has finished', 'error'); return; }
+    uploading = true;
+    try {
+      await uploadAll(files);
+    } finally {
+      uploading = false;
+    }
+  }
 
+  async function uploadAll(files) {
     uploads = (await Promise.all(files.map(findUploads))).flat();
     render();
 
@@ -668,9 +680,10 @@
       totalConversations: null,
       uploadProgress: 0,
     });
-    if (/\.json$/i.test(file.name)) return [waiting(file, file.name)];
     const upload = waiting(file, file.name);
     try {
+      if (/^manifest.*\.json$/i.test(file.name)) throw new Error('This file only has links to your export. Open it, download each file it links to, and choose those');
+      if (/\.json$/i.test(file.name)) return [upload];
       if (!/\.zip$/i.test(file.name)) throw new Error('Not a .zip or .json file');
       const found = await window.MindSpringExport.openExport(file);
       if (found.length === 0) throw new Error('There is no conversations.json in this .zip. Is it a ChatGPT or Claude export?');
@@ -681,14 +694,22 @@
     }
   }
 
-  /** Calls the upload API, and throws the reason if it refuses. */
-  async function uploadApi(path, init) {
+  /** Calls the upload API, and throws the reason if it refuses. Waits when it takes no more requests for now. */
+  async function uploadApi(upload, path, init) {
     const res = await fetch(API_BASE + path, {
       ...init,
       method: 'POST',
       headers: { 'Authorization': `Bearer ${getApiKey()}`, ...init.headers },
     });
     const data = await res.json();
+    if (res.status === 429) {
+      upload.paused = Math.max(1, Number(data.retryAfter) || 60);
+      render();
+      await new Promise((resolve) => setTimeout(resolve, upload.paused * 1000));
+      upload.paused = 0;
+      render();
+      return uploadApi(upload, path, init);
+    }
     if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
     return data;
   }
@@ -697,7 +718,7 @@
     const { source } = upload;
     const parts = [];
     for await (const part of window.MindSpringExport.readParts(source, SIMPLE_MAX)) parts.push(part);
-    const { uploadId } = await uploadApi('/api/uploads/simple', {
+    const { uploadId } = await uploadApi(upload, '/api/uploads/simple', {
       headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': source.name },
       body: new Blob(parts),
     });
@@ -707,7 +728,7 @@
   async function uploadInParts(upload) {
     const { source } = upload;
     const json = { 'Content-Type': 'application/json' };
-    const { uploadId, multipartUploadId } = await uploadApi('/api/uploads', {
+    const { uploadId, multipartUploadId } = await uploadApi(upload, '/api/uploads', {
       headers: json,
       body: JSON.stringify({ fileName: source.name, fileSize: source.size }),
     });
@@ -717,6 +738,7 @@
     for await (const part of window.MindSpringExport.readParts(source, CHUNK_SIZE)) {
       const partNumber = uploadedParts.length + 1;
       const { etag } = await uploadApi(
+        upload,
         `/api/uploads/${uploadId}/part?partNumber=${partNumber}&multipartUploadId=${encodeURIComponent(multipartUploadId)}`,
         { body: part }
       );
@@ -725,30 +747,34 @@
       render();
     }
 
-    await uploadApi(`/api/uploads/${uploadId}/complete`, { headers: json, body: JSON.stringify({ multipartUploadId, parts: uploadedParts }) });
+    await uploadApi(upload, `/api/uploads/${uploadId}/complete`, { headers: json, body: JSON.stringify({ multipartUploadId, parts: uploadedParts }) });
   }
 
+  /** Asks for the progress of one file at a time, so that many files do not use up the limit on requests. */
   function pollIngestion(upload) {
-    const poll = async () => {
-      try {
-        const data = await api(`/api/uploads/${upload.uploadId}/status`);
-        // The name on the page also says which .zip it is from
-        Object.assign(upload, data, { fileName: upload.fileName });
-        render();
+    importing.push(upload);
+    if (importing.length === 1) setTimeout(pollNext, 3000);
+  }
 
-        if (data.status === 'processing' || data.status === 'uploading') {
-          setTimeout(poll, 5000);
-        } else if (data.status === 'completed') {
-          toast(indexedText(data), 'success');
-        } else if (data.status === 'failed') {
-          toast(`Ingestion failed: ${data.errorMessage || 'Unknown error'}`, 'error');
-        }
-      } catch {
-        setTimeout(poll, 10000);
-      }
-    };
-
-    setTimeout(poll, 3000);
+  async function pollNext() {
+    const upload = importing[0];
+    let wait = 10000;
+    let finished = false;
+    try {
+      const data = await api(`/api/uploads/${upload.uploadId}/status`);
+      // The name on the page also says which .zip it is from
+      Object.assign(upload, data, { fileName: upload.fileName });
+      render();
+      finished = data.status !== 'processing' && data.status !== 'uploading';
+      if (data.status === 'completed') toast(indexedText(data), 'success');
+      if (data.status === 'failed') toast(`Ingestion failed: ${data.errorMessage || 'Unknown error'}`, 'error');
+      wait = importing.length > 1 ? 2000 : 5000;
+    } catch (err) {
+      console.warn('Could not get the progress of an import, trying again', err);
+    }
+    importing.shift();
+    if (!finished) importing.push(upload);
+    if (importing.length > 0) setTimeout(pollNext, wait);
   }
 
   // ── Settings Page ───────────────────────────

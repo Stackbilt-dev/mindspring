@@ -38,7 +38,7 @@ Setup prints an **admin key** once. Store it in a password manager. Nobody can u
 
 **2. Get your export** from [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You ask for it in the settings, and get a .zip to download later. Claude's link works for 24 hours.
 
-**3. Upload it.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it. Images and attachments are not uploaded. If your export came as several .zip files, drop them all.
+**3. Upload it.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it. Images and attachments are not uploaded. If your export came as several .zip files, drop them all. If you only got a `manifest.json` from Claude, open it and download the files it links to.
 
 Upload a newer export whenever you like: what changed is updated, and the rest stays as it is.
 

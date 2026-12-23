@@ -71,9 +71,9 @@ app.use('/api/uploads/*', requireAuth('ingest'))
 app.use('/api/uploads', validateUpload())
 app.use('/api/uploads/*', validateUpload())
 // Status polling gets a generous limit; upload mutations are tighter
-app.use('/api/uploads/*/status', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
-app.use('/api/uploads', rateLimit({ maxRequests: 20, windowSeconds: 60 }))
-app.use('/api/uploads/*', rateLimit({ maxRequests: 20, windowSeconds: 60 }))
+const statusLimit = rateLimit({ group: 'upload-status', maxRequests: 60 })
+const uploadLimit = rateLimit({ group: 'upload', maxRequests: 20 })
+app.use('/api/uploads/*', (c, next) => (c.req.path.endsWith('/status') ? statusLimit : uploadLimit)(c, next))
 app.route('/api/uploads', upload)
 
 // --- Search: requires 'read' scope ---
@@ -81,15 +81,13 @@ app.use('/api/search', requireAuth('read'))
 app.use('/api/search/*', requireAuth('read'))
 app.use('/api/search', validateSearchParams())
 app.use('/api/search/*', validateSearchParams())
-app.use('/api/search', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
-app.use('/api/search/*', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
+app.use('/api/search/*', rateLimit({ group: 'search', maxRequests: 60 }))
 app.route('/api/search', search)
 
 // --- Chat (RAG): requires 'read' scope ---
 app.use('/api/chat', requireAuth('read'))
 app.use('/api/chat/*', requireAuth('read'))
-app.use('/api/chat', rateLimit({ maxRequests: 20, windowSeconds: 60 }))
-app.use('/api/chat/*', rateLimit({ maxRequests: 20, windowSeconds: 60 }))
+app.use('/api/chat/*', rateLimit({ group: 'chat', maxRequests: 20 }))
 app.route('/api/chat', chat)
 
 // --- Conversations: requires 'read' scope ---
@@ -97,13 +95,12 @@ app.use('/api/conversations', requireAuth('read'))
 app.use('/api/conversations/*', requireAuth('read'))
 app.use('/api/conversations', validateLimit())
 app.use('/api/conversations/*', validateLimit())
-app.use('/api/conversations', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
-app.use('/api/conversations/*', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
+app.use('/api/conversations/*', rateLimit({ group: 'conversations', maxRequests: 60 }))
 app.route('/api/conversations', conversations)
 
 // --- Notebook v2: workspace-scoped source intelligence ---
 app.use('/api/v2/workspaces/*', requireNotebookAuth())
-app.use('/api/v2/workspaces/*', rateLimit({ maxRequests: 30, windowSeconds: 60 }))
+app.use('/api/v2/workspaces/*', rateLimit({ group: 'notebooks', maxRequests: 30 }))
 app.route('/api/v2/workspaces/:workspaceId', workspacesV2)
 app.route('/api/v2/workspaces/:workspaceId/notebooks', notebooksV2)
 app.route('/api/v2/workspaces/:workspaceId/notebooks', notebooksV2Manage)
