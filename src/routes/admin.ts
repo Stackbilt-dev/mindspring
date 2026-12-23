@@ -1,4 +1,5 @@
 import { Hono, type HonoRequest } from 'hono'
+import { deleteEverything, deletionStatus } from '../lib/deletion'
 import { readOldRecords } from '../lib/old-records'
 import { reindexStatus, reindexStore, startReindex } from '../lib/reindex'
 import type { Env } from '../lib/types'
@@ -61,6 +62,26 @@ admin.post('/reindex/cleanup', async (c) => {
   if (ids.length > 0) await c.env.VECTORIZE.deleteByIds(ids)
   return c.json({ deleted: ids.length, kept: page.records.length - ids.length, next_cursor: page.cursor })
 })
+
+const CONFIRMATION = 'delete everything'
+
+/**
+ * POST /api/admin/delete-everything — delete every conversation and upload, and
+ * forget which ones were deleted before. Notebooks, the files they use and API
+ * keys stay.
+ */
+admin.post('/delete-everything', async (c) => {
+  const body = await c.req.json<{ confirm?: unknown } | null>().catch(() => null)
+  if (body?.confirm !== CONFIRMATION) {
+    return c.json({ error: `This cannot be undone. To go on, send {"confirm": "${CONFIRMATION}"}.` }, 400)
+  }
+  const { conversations, kept } = await deleteEverything(c.env)
+  const note = 'Notebooks and the files they use were kept. A notebook can contain text from your conversations.'
+  return c.json({ status: 'deleting', conversations, kept, note }, 202)
+})
+
+/** GET /api/admin/deletions — what is left to delete. */
+admin.get('/deletions', async (c) => c.json(await deletionStatus(c.env)))
 
 const CURSOR_ERROR = 'Send a JSON object. cursor must be a string.'
 

@@ -295,7 +295,8 @@ describe('limits of the platform', () => {
     await small.upload([chat('a', turns(1)), chat('b', turns(1)), chat('c', turns(1))])
     const large = deployment()
     await large.upload(`[${['a', 'b', 'c'].map(padded).join(',')}]`)
-    expect(large.db.calls.queries).toBe(2 * small.db.calls.queries)
+    // Both check once whether the upload was deleted.
+    expect(large.db.calls.queries - 1).toBe(2 * (small.db.calls.queries - 1))
   })
 
   it('fails when Workers AI returns too few vectors', async () => {

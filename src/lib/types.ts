@@ -55,6 +55,8 @@ export interface IngestionMessage {
   resume?: ImportCheckpoint
   /** Continue importing the stored uploads again. */
   reindex?: { run: string; step: number }
+  /** Continue deleting. What is left to do is in D1. */
+  deletion?: true
 }
 
 // Upload progress stored in KV
@@ -80,6 +82,8 @@ export type ConversationSkipReason =
   | 'no_messages'
   | 'unrecognized_format'
   | 'unreadable_json'
+  /** The user deleted it, and it stays deleted. */
+  | 'deleted'
 
 export interface ImportCheckpoint {
   position: ParsePosition

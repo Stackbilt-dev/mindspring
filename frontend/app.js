@@ -532,6 +532,7 @@
     no_messages: 'without any text',
     unrecognized_format: 'not in a format MindSpring knows',
     unreadable_json: 'unreadable or cut off',
+    deleted: 'deleted by you before',
   };
   const SKIPPED_MESSAGES = {
     other_branch: 'on a branch you did not keep',

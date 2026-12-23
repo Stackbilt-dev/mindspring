@@ -205,6 +205,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | `POST` | `/api/uploads/:id/part` | `ingest` | Upload a part. Query: `partNumber`, `multipartUploadId`. |
 | `POST` | `/api/uploads/:id/complete` | `ingest` | Finalize upload and start ingestion. Body: `{"multipartUploadId": "...", "parts": [...]}`. |
 | `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. |
+| `DELETE` | `/api/uploads/:id` | `admin` | Delete the file and the conversations last imported from it. See "Deleting". |
 
 ### Admin
 
@@ -219,6 +220,24 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 | `POST` | `/api/admin/reindex` | `admin` | Import every stored upload again, or continue doing so. See below. |
 | `GET` | `/api/admin/reindex` | `admin` | Progress, and the files that failed or were imported in part. |
 | `POST` | `/api/admin/reindex/cleanup` | `admin` | Delete the conversation vectors from before v0.5. See below. |
+| `POST` | `/api/admin/delete-everything` | `admin` | Delete every conversation and upload. Body: `{"confirm": "delete everything"}`. |
+| `GET` | `/api/admin/deletions` | `admin` | What is left to delete, and the last problem. |
+
+### Deleting
+
+Deleting needs an `admin` key and cannot be undone. The conversations are hidden as soon as the reply arrives, and the rest is deleted in the background. `GET /api/admin/deletions` says `"finished": true` when nothing is left. If a request fails, send it again.
+
+- **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text.
+- **One upload:** the file goes, and every conversation last imported from it, even if another upload contains it too.
+- **Everything:** notebooks and the files they use stay.
+
+A deleted conversation stays deleted when you upload an export that contains it. To make that possible, MindSpring keeps part of a hash of its ID. Only "delete everything" clears that list.
+
+```bash
+curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+Some copies are out of reach: D1's own history (7 days on the free plan, 30 on the paid one), text in notebooks, and your own copies of the export. See the [full list](docs/design/deletion.md#what-deleting-does-not-reach).
 
 ### Upgrading conversations to v0.5
 
@@ -330,7 +349,7 @@ API keys have one of three scopes, with hierarchical access:
 |-------|--------|
 | `read` | Search, chat, browse conversations and notebooks, stats, health |
 | `ingest` | Everything in `read` + upload files, create and change notebooks, add sources, create artifacts |
-| `admin` | Everything in `ingest` + delete notebooks, manage keys, telemetry, maintenance |
+| `admin` | Everything in `ingest` + delete conversations, uploads and notebooks, manage keys, telemetry, maintenance |
 
 **One deployment is one trust boundary.** A key is not tied to a workspace: any `read` key can read every conversation and every workspace in the deployment. A workspace ID only groups notebooks. To keep people's data apart, give each their own deployment.
 

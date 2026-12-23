@@ -1,5 +1,6 @@
 import { avoidSplitPair, type Chunk } from './chunk'
 import type { ExtractedConversation } from './extract'
+import { RESET_AT } from './deletion-store'
 import { sha256Hex } from './hash'
 
 /** A conversation ready to be written: keyed, hashed and chunked. */
@@ -17,6 +18,8 @@ export interface StoredConversation {
   upload_id: string
   uploaded_at: number
   ready: number
+  /** 1 for a conversation that the user deleted. Then only `key` is set. */
+  deleted: number
 }
 
 export interface Upload {
@@ -51,10 +54,16 @@ const KEYS = 'IN (SELECT value FROM json_each(?))'
 export class ConversationStore {
   constructor(private readonly db: D1Database) {}
 
+  /** What is known about these conversations. One that is still there while everything is being deleted is left out. */
   async find(keys: string[]): Promise<Map<string, StoredConversation>> {
+    const json = JSON.stringify(keys)
     const { results } = await this.db
-      .prepare(`SELECT key, content_hash, update_time, upload_id, uploaded_at, ready FROM conversations WHERE key ${KEYS}`)
-      .bind(JSON.stringify(keys))
+      .prepare(
+        `SELECT key, content_hash, update_time, upload_id, uploaded_at, ready, 0 AS deleted
+         FROM conversations WHERE key ${KEYS} AND uploaded_at > ${RESET_AT}
+         UNION ALL SELECT key, '', 0, '', 0, 0, 1 FROM deleted_conversations WHERE key ${KEYS}`
+      )
+      .bind(json, json)
       .all<StoredConversation>()
     return new Map(results.map((row) => [row.key, row]))
   }
@@ -109,6 +118,8 @@ export class ConversationStore {
       this.db
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
+      // Deleted while this import was running. They are still on the list to sweep, because that runs after this.
+      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND key IN (SELECT key FROM deleted_conversations)`).bind(keys),
     ])
   }
 

@@ -1,6 +1,7 @@
 import type { Env, ImportCheckpoint, IngestionMessage, UploadProgress } from './lib/types'
 import { importFile } from './lib/import-file'
 import { UnusableFileError } from './lib/import-report'
+import { continueDeletion, isDeletedUpload } from './lib/deletion'
 import { continueReindex } from './lib/reindex'
 import { logIngestionEvent } from './lib/telemetry'
 import { failV2Job, processV2Ingestion, type V2IngestionPayload } from './lib/v2-ingestion'
@@ -24,12 +25,14 @@ export async function handleIngestion(
   env: Env
 ): Promise<void> {
   for (const message of batch.messages) {
-    if (message.body.reindex) {
+    const { reindex, deletion } = message.body
+    if (reindex || deletion) {
       try {
-        await continueReindex(message.body.reindex, message.attempts, env)
+        if (reindex) await continueReindex(reindex, message.attempts, env)
+        else await continueDeletion(message.attempts, env)
         message.ack()
       } catch (err) {
-        console.error('Reindexing failed:', err)
+        console.error(reindex ? 'Reindexing failed:' : 'Deleting failed:', err)
         message.retry({ delaySeconds: 30 * 10 ** (message.attempts - 1) })
       }
       continue
@@ -107,8 +110,8 @@ export async function handleIngestion(
 
 async function importUpload(message: IngestionMessage, uploadId: string, r2Key: string, env: Env): Promise<void> {
   const progress = await getProgress(env, uploadId)
+  if (progress?.status === 'completed' || (await isDeletedUpload(uploadId, r2Key, env))) return
   if (!progress) throw new Error(`No progress record for upload ${uploadId}`)
-  if (progress.status === 'completed') return
 
   let progressAt = Date.now()
   const { done, checkpoint, foundConversation } = await importFile({ r2Key, uploadId, fileName: progress.fileName }, env, {

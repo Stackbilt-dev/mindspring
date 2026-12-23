@@ -48,7 +48,7 @@ export function deployment(options: FakeEnvOptions = {}) {
     const key = `uploads/${uploadId}/${name}`
     files[key] = typeof conversations === 'string' ? conversations : JSON.stringify(conversations)
     uploadedAt[key] = new Date(Date.UTC(2026, 5, order ?? uploads))
-    fake.kv.set(`upload:${uploadId}`, JSON.stringify({ status: 'processing', fileName: name }))
+    fake.kv.set(`upload:${uploadId}`, JSON.stringify({ status: 'processing', r2Key: key, fileName: name, createdAt: uploadedAt[key] }))
     return { uploadId, key }
   }
   /** Deliver every queued message until none is left, or `max` of them. */

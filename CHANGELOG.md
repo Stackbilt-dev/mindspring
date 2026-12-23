@@ -16,6 +16,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Importing the stored uploads again no longer brings back conversations from before v0.5 when their file was imported completely by an earlier run and is gone from R2 since.
 - The source of a conversation, health check names, the vector count, upload status text and the shortened API key are now escaped on the pages of the frontend.
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
 - Listing notebooks no longer pairs every source with every chunk to count them, which took seconds for a notebook with 1,000 sources and could run out of memory. Checking that a notebook exists no longer calculates them.
@@ -44,6 +45,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
+- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Deleted conversations stay deleted when an export contains them again, and the upload status counts them as `deleted`. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
 - `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
 
 ### Changed

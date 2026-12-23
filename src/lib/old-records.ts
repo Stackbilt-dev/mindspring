@@ -5,9 +5,9 @@ import type { ConversationRecord, Env } from './types'
 
 /** Each record takes one read, and a run of 10 pages may make 1,000 KV calls. */
 const RECORDS_PER_PAGE = 50
-const PREFIX = 'conv:'
+export const OLD_RECORD_PREFIX = 'conv:'
 
-export const recordKey = ({ id }: ConversationRecord) => PREFIX + id
+export const recordKey = ({ id }: ConversationRecord) => OLD_RECORD_PREFIX + id
 
 export interface OldRecord {
   record: ConversationRecord
@@ -27,8 +27,8 @@ export async function readOldRecords(
   reindex: ReindexStore,
   cursor: string | null
 ): Promise<{ records: OldRecord[]; cursor: string | null }> {
-  const page = await env.KV.list({ prefix: PREFIX, limit: RECORDS_PER_PAGE, ...(cursor ? { cursor } : {}) })
-  const values = await Promise.all(page.keys.map(async ({ name }) => parse(name, await env.KV.get(name))))
+  const page = await env.KV.list({ prefix: OLD_RECORD_PREFIX, limit: RECORDS_PER_PAGE, ...(cursor ? { cursor } : {}) })
+  const values = await Promise.all(page.keys.map(async ({ name }) => parseOldRecord(name, await env.KV.get(name))))
   const records = values.filter((record) => record !== null)
 
   const keys = await Promise.all(records.map((record) => conversationKey(record.id)))
@@ -50,7 +50,8 @@ export async function readOldRecords(
   }
 }
 
-function parse(name: string, value: string | null): ConversationRecord | null {
+/** Returns null for a notebook chunk, and for what cannot be read. */
+export function parseOldRecord(name: string, value: string | null): ConversationRecord | null {
   if (value === null) return null
   let record: Partial<ConversationRecord> | null
   try {
@@ -62,7 +63,7 @@ function parse(name: string, value: string | null): ConversationRecord | null {
   const isConversation = (record?.source === 'gpt' || record?.source === 'claude') && !record.notebook_id
   if (!isConversation || typeof record?.text !== 'string') return null
   const { title = 'Untitled Conversation', upload_id = '' } = record
-  return { ...(record as ConversationRecord), title, upload_id, id: name.slice(PREFIX.length) }
+  return { ...(record as ConversationRecord), title, upload_id, id: name.slice(OLD_RECORD_PREFIX.length) }
 }
 
 /**

@@ -62,6 +62,7 @@ export async function importConversations(
   for (const conversation of incoming.values()) {
     const known = stored.get(conversation.key)
     if (!known) changed.push(conversation)
+    else if (known.deleted) report.skipConversation(null, 'deleted') // Its ID is not kept
     else if (known.content_hash === conversation.content_hash) {
       if (known.update_time < conversation.update_time) newerTime.push(conversation)
       if (!known.ready) unfinished.push(conversation)

@@ -1,0 +1,35 @@
+-- Deleting conversations, uploads, or everything.
+
+-- Conversations that stay deleted when an export contains them again. The key is
+-- part of a SHA-256 hash of the ID. Nothing else about them is kept.
+CREATE TABLE deleted_conversations (
+    key TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
+-- Their row in `conversations` is gone, so nothing shows them any more. Their messages,
+-- chunks and vectors still have to be deleted, unless they were imported again since.
+CREATE TABLE conversations_to_sweep (
+    key TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
+-- Finished ones stay, because they say which files must not be imported any more.
+CREATE TABLE deletion_jobs (
+    target TEXT PRIMARY KEY,         -- an upload ID, or 'everything'
+    requested_at REAL NOT NULL,      -- seconds since 1970
+    phase TEXT NOT NULL CHECK (phase IN ('files', 'uploads', 'records', 'markers', 'conversations', 'finished')),
+    cursor TEXT                      -- next page in this phase
+) WITHOUT ROWID;
+
+-- One row: how the work goes.
+CREATE TABLE deletion_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    starts INTEGER NOT NULL DEFAULT 0, -- of the current piece of work, since the last one was done
+    problem TEXT,
+    updated_at TEXT
+);
+INSERT INTO deletion_state (id) VALUES (1);
+
+-- Uploads that a reindex imported completely, also after their file is gone from R2.
+CREATE TABLE imported_uploads (
+    upload_id TEXT PRIMARY KEY
+) WITHOUT ROWID;
