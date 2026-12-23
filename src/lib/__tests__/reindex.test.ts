@@ -200,7 +200,7 @@ describe('when something fails', () => {
       await app.deliver(Infinity, () => void (dead = false))
       if (calls < at) break
       crashes++
-      expect((await status(app)).phase, `call ${at}`).toBe('finished')
+      expect(await status(app), `call ${at}`).toMatchObject({ phase: 'finished', problem: null, last_error: null })
       expect((await status(app)).files, `call ${at}`).toEqual({ pending: 0, imported: 2, partial: 0, no_conversations: 9, failed: 0 })
       expect(app.state(), `call ${at}`).toEqual(clean.state())
       expect(app.deadLetters, `call ${at}`).toEqual([])
@@ -364,6 +364,36 @@ describe('when something fails', () => {
       incomplete_files: ['conv:b', 'conv:c'].map((file) => ({ file, error: expect.stringContaining('cut short') })),
     })
     expect(app.deadLetters).toEqual([])
+  })
+
+  it('no longer lists a record as failed once its conversation is stored in another way', async () => {
+    const app = deployment()
+    for (const id of ['a', 'b']) oldRecord(app, id)
+    app.failUpserts.push(1, 2, 4) // The page twice, then b on its own
+    await start(app)
+    await app.deliver(3)
+    expect((await status(app)).incomplete_files).toMatchObject([{ file: 'conv:b' }])
+    const waiting = app.sent.splice(0)
+    await app.upload([chat('b', turns(1))])
+    app.sent.push(...waiting)
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', files: { imported: 0, failed: 0 }, incomplete_files: [] })
+    expect(messagesOf(app, 'b')).toBe(2)
+  })
+
+  it('gives a file three new tries after each part that was imported', async () => {
+    const app = deployment()
+    app.store(Array.from({ length: 1050 }, (_, n) => chat(`m${n}`, turns(1))))
+    // Twice in the first part, then twice in the second one.
+    app.failUpserts.push(1, 2)
+    await start(app)
+    await app.deliver(3)
+    const { indexed } = await status(app)
+    expect(indexed).toBeGreaterThan(0)
+    expect(indexed).toBeLessThan(1050)
+    expect(app.all('SELECT starts FROM reindex_files')).toEqual([{ starts: 0 }])
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', indexed: 1050, files: { imported: 1 } })
   })
 
   it('says so when nothing has happened for hours', async () => {
