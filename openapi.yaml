@@ -722,6 +722,12 @@ paths:
                     type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          description: A key with this name exists and is not revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     get:
       summary: List API keys
       operationId: listApiKeys
@@ -750,6 +756,7 @@ paths:
                           type: string
                           format: date-time
                         lastUsedAt:
+                          description: To the hour
                           type: string
                           format: date-time
                           nullable: true
@@ -757,7 +764,7 @@ paths:
                           type: boolean
                         keyPrefix:
                           type: string
-                          description: First 10 characters for identification
+                          description: First 10 characters of a generated key, for identification
 
   /api/auth/keys/{name}:
     delete:

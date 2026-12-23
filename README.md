@@ -213,7 +213,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 |--------|------|-------|-------------|
 | `POST` | `/api/auth/keys` | `admin` | Create a new API key. Body: `{"name": "...", "scope": "read\|ingest\|admin"}`. |
 | `GET` | `/api/auth/keys` | `admin` | List all API keys (metadata only). |
-| `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke an API key by name. |
+| `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke an API key by name. KV can take a minute or more to apply this everywhere. |
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
 | `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
 | `POST` | `/api/admin/notebook-vectors/rewrite` | `admin` | Make older notebook chunks searchable. See below. |

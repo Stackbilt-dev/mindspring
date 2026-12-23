@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from 'vitest'
+import { deployment } from './deployment'
+import { ADMIN_KEY } from './fake-env'
+
+type App = ReturnType<typeof deployment>
+const create = async (app: App, name: string, scope = 'read') => app.call('/api/auth/keys', { name, scope }, ADMIN_KEY)
+const revoke = (app: App, name: string) => app.call(`/api/auth/keys/${encodeURIComponent(name)}`, undefined, ADMIN_KEY, 'DELETE')
+const list = async (app: App) => (await app.call('/api/auth/keys', undefined, ADMIN_KEY)).body.keys as Array<{ name: string; revoked: boolean; lastUsedAt: string | null }>
+const statusWith = async (app: App, key: string) => (await app.call('/api/conversations', undefined, key)).status
+
+describe('API keys', () => {
+  it('stays revoked when a request with it was still running', async () => {
+    const app = deployment()
+    const { apiKey } = (await create(app, 'laptop')).body
+    // The request has read the key, and the key is revoked before the request goes on.
+    const { get } = app.env.KV
+    app.env.KV.get = (async (key: string) => {
+      const value = await get(key)
+      if (key === `apikey:${apiKey}`) {
+        app.env.KV.get = get
+        await revoke(app, 'laptop')
+      }
+      return value
+    }) as typeof get
+    await statusWith(app, apiKey)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(await statusWith(app, apiKey)).toBe(401)
+  })
+
+  it('lists and revokes a key that was written by hand', async () => {
+    const app = deployment()
+    app.kv.set('apikey:by-hand', JSON.stringify({ name: 'bootstrap', scope: 'admin', createdAt: '2025-01-01T00:00:00Z', lastUsedAt: null, revoked: false }))
+    expect((await list(app)).map((key) => key.name)).toContain('bootstrap')
+    expect(JSON.stringify(await list(app))).not.toContain('by-hand')
+    expect(await revoke(app, 'bootstrap')).toEqual({ status: 200, body: { revoked: true, name: 'bootstrap' } })
+    expect(await statusWith(app, 'by-hand')).toBe(401)
+    expect((await revoke(app, 'no such key')).status).toBe(404)
+  })
+
+  it('does not take the name of a key that still works', async () => {
+    const app = deployment()
+    const { apiKey } = (await create(app, 'laptop')).body
+    expect((await create(app, 'laptop')).status).toBe(409)
+    expect(await statusWith(app, apiKey)).toBe(200)
+    await revoke(app, 'laptop')
+    expect((await create(app, 'laptop')).status).toBe(201)
+  })
+
+  it('revokes every key with the name, because earlier versions allowed two', async () => {
+    const app = deployment()
+    for (const key of ['one', 'two']) app.kv.set(`apikey:${key}`, JSON.stringify({ name: 'twice', scope: 'read', createdAt: '', lastUsedAt: null, revoked: false }))
+    await revoke(app, 'twice')
+    expect([await statusWith(app, 'one'), await statusWith(app, 'two')]).toEqual([401, 401])
+  })
+
+  it('shows when a key was last used, and never the key', async () => {
+    const app = deployment()
+    const { apiKey } = (await create(app, 'laptop')).body
+    const lastUsed = async () => (await list(app)).find((key) => key.name === 'laptop')!.lastUsedAt
+    expect(await lastUsed()).toBeNull()
+    await statusWith(app, apiKey)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(Date.now() - Date.parse((await lastUsed())!)).toBeLessThan(10_000)
+    expect(JSON.stringify(await list(app))).not.toContain(apiKey)
+  })
+
+  it('answers, and logs the reason, when that cannot be stored', async () => {
+    const app = deployment()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { put } = app.env.KV
+    app.env.KV.put = (async (key: string, ...rest: [string]) => {
+      if (key.startsWith('keyused:')) throw new Error('KV PUT failed: daily limit')
+      return put(key, ...rest)
+    }) as typeof put
+    expect(await statusWith(app, ADMIN_KEY)).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(log.mock.calls.flat().join(' ')).toContain('daily limit')
+    log.mockRestore()
+  })
+
+  it('does not write to KV for every request to remember that', async () => {
+    const app = deployment()
+    const { apiKey } = (await create(app, 'laptop')).body
+    let writes = 0
+    const { put } = app.env.KV
+    app.env.KV.put = (async (key: string, ...rest: [string]) => {
+      if (/^(apikey|keyused):/.test(key)) writes++
+      return put(key, ...rest)
+    }) as typeof put
+    for (let n = 0; n < 5; n++) {
+      await statusWith(app, apiKey)
+      await new Promise((resolve) => setTimeout(resolve))
+    }
+    expect(writes).toBe(1)
+  })
+})

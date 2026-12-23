@@ -1,13 +1,13 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
-import { requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
+import { KEY_PREFIX, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
 
 /**
  * Auth management routes — admin-only.
  *
  * POST /api/auth/keys          — Create a new API key
- * GET  /api/auth/keys          — List all active keys (names + scopes, not raw keys)
- * DELETE /api/auth/keys/:key   — Revoke a key
+ * GET  /api/auth/keys          — List all keys (names + scopes, not raw keys)
+ * DELETE /api/auth/keys/:name  — Revoke a key
  *
  * Bootstrap: the first key must be created via wrangler CLI:
  *   wrangler kv key put --binding KV "apikey:your-bootstrap-key" \
@@ -35,6 +35,11 @@ auth.post('/keys', async (c) => {
     return c.json({ error: `scope must be one of: ${validScopes.join(', ')}` }, 400)
   }
 
+  // Keys are revoked by name, so two that work cannot share one.
+  if ((await listApiKeys(c.env.KV)).some(({ record }) => record.name === name && !record.revoked)) {
+    return c.json({ error: 'A key with this name exists. Revoke it first, or choose another name.' }, 409)
+  }
+
   // Generate a secure random key
   const keyBytes = new Uint8Array(32)
   crypto.getRandomValues(keyBytes)
@@ -48,14 +53,7 @@ auth.post('/keys', async (c) => {
     revoked: false,
   }
 
-  await c.env.KV.put(`apikey:${apiKey}`, JSON.stringify(record))
-
-  // Also store a reverse index for listing: keyindex:{name} → key
-  // This lets us list keys without scanning all KV keys
-  await c.env.KV.put(
-    `keyindex:${name}`,
-    JSON.stringify({ key: apiKey, scope, createdAt: record.createdAt })
-  )
+  await c.env.KV.put(KEY_PREFIX + apiKey, JSON.stringify(record))
 
   return c.json(
     {
@@ -70,43 +68,23 @@ auth.post('/keys', async (c) => {
 })
 
 /**
- * GET /api/auth/keys — List all active keys (metadata only, not raw keys).
+ * GET /api/auth/keys — List all keys (metadata only, not raw keys).
  */
 auth.get('/keys', async (c) => {
-  // List keyindex:* entries from KV
-  const list = await c.env.KV.list({ prefix: 'keyindex:' })
-
-  const keys = await Promise.all(
-    list.keys.map(async (entry) => {
-      const name = entry.name.replace('keyindex:', '')
-      const raw = await c.env.KV.get(entry.name)
-      if (!raw) return null
-
-      const index = JSON.parse(raw) as {
-        key: string
-        scope: string
-        createdAt: string
-      }
-
-      // Check if the key is still active
-      const recordRaw = await c.env.KV.get(`apikey:${index.key}`)
-      if (!recordRaw) return null
-
-      const record: ApiKeyRecord = JSON.parse(recordRaw)
-
-      return {
-        name,
-        scope: record.scope,
-        createdAt: record.createdAt,
-        lastUsedAt: record.lastUsedAt,
-        revoked: record.revoked,
-        // Show only the prefix for identification
-        keyPrefix: index.key.slice(0, 10) + '...',
-      }
+  const keys = []
+  for (const { key, record } of await listApiKeys(c.env.KV)) {
+    const { name, scope, createdAt, revoked } = record
+    keys.push({
+      name,
+      scope,
+      createdAt,
+      lastUsedAt: await lastUsedAt(record, c.env.KV),
+      revoked,
+      // Enough to recognize a generated key. One that was made up by hand can be this short itself.
+      keyPrefix: key.startsWith('ms_') ? key.slice(0, 10) + '...' : '...',
     })
-  )
-
-  return c.json({ keys: keys.filter(Boolean) })
+  }
+  return c.json({ keys })
 })
 
 /**
@@ -115,21 +93,14 @@ auth.get('/keys', async (c) => {
 auth.delete('/keys/:name', async (c) => {
   const name = c.req.param('name')
 
-  const indexRaw = await c.env.KV.get(`keyindex:${name}`)
-  if (!indexRaw) {
-    return c.json({ error: 'Key not found' }, 404)
+  // Earlier versions allowed several with the same name.
+  const keys = (await listApiKeys(c.env.KV)).filter(({ record }) => record.name === name)
+  if (keys.length === 0) return c.json({ error: 'Key not found' }, 404)
+
+  // Mark as revoked instead of deleting, so that the list still shows it
+  for (const { key, record } of keys) {
+    if (!record.revoked) await c.env.KV.put(KEY_PREFIX + key, JSON.stringify({ ...record, revoked: true }))
   }
-
-  const index = JSON.parse(indexRaw) as { key: string }
-
-  // Mark the key as revoked (don't delete — audit trail)
-  const recordRaw = await c.env.KV.get(`apikey:${index.key}`)
-  if (recordRaw) {
-    const record: ApiKeyRecord = JSON.parse(recordRaw)
-    record.revoked = true
-    await c.env.KV.put(`apikey:${index.key}`, JSON.stringify(record))
-  }
-
   return c.json({ revoked: true, name })
 })
 

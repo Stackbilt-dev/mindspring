@@ -24,7 +24,7 @@ const ids = (app: App) => app.all('SELECT id FROM conversations ORDER BY id').ma
 const secret = (id: string, word: string, day = 1) => chat(id, [[`Where is ${word}?`, `Behind the ${word} door.`], ...turns(day + 1)], day, `About ${word}`)
 /** Later than any deletion in these tests. */
 const LATER = 100_000
-const SHOWN = ['apikey:', 'flowlog:', 'ratelimit:']
+const SHOWN = ['apikey:', 'keyused:', 'flowlog:', 'ratelimit:']
 
 /** What versions before v0.5 stored for a conversation. */
 const oldRecord = (app: App, id: string, upload_id: string, text = 'human: hello', extra = {}) => {
@@ -549,7 +549,7 @@ describe('when something fails, or happens at the same time', () => {
       for (const method of methods) {
         const original = target[method] as (...args: unknown[]) => unknown
         target[method] = ((...args: unknown[]) => {
-          if (typeof args[0] === 'string' && /^(apikey|flowlog|ratelimit)/.test(args[0])) return original.apply(target, args)
+          if (typeof args[0] === 'string' && /^(apikey|keyused|flowlog|ratelimit)/.test(args[0])) return original.apply(target, args)
           if (++calls === at) {
             if (how === 'fails') return method === 'prepare' ? failing : Promise.reject(new Error('connection lost'))
             dead = true

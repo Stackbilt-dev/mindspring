@@ -16,6 +16,8 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- A revoked API key no longer works again because a request with it was still running. Look at `GET /api/auth/keys` for keys you had revoked that say `"revoked": false`, and revoke them again.
+- The key list includes keys that were written to KV by hand, and they can be revoked by name. A name that a working key has can no longer be used for a second one, which made the first impossible to revoke.
 - Importing the stored uploads again no longer brings back conversations from before v0.5 when their file was imported completely by an earlier run and is gone from R2 since.
 - The source of a conversation, health check names, the vector count, upload status text and the shortened API key are now escaped on the pages of the frontend.
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.

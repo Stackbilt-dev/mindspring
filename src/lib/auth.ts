@@ -22,6 +22,8 @@ export type { ApiKeyRecord, ApiKeyScope }
  * Management endpoints (create/revoke) are in routes/auth.ts.
  */
 
+export const KEY_PREFIX = 'apikey:'
+
 /**
  * Scope hierarchy: admin > ingest > read.
  * A scope grants access to its own level and everything below.
@@ -61,6 +63,34 @@ function extractApiKey(c: Context<{ Bindings: Env; Variables: AppVariables }>): 
   return null
 }
 
+const LAST_USED_EVERY_MS = 60 * 60 * 1000
+const lastUsedKey = (name: string) => `keyused:${name}`
+
+/** Not in the key's own record: writing that back could undo a revocation made meanwhile. */
+async function rememberUse(name: string, kv: KVNamespace): Promise<void> {
+  const last = await kv.get(lastUsedKey(name))
+  if (last && Date.now() - Date.parse(last) < LAST_USED_EVERY_MS) return
+  await kv.put(lastUsedKey(name), new Date().toISOString())
+}
+
+/** Every key, also one that was written to KV by hand. */
+export async function listApiKeys(kv: KVNamespace): Promise<Array<{ key: string; record: ApiKeyRecord }>> {
+  const keys: Array<{ key: string; record: ApiKeyRecord }> = []
+  let cursor: string | undefined
+  do {
+    const page = await kv.list({ prefix: KEY_PREFIX, cursor })
+    for (const { name } of page.keys) {
+      const raw = await kv.get(name)
+      if (raw) keys.push({ key: name.slice(KEY_PREFIX.length), record: JSON.parse(raw) as ApiKeyRecord })
+    }
+    cursor = page.list_complete ? undefined : page.cursor
+  } while (cursor)
+  return keys
+}
+
+/** To the hour. Earlier versions kept it in the record. */
+export const lastUsedAt = async (record: ApiKeyRecord, kv: KVNamespace) => (await kv.get(lastUsedKey(record.name))) ?? record.lastUsedAt
+
 /** POST routes that change nothing. They are POST only because of their body. */
 const NOTEBOOK_READS = /^\/api\/v2\/workspaces\/[^/]+\/(search|notebooks\/[^/]+\/(search|chat))$/
 
@@ -96,7 +126,7 @@ export function requireAuth(requiredScope: ApiKeyScope) {
     }
 
     // Look up key in KV
-    const recordRaw = await c.env.KV.get(`apikey:${apiKey}`)
+    const recordRaw = await c.env.KV.get(KEY_PREFIX + apiKey)
     if (!recordRaw) {
       return c.json({ error: 'Invalid API key' }, 401)
     }
@@ -118,12 +148,9 @@ export function requireAuth(requiredScope: ApiKeyScope) {
       )
     }
 
-    // Update last-used timestamp (fire-and-forget, don't block the request)
+    // After the response, because the request does not depend on it
     c.executionCtx.waitUntil(
-      c.env.KV.put(
-        `apikey:${apiKey}`,
-        JSON.stringify({ ...record, lastUsedAt: new Date().toISOString() })
-      )
+      rememberUse(record.name, c.env.KV).catch((err) => console.error('Could not store when the API key was used:', err))
     )
 
     // Attach identity to context for downstream use
