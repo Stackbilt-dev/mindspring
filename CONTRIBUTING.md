@@ -16,7 +16,7 @@ Thanks for your interest in contributing. This document covers the conventions a
 3. **Run locally**. Workers AI and Vectorize have no local version, so search, chat and imports do not work there. The tests use stand-ins for them:
    ```bash
    npx wrangler d1 migrations apply DB --local
-   npm run dev
+   npx wrangler dev --local
    ```
 
 4. **Run checks**:
