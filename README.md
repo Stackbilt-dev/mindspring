@@ -116,9 +116,9 @@ git checkout wrangler.toml
 git pull
 ```
 
-You do not need the IDs any more. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
+You do not need the IDs any more. Copy your other changes to the new file, such as another `CHAT_MODEL`. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
 
-If you come from a version before v0.5, also read [Upgrading conversations](#upgrading-conversations-to-v05) and [Upgrading notebooks](#upgrading-notebooks-to-v05).
+If you come from a version before v0.5, also read [Upgrading conversations](#upgrading-conversations-to-v05) and [Upgrading notebooks](#upgrading-notebooks-to-v05). Skip the first step of both: setup has done it.
 
 You can also deploy with `npx wrangler deploy`, but then create new indexes and apply migrations yourself first. It does not check the names in `wrangler.toml` as setup does.
 

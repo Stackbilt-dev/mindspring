@@ -92,7 +92,9 @@ export function setup({ run, log, config, withFiles }) {
   for (const queue of [names.queue, names.failed]) if (!run(['queues', 'info', queue]).ok) must(['queues', 'create', queue])
 
   log('Database. If there are updates for it, MindSpring may not answer for a moment.')
-  if (!databases.some((database) => database.name === names.database)) must(['d1', 'create', names.database])
+  // With an ID in wrangler.toml, Wrangler uses that database, whatever the name says.
+  const hasDatabase = setting(config, 'd1_databases', 'database_id') || databases.some((database) => database.name === names.database)
+  if (!hasDatabase) must(['d1', 'create', names.database])
   must(['d1', 'migrations', 'apply', 'DB', '--remote'])
   const left = must(['d1', 'migrations', 'list', 'DB', '--remote']).output
   if (!left.includes('No migrations to apply')) throw new SetupError(`The database was not updated.\n${left}`)
