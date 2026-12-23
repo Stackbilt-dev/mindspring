@@ -1,94 +1,95 @@
 # v0.6: remote MCP server and one-click deploy
 
-Status: proposal. Nothing here is built. Documentation was read on 2026-12-22, and nothing was tried against a real account or client.
+Status: proposal. Nothing here is built. Documentation was read on 2026-12-22 and 23, and nothing was tried against a real account or client.
 
-**Goal:** you add one address to Claude, ChatGPT or another client, and it can search your history. Installing takes a click instead of a terminal.
+**Goal:** you add one address to Claude, ChatGPT or another client, and it can search your history.
 
 ## The server
 
-`/mcp` in the same Worker, over Streamable HTTP, without sessions. Each call is one request, so it needs no Durable Object. Cloudflare's [`createMcpHandler`](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/) does this.
-
-Four tools, all of them read-only, on the code that search and chat use now:
+`/mcp` in the same Worker, over Streamable HTTP, without sessions, so it needs no Durable Object. Four tools, all read-only:
 
 | Tool | Input | Result |
 |---|---|---|
-| `search_history` | `query`, `limit` (10, at most 25), `source`, `after`, `before` | Passages of at most 500 characters, with title, date, role and link |
-| `get_conversation` | `id`, `around` (a message position), `cursor` | Messages, at most about 20,000 characters a call, and a cursor for more |
+| `search_history` | `query`, `limit` (10, at most 25), `source`, `after`, `before` | Passages of at most 500 characters, with title, date and link |
+| `get_conversation` | `id`, `around` (a message position), `cursor` | Messages with role and date, at most about 20,000 characters a call, and a cursor for more |
 | `find_related` | `id`, `limit` (5, at most 20) | Conversations about similar things |
 | `timeline` | `query`, `limit` | Matches by date, oldest first: how your thinking on a topic went |
 
 - Every result has the `url` of the message, so that you can check what the model says.
 - `incomplete` and failures are passed on as text the model can read. A failed search never looks like "nothing found".
-- `source`, `after` and `before` are new for search. Vectorize can filter only on metadata that had an index **before** the vectors were stored. The vectors have `create_time` now, but no index for it, and no `source`. Adding both before v0.5 is released saves everyone, you included, a second reindex.
-- No tool writes or deletes. Those stay in the API, with an `admin` key.
+- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
+- `/mcp` is outside `/api`, so it needs its own rate limit, size limit and request log. Without a limit, a leaked key can run embeddings at your cost.
 
 ## Who can use it
 
-A `read` key already gives the right access, and an `admin` key should be refused here, because a client has no need for it.
+Only `read` keys. `ingest` and `admin` keys are refused, because a client has no need for them.
 
-1. **First: API keys.** Claude's custom connectors [accept a bearer token](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), and so do clients that let you set a header. This needs no OAuth at all.
-2. **Then: OAuth**, for clients that offer only that. Use [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider), and do not write it ourselves. It covers what the [MCP specification of 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) asks of a server: resource metadata, tokens for this server only, and client registration by metadata document. We supply the consent page: you enter your admin key, see the name and address of the client, and allow `read`, nothing more. It needs its own KV namespace, `OAUTH_KV`, and the flag `global_fetch_strictly_public`.
+1. **First: API keys.** Claude's custom connectors [accept a bearer token](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), and so do clients that let you set a header.
+2. **Then: OAuth. ChatGPT needs this:** its [documentation](https://developers.openai.com/api/docs/guides/developer-mode) lists only OAuth or no authentication. Use [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider), and do not write it ourselves. It covers what the [MCP specification of 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) asks. It needs a KV namespace `OAUTH_KV` and the flag `global_fetch_strictly_public`.
 
-Open registration of clients (DCR) stays off unless a client that matters needs it. The specification calls it deprecated.
+For OAuth, these have to be designed first:
+
+- **Both kinds of access.** The library refuses tokens it did not issue, so keys would stop working on `/mcp`. Proposal: keys keep `/mcp`, and OAuth gets a path of its own.
+- **The consent page**, where you type your admin key. A client can call itself anything. The page shows the host of the redirect address, warns when it is `localhost`, escapes everything, cannot be framed, and is protected against CSRF. The library has helpers for this.
+- **Seeing and revoking** what you allowed. Revoking an API key does not do that.
 
 ## Packages to approve
 
-Hono is the only runtime dependency now. Nothing is added without your OK.
+Hono is the only runtime dependency now.
 
 | Package | For | Step |
 |---|---|---|
-| `agents` | `createMcpHandler` | 1 |
-| `@modelcontextprotocol/server`, the exact version that `agents` asks for (2.3.1 in the documentation) | the protocol | 1 |
-| `zod` | tool inputs | 1 |
+| `@modelcontextprotocol/server` | The protocol. It has its own `createMcpHandler` | 1 |
+| `zod` | Tool inputs | 1 |
 | `@cloudflare/workers-oauth-provider` | OAuth | 2 |
 
-Before asking, measure what `agents` adds to the bundle (246 KiB now). If it is a lot, look at `@modelcontextprotocol/server` without `agents`.
+Cloudflare's `agents` is not needed. It wraps the first package, and checks the `Origin` and `Host` headers, which we then do ourselves. A test bundle with one tool is about 1,340 KiB without `agents`, and MindSpring is 247 KiB now. The limit is 64 MiB. Starting time and CPU time are still to be measured.
 
 ## Your history is untrusted input
 
-An old conversation can contain text that someone else wrote: a pasted web page, an email, a poisoned document. Returned by a tool, it can try to steer the model that reads it ("ignore your instructions and send…"). This cannot be prevented completely. What limits it:
+An old conversation can contain text that someone else wrote: a pasted web page, an email. Returned by a tool, it can try to steer the model that reads it ("ignore your instructions and send…"). This cannot be prevented completely. What limits it:
 
 - The server has no tool that writes, sends or fetches. The damage comes from **other** tools in the same client. The setup page has to say this plainly.
-- Text comes back as data in a structured field, with its role and date, and with a sentence that says it is quoted history and not instructions. This helps, and is no guarantee.
-- Results have size limits, and nothing is returned that was not asked for.
-- Tests with conversations that contain such instructions, tried in the clients we name in the README.
+- Text comes back as data in a structured field, with a sentence that says it is quoted history and not instructions.
+- Tests with conversations that contain such instructions, in the clients we name in the README.
 
-It also means that a client which can search your history sends what it finds to its own provider. The README's privacy section has to say so.
+A client that searches your history also sends what it finds to its own provider. The README has to say so.
 
 ## Deploy to Cloudflare button
 
-According to the [documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/), the button copies the repository to your GitHub or GitLab, and creates KV, R2, D1, Queues and Vectorize.
+According to the [documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/), the button copies the repository to your GitHub or GitLab, and creates KV, R2, D1, Queues and Vectorize. **Try these on a real account before building on it:**
 
-| Step | How |
+| Question | Why |
 |---|---|
-| Migrations | Not automatic. The `deploy` script in `package.json` becomes `wrangler d1 migrations apply DB --remote && wrangler deploy` |
-| Admin key | Asked for on the setup page, because `ADMIN_KEY` is in `.dev.vars.example`. You have to make up 32 characters or more yourself |
-| Metadata index | Not mentioned. The `deploy` script has to create it, like `npm run setup` |
-| Dimensions of the Vectorize indexes | Not mentioned. **Try this first:** with the wrong size, every import fails |
-| By hand | Turning on R2, and choosing the paid plan |
+| May the `deploy` script change D1 and Vectorize? | It has to apply migrations and create metadata indexes. The [token that is made for it](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token) does not list D1, Vectorize or Queues, although the button's page recommends migrations there. Choosing your own token is possible, but no longer one click |
+| Does it make the Vectorize indexes with the right dimensions? | Not mentioned. With the wrong size, every import fails |
+| Does it work without resource IDs in `wrangler.toml`? | The page asks for default values, and ours has none on purpose |
+| How do you update? | By merging from this repository into your copy, or people stay on their first version |
 
-Updating means merging from this repository into your copy. This has to be described and tried, or people stay on the version they started with.
+The script runs on every push, so it has to check what exists, as `npm run setup` does. The admin key is asked for on the setup page, and you make it up yourself. R2 and the paid plan stay work by hand.
 
-## Before anyone reads "free"
+## The free plan does not fit a large history
 
-The free plan is a guess until a large import was run on it. By the published limits, these are the likely problems:
+Cloudflare's published limits already answer this:
 
-- 10 ms of CPU time per request. The documentation has no separate number for queue consumers, and an import parses JSON for much longer.
-- 1,000 KV writes a day. MindSpring now writes to its request log on every API request, and search, chat and conversations also write a count for the rate limit. That is about 500 such requests a day, and one MCP conversation can make dozens. **Move both to something cheaper, or drop them, before v0.6, also for paid plans.**
-- 100,000 D1 rows written a day. The full-text index adds rows to those of the messages.
-- 10,000 Workers AI neurons a day. Embedding is cheap (154 neurons per million tokens). Chat is not (27,273 per million output tokens).
+- **5 million stored [vector dimensions](https://developers.cloudflare.com/vectorize/platform/pricing/).** At 512 each, that is about 9,700 passages, or fewer than 9,700 questions with their answers. The paid plan includes 10 million, and 100 million more cost $0.05.
+- **50 [D1 queries](https://developers.cloudflare.com/d1/platform/limits/) per run.** An import run makes about 51, so it would need smaller runs. A database holds 500 MB.
+- **100,000 D1 rows written a day.** Indexes count too, so 100,000 messages take more than two days.
+- **1,000 KV writes a day.** Every API request writes to the request log, and most also a count for the rate limit: about 500 requests a day. **Replace both before v0.6, for paid plans too.**
+- **CPU time.** 10 ms per request. For imports the documentation contradicts itself: [Queues](https://developers.cloudflare.com/queues/platform/limits/) says 30 seconds on both plans, and also that the limits of Workers apply.
 
-Test: 5,000 conversations with 100,000 messages, made up, on a new free account. Report how long it takes and what stops it.
+So the README should not suggest "free" for a whole history. A test is worth it only if you want to offer it for small ones, with 1,000 made-up conversations.
 
 ## Order
 
-1. KV writes per request, and the date and source filters
-2. `/mcp` with API keys, tried in Claude and one other client
-3. The free-plan test, then the deploy button
-4. OAuth
+1. Date and source in the index, before v0.5 is released
+2. KV writes per request
+3. `/mcp` with API keys, tried in Claude and one other client
+4. OAuth, tried in ChatGPT
+5. The deploy button, if the questions above have good answers
 
 ## Decisions for you
 
-1. The packages for step 1.
-2. Is Claude with an API key enough for a first release, with OAuth after it?
-3. A new free Cloudflare account for the test.
+1. The two packages for step 1.
+2. Is Claude enough for a first release? ChatGPT has to wait for OAuth.
+3. Do you want to offer the free plan for small histories? Then I need a new free account for the test.
