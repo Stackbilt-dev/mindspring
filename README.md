@@ -267,8 +267,10 @@ Agent-first integration docs are in [`docs/AGENT_API_GUIDE.md`](docs/AGENT_API_G
 
 The upload page takes the export as you downloaded it, one or several files at a time:
 
-- **ChatGPT:** the .zip, or `conversations.json`, or the numbered files (`conversations-000.json` and so on) that [large exports](https://help.openai.com/en/articles/9106926-how-to-export-your-chatgpt-data) have instead
-- **Claude:** the .zip, or `conversations.json`. A [large export](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data) can come as several .zip files: choose them all
+- **ChatGPT:** the .zip, or `conversations.json`, or the numbered files that [larger exports](https://help.openai.com/en/articles/9106926-how-to-export-your-chatgpt-data) can have instead
+- **Claude:** the .zip, or `conversations.json`. An export can come as [several .zip files](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data): choose them all. If you only get a `manifest.json`, open it and download the files it links to
+
+In a .zip, the page looks for `conversations.json` and for names such as `conversations-000.json`, in any folder. If it finds none, it says so: unpack the .zip and choose the .json files yourself.
 
 Your browser opens the .zip and uploads only the conversations. Images, attachments and other files in it are not uploaded. The upload API takes only the JSON files.
 
@@ -339,16 +341,17 @@ Query telemetry via `GET /api/telemetry` (admin scope required).
 
 ## Rate Limiting
 
-KV-backed sliding window rate limiting protects all endpoints:
+KV-backed rate limits protect these endpoints. Each group has its own count, for each minute of the clock. KV can be up to a minute behind, so the limits are approximate:
 
 | Endpoint Group | Limit |
 |---------------|-------|
 | Search / Browse / Conversations | 60 requests/minute per key |
 | Chat (RAG) | 20 requests/minute per key |
 | Upload status polling | 60 requests/minute per key |
-| Upload mutations | 20 requests/minute per key |
+| Uploads | 20 requests/minute per key |
+| Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Rate limit headers are included in every response:
+Their responses have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets

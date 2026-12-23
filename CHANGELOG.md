@@ -18,6 +18,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Each group of endpoints has its own rate limit. All of them shared one count, some requests counted twice, and asking for the progress of an import counted as an upload, so the documented limits did not apply.
 - A revoked API key no longer works again because a request with it was still running. Look at `GET /api/auth/keys` for keys you had revoked that say `"revoked": false`, and revoke them again. This revokes every key with that name, so if a newer key has the same name, create one with another name first.
 - The key list includes keys that were written to KV by hand, and they can be revoked by name. A name that a working key has can no longer be used for a second one, which made the first impossible to revoke.
 - Importing the stored uploads again no longer brings back conversations from before v0.5 when their file was imported completely by an earlier run and is gone from R2 since.
@@ -49,7 +50,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
-- The upload page takes the export .zip from ChatGPT or Claude, and several files at once, such as `conversations-000.json`, `conversations-001.json` and so on. Your browser opens the .zip and uploads only the conversations.
+- The upload page takes the export .zip from ChatGPT or Claude, and several files at once, such as `conversations-000.json`, `conversations-001.json` and so on. Your browser opens the .zip and uploads only the conversations. When the limit on requests is reached, the page waits and goes on.
 - `npm run setup` creates everything MindSpring needs in your Cloudflare account, applies migrations and deploys. It can be run again to update.
 - The first admin key is the `ADMIN_KEY` secret of the Worker, set when it is deployed, instead of a record you write to KV by hand. Keys that are in KV keep working.
 - Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Deleted conversations stay deleted when an export contains them again, and the upload status counts them as `deleted`. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.

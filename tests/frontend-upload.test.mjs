@@ -1,6 +1,6 @@
-import { deflateRawSync } from 'node:zlib'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { openChat, openZipReader } from './open-app.mjs'
+import { openChat, openZipReader, source } from './open-app.mjs'
 
 const { openExport, readParts } = openZipReader()
 
@@ -20,13 +20,14 @@ function zip(files, { zip64 = false, comment = '', flags = 0, method = 8 } = {})
     const name = Buffer.from(path)
     const data = method === 8 ? deflateRawSync(Buffer.from(text)) : Buffer.from(text)
     const size = Buffer.byteLength(text)
+    const sum = crc32(Buffer.from(text))
     const local = Buffer.concat([
       // The sizes are 0, as in an archive that was written as a stream. The local extra field differs from the other one.
       numbers([4, 0x04034b50], [2, 20], [2, flags | 8], [2, method], [4, 0], [4, 0], [4, 0], [4, 0], [2, name.length], [2, 5]), name, Buffer.alloc(5),
     ])
     const extra = zip64 ? numbers([2, 0x7777], [2, 3], [3, 0], [2, 1], [2, 24], [8, size], [8, data.length], [8, offset]) : Buffer.alloc(0)
     const field = (n) => (zip64 ? 0xffffffff : n)
-    add(directory, numbers([4, 0x02014b50], [2, 20], [2, 20], [2, flags | 8], [2, method], [4, 0], [4, 0], [4, field(data.length)], [4, field(size)],
+    add(directory, numbers([4, 0x02014b50], [2, 20], [2, 20], [2, flags | 8], [2, method], [4, 0], [4, sum], [4, field(data.length)], [4, field(size)],
       [2, name.length], [2, extra.length], [2, 3], [2, 0], [2, 0], [4, 0], [4, field(offset)]), name, extra, Buffer.from('abc'))
     add(parts, local, data)
     offset += local.length + data.length
@@ -92,7 +93,31 @@ describe('the conversations in an export .zip', () => {
     await all(bad)
     bad[60] ^= 0xff
     await expect(all(bad)).rejects.toThrow('damaged')
+    // Not packed, so only the checksum shows it
+    const changed = zip({ 'conversations.json': '["the text"]' }, { method: 0 })
+    await all(changed)
+    changed[changed.indexOf('text')] ^= 1
+    await expect(all(changed)).rejects.toThrow('damaged')
     await expect((async () => { for await (const part of readParts({ size: 5, stream: () => new Blob(['1234']).stream() }, 10)) void part })()).rejects.toThrow('damaged')
+  })
+
+  it('says that it is damaged, whichever byte is wrong', async () => {
+    const good = zip({ 'a.txt': 'x', 'conversations.json': '[1, 2, 3]' }, { zip64: true })
+    const wrong = new Set()
+    for (let at = 0; at < good.length; at++) {
+      const bad = Buffer.from(good)
+      bad[at] ^= 0xff
+      try {
+        for (const source of await openExport(file(bad))) {
+          let text = ''
+          for await (const part of readParts(source, 1000)) text += await part.text()
+          if (text !== '[1, 2, 3]') wrong.add(text)
+        }
+      } catch (err) {
+        if (!/damaged|password|cannot read/.test(err.message)) wrong.add(err.message)
+      }
+    }
+    expect([...wrong]).toEqual([])
   })
 
   it('makes parts of exactly the size that R2 needs, except the last', async () => {
@@ -116,6 +141,7 @@ describe('uploading', () => {
     const page = openChat(api)
     await page.upload(file(zip({ 'conversations-000.json': '[0]', 'photo.png': 'PNG', 'conversations-001.json': '[1]' })))
     expect(page.sent.map(({ name, text }) => [name, text])).toEqual([['conversations-000.json', '[0]'], ['conversations-001.json', '[1]']])
+    expect(page.sent.map(({ key }) => key)).toEqual(['Bearer k', 'Bearer k'])
     expect(page.html()).toContain('export.zip: conversations-001.json')
     expect(page.html().match(/Indexed 1 conversations/g)).toHaveLength(2)
   })
@@ -130,6 +156,56 @@ describe('uploading', () => {
     expect(html).toContain('damaged or incomplete')
     expect(html).toContain('no conversations.json in this .zip')
     expect(html.match(/Indexed 1 conversations/g)).toHaveLength(2)
+  })
+
+  it('waits and goes on when the server takes no more requests for now', async () => {
+    let refusals = 2
+    const page = openChat((url) => (url.endsWith('/simple') && page.sent.at(-1).name === 'b.json' && refusals-- > 0 ? { status: 429, body: { error: 'Rate limit exceeded', retryAfter: 42 } } : api(url)))
+    await page.choose(file('[1]', 'a.json'), file('[2]', 'b.json'), file('[3]', 'c.json'))
+    expect(page.html()).toContain('Paused')
+    expect(page.waits).toContain(42_000)
+    for (let i = 0; i < 6; i++) await page.passTime()
+    expect(page.sent.map(({ name }) => name)).toEqual(['a.json', 'b.json', 'b.json', 'b.json', 'c.json'])
+    expect(page.html().match(/Indexed 1 conversations/g)).toHaveLength(3)
+    expect(page.html()).not.toMatch(/Failed|Paused/)
+  })
+
+  it('asks for the progress of one file at a time, and of each in turn', async () => {
+    let id = 0
+    const page = openChat((url) => (url.endsWith('/status') ? { status: 200, body: { status: 'processing', processedConversations: 1 } } : { status: 200, body: { uploadId: `u${++id}` } }))
+    await page.choose(...['a', 'b', 'c'].map((name) => file('[]', `${name}.json`)))
+    page.urls.length = page.waits.length = 0
+    for (let i = 0; i < 4; i++) await page.passTime()
+    expect(page.urls.map((url) => url.split('/').at(-2))).toEqual(['u1', 'u2', 'u3', 'u1'])
+    expect(page.waits.filter((wait) => wait === 2000)).toHaveLength(4) // The other ones are of messages on the page
+  })
+
+  it('takes files that are dropped, and no others until those are uploaded', async () => {
+    const page = openChat(api)
+    page.go('upload')
+    expect(page.html()).toMatch(/<input[^>]* multiple /)
+    page.drop(file('[1]', 'a.json'), file('[2]', 'b.json'))
+    page.drop(file('[3]', 'c.json'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(page.sent.map(({ name }) => name)).toEqual(['a.json', 'b.json'])
+  })
+
+  it('says what to do with a list of links from Claude', async () => {
+    const page = openChat(api)
+    await page.upload(file('{}', 'manifest.json'))
+    expect(page.sent).toEqual([])
+    expect(page.html()).toContain('links to your export')
+  })
+
+  it('numbers the parts of a large file', async () => {
+    const size = 'const CHUNK_SIZE  = 50 * 1024 * 1024;'
+    expect(source).toContain(size)
+    const page = openChat(api, '', undefined, '', (code) => code.replace(size, 'const CHUNK_SIZE = 2 * 1024 * 1024;'))
+    const text = '[' + ' '.repeat(5 * 1024 * 1024) + '1]'
+    await page.upload(file(text, 'conversations.json'))
+    expect(page.sent.map(({ url, text }) => [url.match(/partNumber=(\d+)/)[1], text.length])).toEqual([['1', 2097152], ['2', 2097152], ['3', text.length - 2 * 2097152]])
+    expect(page.sent.map((part) => part.text).join('') === text).toBe(true)
+    expect(page.requests.at(4).parts).toEqual([1, 2, 3].map((n) => ({ partNumber: n, etag: `e${n}` })))
   })
 
   it('sends a large file in parts, and then completes it', async () => {
