@@ -16,8 +16,8 @@ import { fileURLToPath } from 'node:url'
 
 const NAMESPACE = 'mindspring-kv'
 const INDEXES = [
-  { binding: 'CONVERSATION_INDEX', dimensions: 512 },
-  { binding: 'VECTORIZE', dimensions: 1024, metadata: 'notebook_id' },
+  { binding: 'CONVERSATION_INDEX', dimensions: 512, metadata: { create_time: 'number', source: 'string' } },
+  { binding: 'VECTORIZE', dimensions: 1024, metadata: { notebook_id: 'string' } },
 ]
 /** What "wrangler secret list" says before the first deploy. */
 const NO_SUCH_WORKER = /Worker "[^"]*"[^\n]* not found/
@@ -82,8 +82,10 @@ export function setup({ run, log, config, withFiles }) {
   for (const { binding, dimensions, metadata } of INDEXES) {
     const name = setting(config, 'vectorize', 'index_name', binding)
     if (!indexes.has(name)) must(['vectorize', 'create', name, `--dimensions=${dimensions}`, '--metric=cosine'])
-    if (metadata && !json(['vectorize', 'list-metadata-index', name]).some((index) => index.propertyName === metadata)) {
-      must(['vectorize', 'create-metadata-index', name, `--property-name=${metadata}`, '--type=string'])
+    // Before any vector is stored: Vectorize leaves older ones out of a metadata index.
+    const existing = json(['vectorize', 'list-metadata-index', name]).map((index) => index.propertyName)
+    for (const [property, type] of Object.entries(metadata)) {
+      if (!existing.includes(property)) must(['vectorize', 'create-metadata-index', name, `--property-name=${property}`, `--type=${type}`])
     }
   }
 

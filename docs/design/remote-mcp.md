@@ -17,7 +17,7 @@ Status: proposal. Nothing here is built. Documentation was read on 2026-12-22, a
 
 - Every result has the `url` of the message, so that you can check what the model says.
 - `incomplete` and failures are passed on as text the model can read. A failed search never looks like "nothing found".
-- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage (or of the conversation, or none if both are unknown) and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
+- **Dates and sources are in the index since v0.5.** Each vector holds the date of its passage (or of the conversation, or none if both are unknown) and the source, and both can be filtered. Keyword search needs the same filters in D1.
 - `/mcp` is outside `/api`, so it needs its own rate limit, size limit and request log. Without a limit, a leaked key can run embeddings at your cost.
 
 ## Who can use it
@@ -84,16 +84,14 @@ So the README should not suggest "free" for a whole history. A test is worth it 
 
 ## Order
 
-1. Date and source in the index, before v0.5 is released
-2. KV writes per request
-3. `/mcp` with API keys, tried in Claude and one other client
-4. OAuth, tried in ChatGPT
-5. The deploy button, if the questions above have good answers
+1. KV writes per request
+2. `/mcp` with API keys, tried in Claude and one other client
+3. OAuth, tried in ChatGPT
+4. The deploy button, if the questions above have good answers
 
 ## Decisions for you
 
-1. Date and source in the index before v0.5 is released? This is the only one that cannot wait.
-2. The two packages for `/mcp`.
-3. Is Claude enough for a first release? ChatGPT has to wait for OAuth.
-4. May the request log in KV go, or become optional?
-5. Do you want to offer the free plan for small histories? Then I need a new free account for the test.
+1. The two packages for `/mcp`.
+2. Is Claude enough for a first release? ChatGPT has to wait for OAuth.
+3. May the request log in KV go, or become optional?
+4. Do you want to offer the free plan for small histories? Then I need a new free account for the test.

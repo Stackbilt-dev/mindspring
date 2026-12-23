@@ -76,7 +76,7 @@ export function asConversation({ id, title, text, source, create_time }: Convers
     id,
     title,
     source: source === 'claude' ? 'claude' : 'gpt',
-    create_time: Number.isFinite(create_time) ? create_time : 0,
+    create_time: Number.isFinite(create_time) ? create_time : null,
     update_time: 0,
     messages: [{ id: 'old-record', role: 'conversation', text: message, create_time: null, position: 0 }],
     skipped: {},

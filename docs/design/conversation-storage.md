@@ -47,7 +47,7 @@
 **Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A batch ends early at 8 MB of the file, because D1 allows 30 seconds for the whole `db.batch()` call. A run handles up to 10 batches. D1 allows 1,000 queries per run on the paid plan and 50 on the free one, and a `db.batch()` counts as one. A batch with changes needs about six calls, so on the free plan a run can hit the limit. The retry gets through, because finished batches need only one. What happens to each conversation, with the writes of a whole batch grouped together:
 
 1. Same hash and `ready`: write nothing, unless its update time is later. Then that file's update time and upload time are stored, so that an older export cannot replace it later. The two always come from the same file: a mixed pair could beat a version that is really newer. Importing one file twice still writes nothing.
-2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
+2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text, or another date or source, are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
 3. Embed and upsert every chunk that is not marked as embedded.
 4. Delete the stale vectors. Then one transaction marks the chunks as embedded, clears the stale list and sets `ready`.
 

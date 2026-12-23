@@ -1,6 +1,6 @@
 import { chunkMessages } from './chunk'
 import { documentInput, embedDocuments } from './conversation-embeddings'
-import { ConversationStore, conversationKey, vectorId, type PreparedConversation, type Upload } from './conversation-store'
+import { ConversationStore, conversationKey, vectorId, type ChunkMetadata, type PreparedConversation, type Upload } from './conversation-store'
 import { extractConversation, type ExtractedConversation } from './extract'
 import { sha256Hex } from './hash'
 import type { ImportReport } from './import-report'
@@ -100,7 +100,7 @@ async function syncVectors(conversations: PreparedConversation[], store: Convers
       refs.map((ref, j) => ({
         id: vectorId(ref),
         values: vectors[j],
-        metadata: { create_time: byKey.get(ref.conversation_key)!.create_time },
+        metadata: byKey.get(ref.conversation_key)!.chunks[ref.n].metadata,
       }))
     )
   }
@@ -123,10 +123,13 @@ async function prepare(conversation: ExtractedConversation): Promise<PreparedCon
   // Without an ID, the same content still has to map to the same conversation.
   const id = conversation.id ?? `content-${content_hash.slice(0, 32)}`
   const chunks = await Promise.all(
-    chunkMessages(messages).map(async (chunk) => ({
-      ...chunk,
-      text_hash: await sha256Hex(documentInput(title, chunk.text)),
-    }))
+    chunkMessages(messages).map(async (chunk) => {
+      const passage = messages.slice(chunk.first_position, chunk.last_position + 1)
+      const create_time = passage.find((m) => m.create_time !== null)?.create_time ?? conversation.create_time
+      const metadata: ChunkMetadata = { source: conversation.source, ...(create_time === null ? {} : { create_time }) }
+      // With the metadata, because Vectorize can change that only together with the vector.
+      return { ...chunk, metadata, text_hash: await sha256Hex(JSON.stringify([documentInput(title, chunk.text), metadata])) }
+    })
   )
   return { ...conversation, messages, id, key: await conversationKey(id), content_hash, chunks }
 }
