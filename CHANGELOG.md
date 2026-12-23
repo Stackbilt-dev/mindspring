@@ -18,7 +18,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - The source of a conversation, health check names, the vector count, upload status text and the shortened API key are now escaped on the pages of the frontend.
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
-- Listing notebooks no longer pairs every source with every chunk to count them, which took seconds for a notebook with 1,000 sources and could run out of memory. Requests that do not return the counts no longer calculate them.
+- Listing notebooks no longer pairs every source with every chunk to count them, which took seconds for a notebook with 1,000 sources and could run out of memory. Checking that a notebook exists no longer calculates them.
 - Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
