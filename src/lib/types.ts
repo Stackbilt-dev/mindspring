@@ -56,6 +56,8 @@ export interface IngestionMessage {
   reindex?: { run: string; step: number }
   /** Continue deleting. What is left to do is in D1. */
   deletion?: true
+  /** Only the newest retry of a deletion is still wanted. Without this, the message always counts. */
+  retry?: string
 }
 
 // Upload progress stored in KV
