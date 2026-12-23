@@ -311,8 +311,12 @@ export function choices(content: string | null, extra: Record<string, unknown> =
   return { object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content, ...extra } }] }
 }
 
+const background: Promise<unknown>[] = []
+/** Waits for what requests left running with `waitUntil`. */
+export const backgroundWork = () => Promise.all(background.splice(0))
+
 export const fakeContext = {
-  waitUntil: (promise: Promise<unknown>) => void promise,
+  waitUntil: (promise: Promise<unknown>) => void background.push(promise),
   passThroughOnException: () => undefined,
   props: {},
 } as unknown as ExecutionContext
