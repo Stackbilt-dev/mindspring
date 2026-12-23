@@ -8,19 +8,16 @@
  */
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const DATABASE = 'mindspring-db'
-const BUCKET = 'mindspring-uploads'
 const NAMESPACE = 'mindspring-kv'
-const QUEUES = ['mindspring-ingestion', 'mindspring-ingestion-dlq']
 const INDEXES = [
-  { name: 'mindspring-messages', dimensions: 512 },
-  { name: 'mindspring-conversations', dimensions: 1024, metadata: 'notebook_id' },
+  { binding: 'CONVERSATION_INDEX', dimensions: 512 },
+  { binding: 'VECTORIZE', dimensions: 1024, metadata: 'notebook_id' },
 ]
 /** What "wrangler secret list" says before the first deploy. */
 const NO_SUCH_WORKER = /Worker "[^"]*"[^\n]* not found/
@@ -43,9 +40,47 @@ export function setup({ run, log, config, withFiles }) {
   const user = run(['whoami', '--json'])
   if (!user.ok) throw new SetupError(`Not logged in to Cloudflare. Run "npx wrangler login", then "npm run setup" again.\n${user.output}`.trim())
 
+  const names = {
+    database: setting(config, 'd1_databases', 'database_name'),
+    bucket: setting(config, 'r2_buckets', 'bucket_name'),
+    queue: setting(config, 'queues.producers', 'queue'),
+    failed: setting(config, 'queues.consumers', 'dead_letter_queue'),
+  }
+  const databases = json(['d1', 'list'])
+  const databaseName = (id) => databases.find((database) => database.uuid === id)?.name ?? id
+
+  log('Checking what is deployed')
+  /** The names of the Worker's secrets, or null if there is no Worker. */
+  const listSecrets = () => {
+    const { ok, output } = run(['secret', 'list', '--format', 'json'])
+    // Any other failure must stop here: a new key would replace the one in use.
+    if (!ok && !NO_SUCH_WORKER.test(output)) throw new SetupError(`Could not check for an admin key.\n${output}`)
+    return ok ? JSON.parse(output).map((secret) => secret.name) : null
+  }
+  const listDeployments = () => (listSecrets() ? json(['deployments', 'list']) : [])
+  const hasKey = listSecrets()?.includes('ADMIN_KEY')
+  const deployments = listDeployments()
+  const bindings = (deployments.at(-1)?.versions ?? []).flatMap((version) => json(['versions', 'view', version.version_id]).resources.bindings)
+
+  // Otherwise the deploy would replace what has your data with something new and empty.
+  const differences = bindings.flatMap((binding) => {
+    const [deployed, configured] = {
+      d1: () => [databaseName(binding.id ?? binding.database_id), databaseName(setting(config, 'd1_databases', 'database_id', binding.name)) ?? names.database],
+      r2_bucket: () => [binding.bucket_name, setting(config, 'r2_buckets', 'bucket_name', binding.name)],
+      kv_namespace: () => [binding.namespace_id, setting(config, 'kv_namespaces', 'id', binding.name) ?? binding.namespace_id],
+      queue: () => [binding.queue_name, setting(config, 'queues.producers', 'queue', binding.name)],
+      vectorize: () => [binding.index_name, setting(config, 'vectorize', 'index_name', binding.name)],
+    }[binding.type]?.() ?? []
+    return deployed === configured ? [] : [`  ${binding.name}: ${deployed} is deployed, ${configured ?? 'nothing'} is in wrangler.toml`]
+  })
+  if (differences.length) {
+    throw new SetupError(`Your deployment uses other storage than wrangler.toml names. Nothing was changed.\n${differences.join('\n')}\nPut the names that you use in wrangler.toml, then run "npm run setup" again.`)
+  }
+
   log('Search indexes')
   const indexes = new Set(json(['vectorize', 'list']).map((index) => index.name))
-  for (const { name, dimensions, metadata } of INDEXES) {
+  for (const { binding, dimensions, metadata } of INDEXES) {
+    const name = setting(config, 'vectorize', 'index_name', binding)
     if (!indexes.has(name)) must(['vectorize', 'create', name, `--dimensions=${dimensions}`, '--metric=cosine'])
     if (metadata && !json(['vectorize', 'list-metadata-index', name]).some((index) => index.propertyName === metadata)) {
       must(['vectorize', 'create-metadata-index', name, `--property-name=${metadata}`, '--type=string'])
@@ -53,11 +88,11 @@ export function setup({ run, log, config, withFiles }) {
   }
 
   log('File storage and queues')
-  if (!run(['r2', 'bucket', 'info', BUCKET, '--json']).ok) must(['r2', 'bucket', 'create', BUCKET])
-  for (const queue of QUEUES) if (!run(['queues', 'info', queue]).ok) must(['queues', 'create', queue])
+  if (!run(['r2', 'bucket', 'info', names.bucket, '--json']).ok) must(['r2', 'bucket', 'create', names.bucket])
+  for (const queue of [names.queue, names.failed]) if (!run(['queues', 'info', queue]).ok) must(['queues', 'create', queue])
 
   log('Database. If there are updates for it, MindSpring may not answer for a moment.')
-  if (!run(['d1', 'info', DATABASE, '--json']).ok) must(['d1', 'create', DATABASE])
+  if (!databases.some((database) => database.name === names.database)) must(['d1', 'create', names.database])
   must(['d1', 'migrations', 'apply', 'DB', '--remote'])
   const left = must(['d1', 'migrations', 'list', 'DB', '--remote']).output
   if (!left.includes('No migrations to apply')) throw new SetupError(`The database was not updated.\n${left}`)
@@ -70,40 +105,42 @@ export function setup({ run, log, config, withFiles }) {
     return found.id
   }
 
-  const secrets = run(['secret', 'list', '--format', 'json'])
-  // Any other failure must stop here: a new key would replace the one in use.
-  if (!secrets.ok && !NO_SUCH_WORKER.test(secrets.output)) throw new SetupError(`Could not check for an admin key.\n${secrets.output}`)
-  const hasKey = secrets.ok && JSON.parse(secrets.output).some((secret) => secret.name === 'ADMIN_KEY')
-
-  const lastDeploy = () => {
-    const { ok, output } = run(['deployments', 'list', '--json'])
-    return ok ? JSON.stringify(JSON.parse(output).map((deployment) => deployment.id).sort()) : 'none'
-  }
-  /** Wrangler also ends without an error when a question is answered with no. */
-  const deploy = (...options) => {
-    const before = lastDeploy()
-    must(['deploy', ...options], { show: true })
-    if (lastDeploy() === before) throw new SetupError('Nothing was deployed. Run "npm run setup" again when you want to.')
+  // Wrangler keeps the namespace that is deployed, whatever its name is. If there is none, it needs an ID.
+  const keepsNamespace = bindings.some((binding) => binding.type === 'kv_namespace' && binding.name === 'KV') || setting(config, 'kv_namespaces', 'id')
+  const deployConfig = keepsNamespace ? config : withNamespace(config, findNamespace())
+  const deploy = (secret) => {
+    withFiles({ secrets: JSON.stringify(secret), config: deployConfig }, (files) => {
+      must(['deploy', '--config', files.config, '--secrets-file', files.secrets], { show: true })
+    })
+    // Wrangler also ends without an error when a question is answered with no.
+    const before = deployments.map((deployment) => deployment.id)
+    if (listDeployments().every((deployment) => before.includes(deployment.id))) throw new SetupError('Nothing was deployed. Run "npm run setup" again when you want to.')
   }
 
   if (hasKey) {
     log('Deploying. Your admin key stays the same. To replace it, run "npx wrangler secret put ADMIN_KEY".')
-    deploy()
+    deploy({})
     return
   }
   const key = `ms_${randomBytes(32).toString('hex')}`
   // Before the deploy, because the key can be in use even if a later step of it fails.
   log(`Your admin key. It is not shown again, so store it in a password manager now:\n\n  ${key}\n`)
-  // A Worker that is there already keeps its namespace, whatever its name is.
-  const deployConfig = secrets.ok ? config : withNamespace(config, findNamespace())
   log('Deploying')
   try {
-    withFiles({ secrets: JSON.stringify({ ADMIN_KEY: key }), config: deployConfig }, (files) => deploy('--config', files.config, '--secrets-file', files.secrets))
+    deploy({ ADMIN_KEY: key })
   } catch (err) {
     if (err instanceof SetupError) err.message += '\n\nForget the admin key above if the next run shows another one.'
     throw err
   }
   log('Done. Open the address above, go to Settings and enter the admin key.')
+}
+
+/** A text value from wrangler.toml, from the first [[section]] or the one with this binding. */
+export function setting(config, section, key, binding) {
+  const value = (text, name) => text.match(new RegExp(`^\\s*${name}\\s*=\\s*"([^"]*)"`, 'm'))?.[1]
+  const sections = config.split(/^(?=\s*\[)/m).filter((text) => text.trimStart().startsWith(`[[${section}]]`))
+  const found = binding ? sections.find((text) => value(text, 'binding') === binding) : sections[0]
+  return found && value(found, key)
 }
 
 /** The same configuration with the ID of the KV namespace, which a first deploy needs. */
@@ -141,7 +178,8 @@ export function withTemporaryFiles({ secrets, config }, use) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Node resolves links for the module, but not for the argument.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const config = readFileSync(join(root, 'wrangler.toml'), 'utf8').replaceAll('\r\n', '\n')
     setup({ run: runWrangler, log: (text) => console.log(`\n${text}`), config, withFiles: withTemporaryFiles })
