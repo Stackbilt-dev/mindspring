@@ -272,7 +272,7 @@ The upload page takes the export as you downloaded it, one or several files at a
 
 In a .zip, the page looks for `conversations.json` and for names such as `conversations-000.json`, in any folder. If it finds none, it says so: unpack the .zip and choose the .json files yourself.
 
-Your browser opens the .zip and uploads only the conversations. Images, attachments and other files in it are not uploaded. The upload API takes only the JSON files.
+Your browser opens the .zip and uploads only the conversations. Images and other files in it are not uploaded. The conversations themselves can hold more than what you typed: Claude puts the text of attached documents in them, and ChatGPT the output of tools. That text is uploaded and searchable. The upload API takes only the JSON files.
 
 Both array (`[{...}, ...]`) and object (`{"key": {...}, ...}`) JSON root formats are supported.
 
