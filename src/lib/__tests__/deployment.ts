@@ -26,6 +26,14 @@ export function deployment(options: FakeEnvOptions = {}) {
   const fake = fakeEnv(settings)
   const index = fake.env.CONVERSATION_INDEX as unknown as { upsert(v: unknown): Promise<void>; deleteByIds(ids: string[]): Promise<void> }
   let uploads = 0
+  let die = () => {}
+  /** Messages that were delivered 4 times without success. */
+  const deadLetters: IngestionMessage[] = []
+  /** Out of memory: this run ends here, so not even its error handling runs. Return the result from a mock. */
+  const kill = () => {
+    die()
+    return new Promise<never>(() => {})
+  }
 
   /** `order` is when the file was uploaded, if that differs from when it is imported. */
   const upload = async (conversations: unknown, name = 'conversations.json', order?: number) => {
@@ -49,14 +57,22 @@ export function deployment(options: FakeEnvOptions = {}) {
     let messages = 0
     for (let next: IngestionMessage | undefined; messages < max && (next = fake.sent.shift()); ) {
       messages++
-      for (let retry = true, attempt = 0; retry && attempt < 4; attempt++) {
+      let retry = true
+      for (let attempt = 0; retry && attempt < 4; attempt++) {
         retry = false
         deliveries++
         fake.nextDelivery()
         beforeRun()
         const message = { body: structuredClone(next), attempts: attempt + 1, ack: () => undefined, retry: () => void (retry = true) }
-        await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
+        const killed = new Promise<void>((resolve) => {
+          die = () => {
+            retry = true
+            resolve()
+          }
+        })
+        await Promise.race([worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env), killed])
       }
+      if (retry) deadLetters.push(next)
     }
     return { deliveries, messages }
   }
@@ -92,5 +108,5 @@ export function deployment(options: FakeEnvOptions = {}) {
     const text = await res.text()
     return { status: res.status, body: text.startsWith('{') ? JSON.parse(text) : text }
   }
-  return { ...fake, settings, call, db, index, failUpserts, files, upload, store, deliver, all, state, find, checkIndex }
+  return { ...fake, settings, call, db, index, failUpserts, files, upload, store, deliver, kill, deadLetters, all, state, find, checkIndex }
 }
