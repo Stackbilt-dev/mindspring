@@ -29,7 +29,7 @@ export async function handleIngestion(
     if (reindex || deletion) {
       try {
         if (reindex) await continueReindex(reindex, message.attempts, env)
-        else await continueDeletion(message.attempts, env)
+        else await continueDeletion(message.attempts, message.body.retry, env)
         message.ack()
       } catch (err) {
         console.error(reindex ? 'Reindexing failed:' : 'Deleting failed:', err)
