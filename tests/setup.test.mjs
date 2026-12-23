@@ -108,6 +108,20 @@ describe('npm run setup', () => {
     expect(state.log).toContain(state.worker.ADMIN_KEY)
   })
 
+  it('says so when conversations may already be stored outside a metadata index that it creates', () => {
+    const { state, install } = account()
+    state.indexes.set('mindspring-messages', { options: [], metadata: ['source string'] })
+    install()
+    expect(state.indexes.get('mindspring-messages').metadata).toEqual(['source string', 'create_time number'])
+    expect(state.log).toContain('cannot be filtered by create_time')
+    state.log = ''
+    install()
+    expect(state.log).not.toContain('cannot be filtered')
+    const fresh = account()
+    fresh.install()
+    expect(fresh.state.log).not.toContain('cannot be filtered')
+  })
+
   it('uses the names in wrangler.toml, which has no IDs of anybody', () => {
     const { state, install } = account()
     install()

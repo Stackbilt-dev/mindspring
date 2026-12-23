@@ -53,4 +53,18 @@ describe('what Vectorize can filter conversations by', () => {
     expect(metadata(app).map((value) => value.create_time)).toEqual([seconds('2026-01-01T10:00:00Z'), seconds('2026-05-03T10:00:00Z')])
     expect(app.embedded).toHaveLength(1)
   })
+
+  it.each([['2026-01-01T00:00:00Z'], [null]])('follows a newer export in which only the date of the conversation changed, from %s', async (before) => {
+    const app = deployment()
+    await app.upload([claude([null], before)])
+    await app.upload([claude([null], '2026-03-01T00:00:00Z')])
+    expect(metadata(app)).toEqual([{ create_time: seconds('2026-03-01T00:00:00Z'), source: 'claude' }])
+    expect(app.all('SELECT create_time FROM conversations')).toEqual([{ create_time: seconds('2026-03-01T00:00:00Z') }])
+  })
+
+  it('still knows a conversation without an ID when its date changed', async () => {
+    const app = deployment()
+    for (const date of ['2026-01-01T00:00:00Z', '2026-03-01T00:00:00Z']) await app.upload([{ ...claude([null], date), uuid: undefined }])
+    expect(app.all('SELECT id FROM conversations')).toHaveLength(1)
+  })
 })
