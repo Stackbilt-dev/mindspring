@@ -24,7 +24,7 @@ Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` o
 | `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. |
 | `DELETE` | `/api/uploads/:id` | `admin` | Delete the file and the conversations last imported from it. See "Deleting". |
 
-The API takes the JSON files, not a .zip: `conversations.json`, or numbered files such as `conversations-000.json`. The upload page opens a .zip in the browser. If it finds no conversations in yours, unpack it and choose the .json files. A file can hold an array or an object, or one conversation per line if its name ends in `.ndjson`.
+The API takes the JSON files, not a .zip: `conversations.json`, or numbered files such as `conversations-000.json`. The upload page opens a .zip in the browser. If it finds no conversations in yours, unpack it and choose only the files with conversations, such as `conversations.json`: other JSON files in an export can hold data about your account. A file stays in R2 also when its import fails, until you delete the upload. A file can hold an array or an object, or one conversation per line if its name ends in `.ndjson`.
 
 ## Admin
 
@@ -55,8 +55,8 @@ The API takes the JSON files, not a .zip: `conversations.json`, or numbered file
 
 Deleting needs an `admin` key and cannot be undone. The conversations are hidden as soon as the reply arrives, and the rest is deleted in the background. `GET /api/admin/deletions` says `"finished": true` when nothing is left. If a request fails, send it again.
 
-- **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text.
-- **One upload:** the file goes, and every conversation last imported from it, even if another upload contains it too.
+- **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text, and so does every older export you uploaded that has the conversation. The reply cannot name those. No endpoint lists the uploads: their files are in the R2 bucket `mindspring-uploads`, as `uploads/<id>/<file name>`.
+- **One upload:** the file goes, and every conversation last imported from it, even if another upload contains it too. If you uploaded one export, that is every conversation. They stay deleted when you upload it again, so there is no way back except "everything".
 - **Everything:** notebooks and the files they use stay.
 
 A deleted conversation stays deleted when you upload an export that contains it. To make that possible, MindSpring keeps part of a hash of its ID. Only "delete everything" clears that list.
@@ -109,7 +109,7 @@ Responses to accepted keys have these headers, and a `429` also has `Retry-After
 
 ## Request log
 
-This is MindSpring's own log. Cloudflare has one too, in the dashboard. `wrangler.toml` limits it to error messages, because it would otherwise hold the address of every request, with what you search for.
+This is MindSpring's own log. Cloudflare has one too, in the dashboard. `wrangler.toml` limits it to error messages, which can quote a few words of your text, because it would otherwise hold the address of every request, with what you search for.
 
 Every API request and ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
 

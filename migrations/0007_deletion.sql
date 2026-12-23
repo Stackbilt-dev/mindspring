@@ -30,7 +30,8 @@ CREATE TABLE deletion_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     starts INTEGER NOT NULL DEFAULT 0, -- of the current piece of work, since the last one was done
     problem TEXT,
-    updated_at TEXT
+    updated_at TEXT,
+    retry TEXT                         -- the message that tries again after a failure
 );
 INSERT INTO deletion_state (id) VALUES (1);
 

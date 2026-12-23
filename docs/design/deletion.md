@@ -22,7 +22,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 
 **The words in the keyword index.** By default FTS5 only marks deleted words, and they stay readable in its tables until a later merge. The migration turns on its [`secure-delete`](https://sqlite.org/fts5.html#the_secure_delete_configuration_option) setting, which removes them at once. It also applies when a newer version replaces a conversation. It does not clean up what was deleted before migration 0007, which matters only for a database that ran an unreleased version of v0.5.
 
-**Failures.** Every step can be repeated. After a failure the consumer waits five minutes and goes on with fewer items at a time. `GET /api/admin/deletions` shows what is left and the last problem. If the request itself fails, or nothing moves any more, send it again.
+**Failures.** Every step can be repeated. After a failure the consumer waits five minutes and goes on with fewer items at a time. Only the newest retry counts, so sending a request again during a failure costs one more try, not one more every five minutes. `GET /api/admin/deletions` shows what is left and the last problem. If the request itself fails, or nothing moves any more, send it again.
 
 **An upload cannot be deleted before the upgrade to v0.5 has finished** (409). Until then it is not known which file a conversation was last imported from. Deleting one conversation or everything always works.
 
