@@ -9,6 +9,16 @@ npx wrangler login
 npm run setup
 ```
 
+If `git pull` stops because you changed `wrangler.toml`, for example to add your IDs, keep a copy and take the new file:
+
+```bash
+cp wrangler.toml my-wrangler.toml
+git checkout wrangler.toml
+git pull
+```
+
+You do not need the IDs any more. If your copy has another `name` for the Worker, put that name in the new file before you run setup: otherwise setup makes a second, empty installation. Setup stops, and changes nothing, if the storage in `wrangler.toml` is not what your Worker uses.
+
 `MINDSPRING_URL` is the address of your deployment, and `ADMIN_KEY` an `admin` key.
 
 ## Conversations

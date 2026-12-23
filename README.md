@@ -42,7 +42,7 @@ Setup prints an **admin key** once. Store it in a password manager. Nobody can u
 
 Upload a newer export whenever you like: what changed is updated, and the rest stays as it is.
 
-**To update MindSpring**, run `git pull`, `npm install` and `npm run setup`. Your data and your key stay. From a version before v0.5, follow [UPGRADING.md](docs/UPGRADING.md).
+**To update MindSpring**, run `git pull`, `npm install` and `npm run setup`. Your data and your key stay. From a version before v0.5, or if you changed `wrangler.toml`, first read [UPGRADING.md](docs/UPGRADING.md).
 
 ## Use it from your own tools
 
