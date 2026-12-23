@@ -18,8 +18,8 @@ Conversations are now stored in D1 and in a new Vectorize index. Those from earl
 1. Before deploying, create the index and the tables:
 
    ```bash
-   wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
-   wrangler d1 migrations apply mindspring-db --remote
+   npx wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
+   npx wrangler d1 migrations apply mindspring-db --remote
    ```
 
 2. Deploy, then start the import with an `admin` key:
@@ -49,7 +49,7 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
 1. Before deploying, create the index. Do this even if you have no notebooks yet, or the first one you add will not be searchable:
 
    ```bash
-   wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
+   npx wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
    ```
 
 2. Deploy. If you already have notebook content, call this with an `admin` key. Each call handles 20 chunks. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
