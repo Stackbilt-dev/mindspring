@@ -102,17 +102,17 @@ export class ReindexStore {
     return row!.starts
   }
 
-  forgetRecord(key: string): Promise<unknown> {
-    return this.db.prepare('DELETE FROM reindex_files WHERE r2_key = ?').bind(key).run()
+  forgetRecords(keys: string[]): Promise<unknown> {
+    return this.db.prepare('DELETE FROM reindex_files WHERE r2_key IN (SELECT value FROM json_each(?))').bind(JSON.stringify(keys)).run()
   }
 
-  /** Which of these records were tried this often. */
-  async failedRecords(keys: string[], starts: number): Promise<Set<string>> {
+  /** How often each of these records was tried, if it is listed as failed. */
+  async recordTries(keys: string[]): Promise<Map<string, number>> {
     const { results } = await this.db
-      .prepare(`SELECT r2_key FROM reindex_files WHERE starts >= ? AND r2_key IN (SELECT value FROM json_each(?))`)
-      .bind(starts, JSON.stringify(keys))
-      .all<{ r2_key: string }>()
-    return new Set(results.map((row) => row.r2_key))
+      .prepare('SELECT r2_key, starts FROM reindex_files WHERE r2_key IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(keys))
+      .all<{ r2_key: string; starts: number }>()
+    return new Map(results.map((row) => [row.r2_key, row.starts]))
   }
 
   async addFiles(files: Array<{ r2_key: string; upload_id: string; uploaded_at: number }>): Promise<void> {
