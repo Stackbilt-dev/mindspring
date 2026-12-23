@@ -89,7 +89,8 @@ export async function continueReindex(
     if (!(err instanceof Pause)) console.error('Reindexing failed:', err)
     pause = err instanceof Pause ? err : new Pause(err, OUTAGE_SECONDS)
   }
-  if (state.phase !== 'finished') {
+  if (state.phase === 'finished') pause = undefined // It is done, however this run ended
+  else {
     // Sent first: if this message is delivered again after that, the extra one is ignored.
     await env.INGESTION_QUEUE.send(
       { reindex: { run, step: step + 1 } },
@@ -120,8 +121,11 @@ async function advance(state: ReindexState, batches: number, store: ReindexStore
   }
 
   const { records, cursor } = await readOldRecords(env, env.DB!, store, state.cursor)
-  const failed = await store.failedRecords(records.map((r) => recordKey(r.record)), MAX_STARTS)
-  const missing = records.filter((r) => !r.inDatabase && !failed.has(recordKey(r.record))).map((r) => r.record)
+  const tries = await store.recordTries(records.map((r) => recordKey(r.record)))
+  // Stored after all, for example by an upload since the last try.
+  const stored = records.filter((r) => r.inDatabase && tries.has(recordKey(r.record)))
+  if (stored.length > 0) await store.forgetRecords(stored.map((r) => recordKey(r.record)))
+  const missing = records.filter((r) => !r.inDatabase && (tries.get(recordKey(r.record)) ?? 0) < MAX_STARTS).map((r) => r.record)
   if (missing.length > 0 && state.starts >= RETRY_SECONDS.length) {
     await copyOneByOne(missing.slice(0, SINGLE_RECORDS_PER_RUN), store, env)
     // The next run reads this page again, and leaves out what is done or was given up.
@@ -155,10 +159,10 @@ async function copyOneByOne(records: ConversationRecord[], store: ReindexStore, 
     const starts = await store.failRecord(key, record.upload_id, CUT_SHORT)
     try {
       await copy([record], env)
-      await store.forgetRecord(key)
+      await store.forgetRecords([key])
     } catch (err) {
       if (err instanceof Pause) {
-        await store.forgetRecord(key)
+        await store.forgetRecords([key])
         throw err
       }
       console.error(`Copying ${key} failed:`, err)
