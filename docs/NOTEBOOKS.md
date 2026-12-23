@@ -8,6 +8,7 @@ A workspace ID only groups notebooks. Any `read` key can read every workspace.
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
+| `POST` | `/api/v2/workspaces/:workspaceId/search` | `read` | Search all notebooks of a workspace |
 | `POST` | `/api/v2/workspaces/:workspaceId/notebooks` | `ingest` | Create notebook |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks` | `read` | List notebooks |
 | `GET` | `/api/v2/workspaces/:workspaceId/notebooks/:notebookId` | `read` | Get notebook |

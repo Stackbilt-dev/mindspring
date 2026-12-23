@@ -1,6 +1,6 @@
 # API
 
-Every endpoint needs an API key, in `Authorization: Bearer <key>` or `X-API-Key: <key>`. The full specification is in [`openapi.yaml`](../openapi.yaml). Notebook endpoints are in [NOTEBOOKS.md](NOTEBOOKS.md).
+Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` or `X-API-Key: <key>`. The full specification is in [`openapi.yaml`](../openapi.yaml). Notebook endpoints are in [NOTEBOOKS.md](NOTEBOOKS.md).
 
 ## Search & Chat
 
@@ -10,6 +10,7 @@ Every endpoint needs an API key, in `Authorization: Bearer <key>` or `X-API-Key:
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
 | `GET` | `/api/conversations` | `read` | Browse all conversations, newest first. Params: `limit` (max 100), `cursor`. `next_cursor` is null on the last page. |
 | `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID, with its `messages`. |
+| `DELETE` | `/api/conversations/:id` | `admin` | Delete one conversation. See "Deleting". |
 | `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). A conversation of about 100 exchanges or more can find only itself; the result is then short, with `incomplete: true`. |
 
 ## Upload & Ingestion
@@ -23,6 +24,8 @@ Every endpoint needs an API key, in `Authorization: Bearer <key>` or `X-API-Key:
 | `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. |
 | `DELETE` | `/api/uploads/:id` | `admin` | Delete the file and the conversations last imported from it. See "Deleting". |
 
+The API takes the JSON files, not a .zip: `conversations.json`, or numbered files such as `conversations-000.json`. The upload page opens a .zip in the browser. If it finds no conversations in yours, unpack it and choose the .json files. A file can hold an array or an object, or one conversation per line if its name ends in `.ndjson`.
+
 ## Admin
 
 | Method | Path | Scope | Description |
@@ -31,7 +34,7 @@ Every endpoint needs an API key, in `Authorization: Bearer <key>` or `X-API-Key:
 | `GET` | `/api/auth/keys` | `admin` | List all API keys (metadata only). |
 | `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke every API key with this name. KV can take a minute or more to apply this everywhere. |
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
-| `GET` | `/api/telemetry/:id` | `admin` | Get all events for a specific request or upload ID. |
+| `GET` | `/api/telemetry/:id` | `admin` | Get the events for a request or upload ID. Looks only at the 500 oldest entries of the log. |
 | `POST` | `/api/admin/notebook-vectors/rewrite` | `admin` | Make older notebook chunks searchable. See [UPGRADING.md](UPGRADING.md). |
 | `POST` | `/api/admin/reindex` | `admin` | Import every stored upload again, or continue doing so. See [UPGRADING.md](UPGRADING.md). |
 | `GET` | `/api/admin/reindex` | `admin` | Progress, and the files that failed or were imported in part. |
@@ -110,7 +113,6 @@ Every API request and ingestion lifecycle event writes a structured `TelemetryEn
 - Request ID, timestamp, HTTP method/path/status
 - Duration in milliseconds
 - Auth key identity (name, not the raw key)
-- Ingestion progress (started, batch_complete, completed, failed)
-- Error details with stack traces
+- For imports: started, completed or failed, and the message of the error
 
 Query telemetry via `GET /api/telemetry` (admin scope required).
