@@ -27,6 +27,11 @@ const oldRecord = (app: App, id: string, record: Record<string, unknown> = {}) =
   app.vectors.push({ id, score: 0.9, metadata: {} })
 }
 
+const addSource = (app: App, key: string, type: string) => {
+  app.all(`INSERT INTO notebooks (id, workspace_id, title, type, instructions, created_at, updated_at) VALUES ('n', 'w', 'N', 'dev_docs', '', '', '')`)
+  app.all(`INSERT INTO sources (id, workspace_id, notebook_id, title, type, r2_object_key, content_hash, status, created_at) VALUES ('s', 'w', 'n', 'S', ?, ?, '', 'indexed', '')`, type, key)
+}
+
 describe('importing the stored uploads again', () => {
   it('imports every file, and says what it left out', async () => {
     const app = deployment()
@@ -57,11 +62,15 @@ describe('importing the stored uploads again', () => {
     })
   })
 
+  it.each([['chat_export', 'failed'], ['markdown', 'no_conversations']])('calls a damaged file that a notebook uses as %s %s', async (type, outcome) => {
+    const app = deployment()
+    addSource(app, app.store('[{"uuid": "a", "chat_mess').key, type)
+    expect((await reindex(app)).files).toMatchObject({ failed: 0, no_conversations: 0, [outcome]: 1 })
+  })
+
   it.each(['[a link](https://example.test) and more', '{{ template }}', '[1] a footnote', [chat('a', turns(1))]])('does not call the notebook file %j damaged', async (text) => {
     const app = deployment()
-    const { key } = app.store(text, 'notes.md')
-    app.all(`INSERT INTO notebooks (id, workspace_id, title, type, instructions, created_at, updated_at) VALUES ('n', 'w', 'N', 'dev_docs', '', '', '')`)
-    app.all(`INSERT INTO sources (id, workspace_id, notebook_id, title, type, r2_object_key, content_hash, status, created_at) VALUES ('s', 'w', 'n', 'S', 'markdown', ?, '', 'indexed', '')`, key)
+    addSource(app, app.store(text, 'notes.md').key, 'markdown')
     expect(await reindex(app)).toMatchObject({ files: typeof text === 'string' ? { no_conversations: 1, failed: 0 } : { imported: 1 }, incomplete_files: [] })
   })
 
@@ -152,7 +161,7 @@ describe('importing the stored uploads again', () => {
 })
 
 describe('when something fails', () => {
-  it('ends the same after a crash at any database or queue call', async () => {
+  it.each(['fails', 'kills the Worker'])('ends the same after any database or queue call %s', async (how) => {
     const prepare = () => {
       const app = deployment()
       app.store([chat('a', turns(5))])
@@ -168,10 +177,18 @@ describe('when something fails', () => {
       const app = prepare()
       await start(app)
       let calls = 0
+      let dead = false
+      const never = new Promise<never>(() => {})
+      const statement = { bind: () => statement, first: () => never, all: () => never, run: () => never }
       const failOnce = <T extends object>(target: T, method: keyof T) => {
         const original = target[method] as (...args: unknown[]) => unknown
         target[method] = ((...args: unknown[]) => {
-          if (++calls === at) throw new Error('connection lost')
+          if (++calls === at) {
+            if (how === 'fails') throw new Error('connection lost')
+            dead = true
+            void app.kill()
+          }
+          if (dead) return method === 'prepare' ? statement : never
           return original.apply(target, args)
         }) as T[keyof T]
       }
@@ -180,15 +197,16 @@ describe('when something fails', () => {
       failOnce(app.env.INGESTION_QUEUE, 'send')
       failOnce(app.env.UPLOADS_BUCKET, 'list')
       failOnce(app.env.KV, 'list')
-      await app.deliver()
+      await app.deliver(Infinity, () => void (dead = false))
       if (calls < at) break
       crashes++
       expect((await status(app)).phase, `call ${at}`).toBe('finished')
       expect((await status(app)).files, `call ${at}`).toEqual({ pending: 0, imported: 2, partial: 0, no_conversations: 9, failed: 0 })
       expect(app.state(), `call ${at}`).toEqual(clean.state())
+      expect(app.deadLetters, `call ${at}`).toEqual([])
     }
     expect(crashes).toBeGreaterThan(80)
-  }, 20_000)
+  }, 60_000)
 
   it('marks a file that fails three times as failed, and goes on', async () => {
     const app = deployment()
@@ -208,42 +226,46 @@ describe('when something fails', () => {
     expect((await reindex(app)).files).toMatchObject({ imported: 2, failed: 0 })
   })
 
-  it('goes on after a file that kills the Worker every time', async () => {
+  it('goes on after files that kill the Worker every time', async () => {
     const app = deployment()
     const once = app.store([chat('a', turns(1))]).key
-    const always = app.store([chat('b', turns(1))]).key
-    app.store([chat('c', turns(1))])
-    await start(app)
+    const always = [app.store([chat('b', turns(1))]).key, app.store([chat('c', turns(1))]).key]
+    app.store([chat('d', turns(1))])
     let kills = 0
-    const bucket = app.env.UPLOADS_BUCKET
-    const get = bucket.get
-    // Out of memory: nothing after this call runs, so D1 cannot be written either.
-    const db = app.env.DB!
-    const dbPrepare = db.prepare
-    bucket.get = (async (name: string) => {
-      db.prepare = dbPrepare
-      if (name !== always && (name !== once || kills > 0)) return get(name)
-      kills++
-      db.prepare = () => { throw new Error('killed') }
-      throw new Error('killed')
-    }) as typeof get
-    const { sent } = app
-    for (let next = sent.shift(), message = 0; next && message < 20; next = sent.shift(), message++) {
-      for (let attempts = 1, retry = true; retry && attempts <= 4; attempts++) {
-        retry = false
-        db.prepare = dbPrepare
-        const { default: worker } = await import('../../index')
-        await worker.queue(
-          { messages: [{ body: next, attempts, ack: () => undefined, retry: () => void (retry = true) }] } as never,
-          app.env
-        )
-      }
-    }
-    db.prepare = dbPrepare
-    expect(await status(app)).toMatchObject({
-      phase: 'finished', files: { imported: 2, failed: 1 },
-      incomplete_files: [{ file: always, error: expect.stringContaining('without an error') }],
+    const { get } = app.env.UPLOADS_BUCKET
+    app.env.UPLOADS_BUCKET.get = (async (name: string) =>
+      always.includes(name) || (name === once && kills++ === 0) ? app.kill() : get(name)) as typeof get
+    expect(await reindex(app)).toMatchObject({
+      phase: 'finished', files: { imported: 2, failed: 2 },
+      incomplete_files: always.map((file) => ({ file, error: expect.stringContaining('cut short') })),
     })
+    expect(app.deadLetters).toEqual([])
+  })
+
+  it('finds out which part of a long file kills the Worker, and keeps the rest', async () => {
+    const app = deployment()
+    app.store(Array.from({ length: 250 }, (_, n) => chat(`m${n}`, [[`Question ${n}.`, 'Yes.']])))
+    app.store([chat('z', turns(1))])
+    const { run } = app.env.AI
+    app.env.AI.run = (async (model: string, input: { input: string[] }) =>
+      input.input.some((text) => text.includes('Question 150.')) ? app.kill() : run.call(app.env.AI, model as never, input as never)) as unknown as Ai['run']
+    expect(await reindex(app)).toMatchObject({ phase: 'finished', files: { imported: 1, failed: 1 }, indexed: 101 })
+    expect(app.deadLetters).toEqual([])
+  })
+
+  it('keeps trying, and says why it waits, when no file or record is to blame', async () => {
+    const app = deployment()
+    app.store([chat('a', turns(1))])
+    const { list } = app.env.UPLOADS_BUCKET
+    app.env.UPLOADS_BUCKET.list = app.kill
+    await start(app)
+    await app.deliver(6)
+    expect((await app.call('/api/reindex')).body).toMatchObject({ phase: 'listing', problem: expect.stringContaining('cut short') })
+    expect(app.delays.slice(1)).toEqual(Array(6).fill(300))
+    app.env.UPLOADS_BUCKET.list = list
+    await app.deliver()
+    expect(await status(app)).toMatchObject({ phase: 'finished', problem: null, files: { imported: 1 } })
+    expect(app.deadLetters).toEqual([])
   })
 
   it('says why it waits while files cannot be listed, for as long as that lasts', async () => {
@@ -292,14 +314,13 @@ describe('when something fails', () => {
       const has = (id: string) => input.input.some((text) => text.includes(`Old words of ${id}`))
       if (once.length > 0 && has(once[0][0])) throw new Error(once.shift()![1])
       if (has('r10')) throw new Error('5006: bad input')
-      if (input.input.length === 1 && has('r12') && singles++ === 0) throw new Error(quota)
+      if (input.input.length === 1 && has('r12') && singles++ < 3) throw new Error(quota)
       return run.call(app.env.AI, model as never, input as never)
     }) as unknown as Ai['run']
     let singles = 0
     expect(await reindex(app)).toMatchObject({ copied_records: 59, incomplete_files: [{ file: 'conv:r10' }], files: { failed: 1 } })
-    expect(singles).toBeGreaterThan(0)
-    // Three waits, two tries of the first page, two of r10 alone, one more wait, one try of the second page.
-    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([3600, 3600, 3600, 30, 600, 30, 600, 3600, 30])
+    // Three waits, two tries of the first page, two of r10 alone, three waits for r12 alone, one try of the second page.
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([3600, 3600, 3600, 30, 600, 30, 600, 3600, 3600, 3600, 30])
   })
 
   it('copies every old record one by one within the 50 queries of the free plan', async () => {
@@ -310,8 +331,10 @@ describe('when something fails', () => {
     await app.deliver(Infinity, () => void (app.db.calls.queries = 0))
     app.db.calls.limit = Infinity
     expect(await status(app)).toMatchObject({ phase: 'finished', copied_records: 30, files: { failed: 0 }, incomplete_files: [] })
-    // The whole page is too much, twice. After that, no run reaches the limit.
-    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 600])
+    // The whole page is too much, twice. After that, no run reaches the limit. Such a run cannot store that
+    // it is done either, so it is delivered again and sends a second message (300), which is ignored.
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([30, 300, 600, 300])
+    expect(app.deadLetters).toEqual([])
   })
 
   it('tries a record again before giving up on it, and once more after a new start', async () => {
@@ -330,22 +353,17 @@ describe('when something fails', () => {
     expect(await reindex(other)).toMatchObject({ copied_records: 2, files: { failed: 0 } })
   })
 
-  it('goes on after an old record that kills the Worker every time', async () => {
+  it('goes on after old records that kill the Worker every time', async () => {
     const app = deployment()
-    for (const id of ['a', 'b', 'c']) oldRecord(app, id)
+    for (const id of ['a', 'b', 'c', 'd']) oldRecord(app, id)
     const { run } = app.env.AI
-    const db = app.env.DB!
-    const { prepare, batch } = db
-    app.env.AI.run = (async (model: string, input: { input: string[] }) => {
-      if (!input.input.some((text) => text.includes('Old words of b'))) return run.call(app.env.AI, model as never, input as never)
-      db.prepare = db.batch = () => { throw new Error('killed') }
-      throw new Error('killed')
-    }) as unknown as Ai['run']
-    await start(app)
-    // A new Worker run can use the database again.
-    await app.deliver(Infinity, () => Object.assign(db, { prepare, batch }))
-    Object.assign(db, { prepare, batch })
-    expect(await status(app)).toMatchObject({ phase: 'finished', copied_records: 2, incomplete_files: [{ file: 'conv:b' }] })
+    app.env.AI.run = (async (model: string, input: { input: string[] }) =>
+      input.input.some((text) => /Old words of [bc]/.test(text)) ? app.kill() : run.call(app.env.AI, model as never, input as never)) as unknown as Ai['run']
+    expect(await reindex(app)).toMatchObject({
+      phase: 'finished', copied_records: 2, files: { failed: 2 },
+      incomplete_files: ['conv:b', 'conv:c'].map((file) => ({ file, error: expect.stringContaining('cut short') })),
+    })
+    expect(app.deadLetters).toEqual([])
   })
 
   it('says so when nothing has happened for hours', async () => {

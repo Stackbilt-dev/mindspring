@@ -45,13 +45,14 @@ export class ReindexStore {
     const run = crypto.randomUUID()
     const state = await this.state()
     if (state && state.phase !== 'finished') {
-      // Pages are read again from the first one, because an old cursor may no longer work.
-      await this.db
-        .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, starts = 0, problem = NULL, last_error = NULL, updated_at = ?')
-        .bind(run, now())
-        .run()
-      // Give old records that failed another chance too.
-      await this.db.prepare('DELETE FROM reindex_files WHERE uploaded_at = 0').run()
+      await this.db.batch([
+        // Pages are read again from the first one, because an old cursor may no longer work.
+        this.db
+          .prepare('UPDATE reindex SET run = ?, step = 0, cursor = NULL, starts = 0, problem = NULL, last_error = NULL, updated_at = ?')
+          .bind(run, now()),
+        // Give old records that failed another chance too.
+        this.db.prepare('DELETE FROM reindex_files WHERE uploaded_at = 0'),
+      ])
       return run
     }
     await this.db.batch([
@@ -156,9 +157,9 @@ export class ReindexStore {
     return this.file(key, 'status = ?, indexed = max(indexed, ?), error = ?, checkpoint = NULL', status, indexed, error)
   }
 
-  /** Whether a notebook uses this file. */
-  async inNotebook(key: string): Promise<boolean> {
-    return (await this.db.prepare('SELECT 1 FROM sources WHERE r2_object_key = ? LIMIT 1').bind(key).first()) !== null
+  /** Whether a notebook uses this file, as something other than a chat export. */
+  async isNotebookText(key: string): Promise<boolean> {
+    return (await this.db.prepare(`SELECT 1 FROM sources WHERE r2_object_key = ? AND type <> 'chat_export' LIMIT 1`).bind(key).first()) !== null
   }
 
   /** Which of these uploads were imported completely. */
