@@ -103,7 +103,7 @@ export function openChat(replies, hash = '', reindex = { status: 200, body: { ph
       byId('save-key-btn').listeners.click()
       await new Promise((resolve) => setImmediate(resolve))
     },
-    go: (page) => window._msNavigate(page),
+    go: (page, data) => window._msNavigate(page, data),
     html: () => byId('app-main').innerHTML,
     results: () => byId('search-results').innerHTML,
     element: byId,
