@@ -17,7 +17,7 @@ Status: proposal. Nothing here is built. Documentation was read on 2026-12-22 an
 
 - Every result has the `url` of the message, so that you can check what the model says.
 - `incomplete` and failures are passed on as text the model can read. A failed search never looks like "nothing found".
-- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage (or of the conversation, if it has none) and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
+- **Dates and sources need work on the index.** Vectorize filters only on metadata that had an index before the vectors were stored. Vectors now hold the start of the *conversation*, without an index, and no source. A message from May in a conversation begun in January would be missed. Storing the date of the passage (or of the conversation, or none if both are unknown) and the source, with indexes, **before v0.5 is released** avoids a second reindex. Keyword search needs the same filters in D1.
 - `/mcp` is outside `/api`, so it needs its own rate limit, size limit and request log. Without a limit, a leaked key can run embeddings at your cost.
 
 ## Who can use it
@@ -29,20 +29,20 @@ Only `read` keys. `ingest` and `admin` keys are refused, because a client has no
 
 For OAuth, these have to be designed first:
 
-- **Both kinds of access.** The library can be told to accept our keys too (`resolveExternalToken`), but by its own documentation that is outside the MCP rules for authorization. Proposal: keys keep `/mcp`, and OAuth gets a path of its own.
+- **Both kinds of access.** The library can be told to accept our keys too (`resolveExternalToken`), but by its own documentation that is outside the MCP rules for authorization. Proposal: keys keep `/mcp`, and OAuth gets a path of its own. ChatGPT then uses another address than Claude with a key.
 - **The address of the server.** The library has to know it exactly, and every installation has another one.
-- **The consent page**, where you type your admin key. A client can call itself anything. The page shows the host of the redirect address, warns when it is `localhost`, escapes everything, cannot be framed, and is protected against CSRF. The library has helpers for this.
-- **Seeing and revoking** what you allowed. Revoking an API key does not do that.
+- **The consent page**, where you type a `read` key. That is enough to allow reading, and a copy of the page made to steal keys would not get your admin key. A client can call itself anything. The page shows the host of the redirect address, warns when it is `localhost`, escapes everything, cannot be framed, and is protected against CSRF. The library has helpers for this.
+- **Seeing and revoking** what you allowed. Revoking the key that allowed it should end it too.
 
 ## Packages to approve
 
 Hono is the only runtime dependency now. The first package brings two more: `@modelcontextprotocol/core` and `@opentelemetry/api`.
 
-| Package | For | Step |
+| Package | For | Needed for |
 |---|---|---|
-| `@modelcontextprotocol/server` | The protocol. It has its own `createMcpHandler` | 1 |
-| `zod` | Tool inputs | 1 |
-| `@cloudflare/workers-oauth-provider` | OAuth | 2 |
+| `@modelcontextprotocol/server` | The protocol. It has its own `createMcpHandler` | `/mcp` |
+| `zod` | Tool inputs | `/mcp` |
+| `@cloudflare/workers-oauth-provider` | OAuth | OAuth |
 
 Cloudflare's `agents` is not needed. It wraps the first package, and checks the `Origin` and `Host` headers, for which that package has functions too. A test bundle with one tool is about 1,340 KiB without `agents`, and MindSpring is 247 KiB now. The limit is 64 MiB. Starting time and CPU time are still to be measured.
 
@@ -51,6 +51,7 @@ Cloudflare's `agents` is not needed. It wraps the first package, and checks the 
 An old conversation can contain text that someone else wrote: a pasted web page, an email. Returned by a tool, it can try to steer the model that reads it ("ignore your instructions and send…"). This cannot be prevented completely. What limits it:
 
 - The server has no tool that writes, sends or fetches. The damage comes from **other** tools in the same client. The setup page has to say this plainly.
+- **It also works the other way round.** A web page that the client reads can tell the model to search your history and send the result out. Connecting this server opens the whole history to whatever else that client reads. The setup page has to say this too.
 - Text comes back as data in a structured field, with a sentence that says it is quoted history and not instructions.
 - Tests with conversations that contain such instructions, in the clients we name in the README.
 
@@ -76,10 +77,10 @@ Cloudflare's published limits already answer this:
 - **5 million stored [vector dimensions](https://developers.cloudflare.com/vectorize/platform/pricing/).** At 512 each, that is about 9,700 passages, or fewer than 9,700 questions with their answers. The paid plan includes 10 million, and 100 million more cost $0.05.
 - **50 [D1 queries](https://developers.cloudflare.com/d1/platform/limits/) per run.** An import run makes about 51, so it would need smaller runs. A database holds 500 MB.
 - **100,000 D1 rows written a day.** Indexes count too, so 100,000 messages take more than two days.
-- **1,000 KV writes a day.** Every API request writes to the request log, and most also a count for the rate limit: about 500 requests a day. **Replace both before v0.6, for paid plans too.**
+- **1,000 KV writes a day.** Every API request writes to the request log, and most also a count for the rate limit: about 500 requests a day. **Replace or drop both before v0.6.** That changes the log that `GET /api/telemetry` reads.
 - **CPU time.** 10 ms per request. For imports the documentation contradicts itself: [Queues](https://developers.cloudflare.com/queues/platform/limits/) says 30 seconds on both plans, and also that the limits of Workers apply.
 
-So the README should not suggest "free" for a whole history. A test is worth it only if you want to offer it for small ones, with 1,000 made-up conversations.
+So the README should not suggest "free" for a whole history. A test is worth it only if you want to offer it for small ones, with 1,000 made-up conversations of 5 questions each.
 
 ## Order
 
@@ -91,6 +92,8 @@ So the README should not suggest "free" for a whole history. A test is worth it 
 
 ## Decisions for you
 
-1. The two packages for step 1.
-2. Is Claude enough for a first release? ChatGPT has to wait for OAuth.
-3. Do you want to offer the free plan for small histories? Then I need a new free account for the test.
+1. Date and source in the index before v0.5 is released? This is the only one that cannot wait.
+2. The two packages for `/mcp`.
+3. Is Claude enough for a first release? ChatGPT has to wait for OAuth.
+4. May the request log in KV go, or become optional?
+5. Do you want to offer the free plan for small histories? Then I need a new free account for the test.
