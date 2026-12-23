@@ -19,12 +19,12 @@ import type { ConversationRecord, Env, IngestionMessage } from './types'
 const MAX_STARTS = 3
 /** Before the second and the third try. After that there is nothing to wait for. */
 const RETRY_SECONDS = [30, 600]
-/** After any other failure, for example when R2 cannot list the files. */
+/** After a crash, and after any other failure, for example when R2 cannot list the files. */
 const OUTAGE_SECONDS = 300
 /** A run copies this many old records one by one: the free plan allows 50 D1 queries, and each takes about 7. */
 const SINGLE_RECORDS_PER_RUN = 4
 const FAILED = 'Something failed. The import waits and tries again. An admin can see the error at GET /api/admin/reindex.'
-const STOPPED = 'The import stopped without an error, for example because it ran out of memory or CPU time.'
+const CUT_SHORT = 'The import was cut short, for example because it reached a limit on memory, CPU time or D1 queries.'
 
 /** Failures that say nothing about the file: wait and try again, however long it takes. */
 const WAIT_SECONDS: Partial<Record<AiFailureCode, number>> = {
@@ -38,7 +38,7 @@ const WAIT_SECONDS: Partial<Record<AiFailureCode, number>> = {
 class Pause extends Error {
   readonly error: string
   constructor(cause: unknown, readonly delaySeconds: number) {
-    super(cause instanceof AiModelError ? cause.message : FAILED)
+    super(cause instanceof AiModelError ? cause.message : cause === CUT_SHORT ? `${CUT_SHORT} It waits and tries again.` : FAILED)
     this.error = String(cause)
   }
 }
@@ -73,9 +73,10 @@ export async function continueReindex(
   let state = await store.state()
   if (!state || state.run !== run || step < state.step) return
 
-  // After a crash, do a little at a time: what crashes it again is then alone in its message.
-  let batches = attempt > 1 ? 1 : BATCHES_PER_RUN
-  let pause: Pause | undefined
+  // The last run of this message did not finish. The queue delivers it only 4 times, so do not
+  // risk another crash: go on in a new message. D1 has the count of what was being tried.
+  let pause = attempt > 1 ? new Pause(CUT_SHORT, OUTAGE_SECONDS) : undefined
+  let batches = pause ? 0 : BATCHES_PER_RUN
   try {
     while (batches > 0 && state.phase !== 'finished') {
       batches -= await advance(state, batches, store, env)
@@ -151,7 +152,7 @@ async function copyPage(records: ConversationRecord[], { run, starts }: ReindexS
 async function copyOneByOne(records: ConversationRecord[], store: ReindexStore, env: Env): Promise<void> {
   for (const record of records) {
     const key = recordKey(record)
-    const starts = await store.failRecord(key, record.upload_id, STOPPED)
+    const starts = await store.failRecord(key, record.upload_id, CUT_SHORT)
     try {
       await copy([record], env)
       await store.forgetRecord(key)
@@ -173,7 +174,7 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
   if (!file) return null
   const key = file.r2_key
   if (file.starts >= MAX_STARTS) {
-    await store.finishFile(key, 'failed', { error: file.error ?? STOPPED })
+    await store.finishFile(key, 'failed', { error: file.error ?? CUT_SHORT })
     return 1
   }
 
@@ -181,7 +182,9 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
   let result: FileImport
   try {
     const fileName = key.split('/').slice(2).join('/')
-    result = await orPause(importFile({ r2Key: key, uploadId: file.upload_id, fileName }, env, { resume: file.checkpoint, batches }))
+    // After a failure, one batch at a time: what fails again then costs only its own batch.
+    const max = file.starts > 0 ? 1 : batches
+    result = await orPause(importFile({ r2Key: key, uploadId: file.upload_id, fileName }, env, { resume: file.checkpoint, batches: max }))
   } catch (err) {
     if (err instanceof UnusableFileError) {
       await store.finishFile(key, 'no_conversations')
@@ -199,7 +202,7 @@ async function importNextFile(batches: number, store: ReindexStore, env: Env): P
   if (result.done) {
     const [status, details] = outcome(result)
     // Notebook text can start like JSON does. It is not a damaged export.
-    const isText = status === 'failed' && (await store.inNotebook(key))
+    const isText = status === 'failed' && (await store.isNotebookText(key))
     await store.finishFile(key, isText ? 'no_conversations' : status, isText ? {} : details)
   }
   else await store.saveCheckpoint(key, result.checkpoint)
