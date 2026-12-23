@@ -96,7 +96,7 @@ npm run setup
 
 Then open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), go to **Settings**, enter the admin key, and upload your export.
 
-If setup stops, it says which command failed. Fix that and run it again: it continues with what is missing.
+If setup stops, it says which command failed. Fix that and run it again: it continues with what is missing. If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` to the one to use.
 
 ### Updating
 
@@ -194,8 +194,8 @@ Conversations are now stored in D1 and in a new Vectorize index. Those from earl
 1. Before deploying, create the index and the tables:
 
    ```bash
-   wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
-   wrangler d1 migrations apply mindspring-db --remote
+   npx wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
+   npx wrangler d1 migrations apply mindspring-db --remote
    ```
 
 2. Deploy, then start the import with an `admin` key:
@@ -225,7 +225,7 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
 1. Before deploying, create the index. Do this even if you have no notebooks yet, or the first one you add will not be searchable:
 
    ```bash
-   wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
+   npx wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
    ```
 
 2. Deploy. If you already have notebook content, call this with an `admin` key. Each call handles 20 chunks. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
@@ -348,7 +348,7 @@ npm install
 # Local development: put an ADMIN_KEY in .dev.vars, and create the local tables once
 cp .dev.vars.example .dev.vars
 npx wrangler d1 migrations apply DB --local
-npm run dev
+npx wrangler dev --local
 
 # Type check
 npm run type-check

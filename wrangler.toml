@@ -2,9 +2,8 @@
 #
 # "npm run setup" creates everything this file names, and deploys. See README.md.
 #
-# There are no resource IDs here on purpose. The first deploy creates the KV
-# namespace and may write its ID into this file: keep it or discard it, but do not
-# commit it. Without IDs, Wrangler keeps using the resources of the deployed Worker.
+# There are no resource IDs here on purpose. Without them, Wrangler keeps using the
+# KV namespace and the database of the Worker that is deployed. Do not commit yours.
 
 name = "mindspring"
 main = "src/index.ts"
