@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { deployment } from './deployment'
-import { ADMIN_KEY } from './fake-env'
+import { ADMIN_KEY, backgroundWork } from './fake-env'
 
 type App = ReturnType<typeof deployment>
 const create = async (app: App, name: string, scope = 'read') => app.call('/api/auth/keys', { name, scope }, ADMIN_KEY)
 const revoke = (app: App, name: string) => app.call(`/api/auth/keys/${encodeURIComponent(name)}`, undefined, ADMIN_KEY, 'DELETE')
-const list = async (app: App) => (await app.call('/api/auth/keys', undefined, ADMIN_KEY)).body.keys as Array<{ name: string; revoked: boolean; lastUsedAt: string | null }>
+const list = async (app: App) => (await app.call('/api/auth/keys', undefined, ADMIN_KEY)).body.keys as Array<{ name: string | null; revoked: boolean; lastUsedAt: string | null }>
 const statusWith = async (app: App, key: string) => (await app.call('/api/conversations', undefined, key)).status
 
 describe('API keys', () => {
@@ -23,17 +23,17 @@ describe('API keys', () => {
       return value
     }) as typeof get
     await statusWith(app, apiKey)
-    await new Promise((resolve) => setTimeout(resolve))
+    await backgroundWork()
     expect(await statusWith(app, apiKey)).toBe(401)
   })
 
   it('lists and revokes a key that was written by hand', async () => {
     const app = deployment()
-    app.kv.set('apikey:by-hand', JSON.stringify({ name: 'bootstrap', scope: 'admin', createdAt: '2025-01-01T00:00:00Z', lastUsedAt: null, revoked: false }))
+    app.kv.set('apikey:ms_by-hand', JSON.stringify({ name: 'bootstrap', scope: 'admin', createdAt: '2025-01-01T00:00:00Z', lastUsedAt: null, revoked: false }))
     expect((await list(app)).map((key) => key.name)).toContain('bootstrap')
-    expect(JSON.stringify(await list(app))).not.toContain('by-hand')
+    expect(JSON.stringify(await list(app))).not.toContain('ms_by-hand')
     expect(await revoke(app, 'bootstrap')).toEqual({ status: 200, body: { revoked: true, name: 'bootstrap' } })
-    expect(await statusWith(app, 'by-hand')).toBe(401)
+    expect(await statusWith(app, 'ms_by-hand')).toBe(401)
     expect((await revoke(app, 'no such key')).status).toBe(404)
   })
 
@@ -59,9 +59,46 @@ describe('API keys', () => {
     const lastUsed = async () => (await list(app)).find((key) => key.name === 'laptop')!.lastUsedAt
     expect(await lastUsed()).toBeNull()
     await statusWith(app, apiKey)
-    await new Promise((resolve) => setTimeout(resolve))
+    await backgroundWork()
     expect(Date.now() - Date.parse((await lastUsed())!)).toBeLessThan(10_000)
     expect(JSON.stringify(await list(app))).not.toContain(apiKey)
+  })
+
+  it('still lists, creates and revokes keys when one record cannot be read', async () => {
+    const app = deployment()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { apiKey } = (await create(app, 'laptop')).body
+    // The first is what Windows PowerShell 5.1 makes of JSON in quotes.
+    const broken = ['{name:bootstrap,scope:admin,revoked:false}', 'null', '"text"', '{"scope":"admin"}', '{"name":"x","scope":"root"}']
+    broken.forEach((record, n) => app.kv.set(`apikey:broken-${n}`, record))
+    expect((await create(app, 'phone')).status).toBe(201)
+    expect((await revoke(app, 'laptop')).status).toBe(200)
+    expect(await statusWith(app, apiKey)).toBe(401)
+    const keys = await list(app)
+    expect(keys.filter((key) => key.name === null)).toHaveLength(broken.length)
+    expect(keys.map((key) => key.name)).toEqual(expect.arrayContaining(['laptop', 'phone', 'admin']))
+    for (const n of broken.keys()) expect(await statusWith(app, `broken-${n}`), broken[n]).toBe(401)
+    expect(log).toHaveBeenCalled()
+    expect(JSON.stringify([log.mock.calls, keys])).not.toContain('broken-')
+    log.mockRestore()
+  })
+
+  it('keeps the time of use apart for a new key with the name of a revoked one, however long', async () => {
+    const app = deployment()
+    const name = 'é'.repeat(400) // KV keys have at most 512 bytes
+    const { get } = app.env.KV
+    app.env.KV.get = (async (key: string) => {
+      if (new TextEncoder().encode(key).length > 512) throw new Error('KV GET failed: 414')
+      return get(key)
+    }) as typeof get
+    const first = (await create(app, name)).body.apiKey
+    await statusWith(app, first)
+    await backgroundWork()
+    await revoke(app, name)
+    await create(app, name)
+    const [old, fresh] = (await list(app)).filter((key) => key.name === name).sort((a, b) => Number(b.revoked) - Number(a.revoked))
+    expect(old.lastUsedAt).not.toBeNull()
+    expect(fresh.lastUsedAt).toBeNull()
   })
 
   it('answers, and logs the reason, when that cannot be stored', async () => {
@@ -73,7 +110,7 @@ describe('API keys', () => {
       return put(key, ...rest)
     }) as typeof put
     expect(await statusWith(app, ADMIN_KEY)).toBe(200)
-    await new Promise((resolve) => setTimeout(resolve))
+    await backgroundWork()
     expect(log.mock.calls.flat().join(' ')).toContain('daily limit')
     log.mockRestore()
   })
@@ -89,7 +126,7 @@ describe('API keys', () => {
     }) as typeof put
     for (let n = 0; n < 5; n++) {
       await statusWith(app, apiKey)
-      await new Promise((resolve) => setTimeout(resolve))
+      await backgroundWork()
     }
     expect(writes).toBe(1)
   })

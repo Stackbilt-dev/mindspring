@@ -1,4 +1,5 @@
 import type { Context, Next } from 'hono'
+import { sha256Hex } from './hash'
 import type { Env, AppVariables, ApiKeyRecord, ApiKeyScope } from './types'
 
 export type { ApiKeyRecord, ApiKeyScope }
@@ -64,32 +65,47 @@ function extractApiKey(c: Context<{ Bindings: Env; Variables: AppVariables }>): 
 }
 
 const LAST_USED_EVERY_MS = 60 * 60 * 1000
-const lastUsedKey = (name: string) => `keyused:${name}`
+/** By key and not by name, because a name can be used again after its key was revoked. */
+const lastUsedKey = async (key: string) => `keyused:${await sha256Hex(key)}`
 
 /** Not in the key's own record: writing that back could undo a revocation made meanwhile. */
-async function rememberUse(name: string, kv: KVNamespace): Promise<void> {
-  const last = await kv.get(lastUsedKey(name))
+async function rememberUse(key: string, kv: KVNamespace): Promise<void> {
+  const entry = await lastUsedKey(key)
+  const last = await kv.get(entry)
   if (last && Date.now() - Date.parse(last) < LAST_USED_EVERY_MS) return
-  await kv.put(lastUsedKey(name), new Date().toISOString())
+  await kv.put(entry, new Date().toISOString())
 }
 
-/** Every key, also one that was written to KV by hand. */
-export async function listApiKeys(kv: KVNamespace): Promise<Array<{ key: string; record: ApiKeyRecord }>> {
-  const keys: Array<{ key: string; record: ApiKeyRecord }> = []
+/** Null for a record that is not one, such as JSON that lost its quotes on a command line. */
+function parseRecord(raw: string): ApiKeyRecord | null {
+  try {
+    const record = JSON.parse(raw) as ApiKeyRecord | null
+    if (typeof record?.name === 'string' && Object.hasOwn(SCOPE_HIERARCHY, record.scope)) return record
+    throw new Error('It needs a name and a scope')
+  } catch (err) {
+    console.error('An API key record in KV cannot be used:', err instanceof SyntaxError ? 'not valid JSON' : String(err))
+    return null
+  }
+}
+
+/** Every key, also one that was written to KV by hand. `record` is null if it cannot be read: nobody can use that key. */
+export async function listApiKeys(kv: KVNamespace): Promise<Array<{ key: string; record: ApiKeyRecord | null }>> {
+  const keys: Array<{ key: string; record: ApiKeyRecord | null }> = []
   let cursor: string | undefined
   do {
     const page = await kv.list({ prefix: KEY_PREFIX, cursor })
-    for (const { name } of page.keys) {
-      const raw = await kv.get(name)
-      if (raw) keys.push({ key: name.slice(KEY_PREFIX.length), record: JSON.parse(raw) as ApiKeyRecord })
-    }
+    const records = await Promise.all(page.keys.map(({ name }) => kv.get(name)))
+    records.forEach((raw, i) => {
+      if (raw !== null) keys.push({ key: page.keys[i].name.slice(KEY_PREFIX.length), record: parseRecord(raw) })
+    })
     cursor = page.list_complete ? undefined : page.cursor
   } while (cursor)
   return keys
 }
 
 /** To the hour. Earlier versions kept it in the record. */
-export const lastUsedAt = async (record: ApiKeyRecord, kv: KVNamespace) => (await kv.get(lastUsedKey(record.name))) ?? record.lastUsedAt
+export const lastUsedAt = async (key: string, record: ApiKeyRecord, kv: KVNamespace) =>
+  (await kv.get(await lastUsedKey(key))) ?? record.lastUsedAt
 
 /** POST routes that change nothing. They are POST only because of their body. */
 const NOTEBOOK_READS = /^\/api\/v2\/workspaces\/[^/]+\/(search|notebooks\/[^/]+\/(search|chat))$/
@@ -131,7 +147,10 @@ export function requireAuth(requiredScope: ApiKeyScope) {
       return c.json({ error: 'Invalid API key' }, 401)
     }
 
-    const record: ApiKeyRecord = JSON.parse(recordRaw)
+    const record = parseRecord(recordRaw)
+    if (!record) {
+      return c.json({ error: 'Invalid API key' }, 401)
+    }
 
     if (record.revoked) {
       return c.json({ error: 'API key has been revoked' }, 401)
@@ -150,7 +169,7 @@ export function requireAuth(requiredScope: ApiKeyScope) {
 
     // After the response, because the request does not depend on it
     c.executionCtx.waitUntil(
-      rememberUse(record.name, c.env.KV).catch((err) => console.error('Could not store when the API key was used:', err))
+      rememberUse(apiKey, c.env.KV).catch((err) => console.error('Could not store when the API key was used:', err))
     )
 
     // Attach identity to context for downstream use
