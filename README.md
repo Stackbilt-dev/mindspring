@@ -34,7 +34,7 @@ npx wrangler login
 npm run setup
 ```
 
-Setup prints an **admin key** once. Store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed. If setup stops, it says which command failed. Fix that and run it again.
+Setup prints an **admin key** once. Store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed. If setup stops, it says which command failed. Fix that and run it again. If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` to the one to use.
 
 **2. Get your export** from [ChatGPT](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) or [Claude](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data). You ask for it in the settings, and get a .zip to download later. Claude's link works for 24 hours.
 
