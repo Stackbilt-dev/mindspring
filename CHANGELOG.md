@@ -18,6 +18,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- A page no longer loses what you typed when a search, an answer or the progress of an import arrives for another page.
 - Each group of endpoints has its own rate limit. All of them shared one count, some requests counted twice, and asking for the progress of an import counted as an upload, so the documented limits did not apply.
 - A revoked API key no longer works again because a request with it was still running. Look at `GET /api/auth/keys` for keys you had revoked that say `"revoked": false`, and revoke them again. This revokes every key with that name, so if a newer key has the same name, create one with another name first.
 - The key list includes keys that were written to KV by hand, and they can be revoked by name. A name that a working key has can no longer be used for a second one, which made the first impossible to revoke.

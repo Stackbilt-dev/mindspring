@@ -268,7 +268,7 @@ Agent-first integration docs are in [`docs/AGENT_API_GUIDE.md`](docs/AGENT_API_G
 The upload page takes the export as you downloaded it, one or several files at a time:
 
 - **ChatGPT:** the .zip, or `conversations.json`, or the numbered files that [larger exports](https://help.openai.com/en/articles/9106926-how-to-export-your-chatgpt-data) can have instead
-- **Claude:** the .zip, or `conversations.json`. An export can come as [several .zip files](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data): choose them all. If you only get a `manifest.json`, open it and download the files it links to
+- **Claude:** the .zip, or `conversations.json`. If you get [several .zip files](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data), choose them all: the page says which ones have no conversations. If you only get a `manifest.json`, open it and download the files it links to
 
 In a .zip, the page looks for `conversations.json` and for names such as `conversations-000.json`, in any folder. If it finds none, it says so: unpack the .zip and choose the .json files yourself.
 
@@ -351,7 +351,7 @@ KV-backed rate limits protect these endpoints. Each group has its own count, for
 | Uploads | 20 requests/minute per key |
 | Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Their responses have these headers, and a `429` also has `Retry-After`:
+Responses to accepted keys have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets
@@ -387,7 +387,7 @@ src/
 │   ├── types.ts              — Env bindings, shared interfaces
 │   ├── auth.ts               — API key middleware, scope hierarchy
 │   ├── telemetry.ts          — Structured event logging to KV
-│   ├── rate-limit.ts         — KV-backed sliding window rate limiter
+│   ├── rate-limit.ts         — Rate limiter, counts per minute in KV
 │   ├── validate.ts           — Request validation (body size, params, uploads)
 │   ├── stream-parser.ts      — Zero-dep streaming JSON parser for large files
 │   ├── vectorize.ts          — Notebook chunks (Vectorize + KV text)
@@ -414,7 +414,8 @@ src/
 frontend/
 ├── index.html                — App shell (header, nav, main container)
 ├── styles.css                — Infrastructure Noir design system
-└── app.js                    — Vanilla JS SPA (router, API client, pages)
+├── app.js                    — Vanilla JS SPA (router, API client, pages)
+└── export-zip.js             — Finds the conversations in an export .zip
 openapi.yaml                  — OpenAPI 3.1 specification (source of truth)
 wrangler.toml                 — Cloudflare Workers configuration + bindings
 ```
