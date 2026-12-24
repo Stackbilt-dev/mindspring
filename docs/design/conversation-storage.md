@@ -17,7 +17,7 @@
 | `conversations` | ID, title, source, times, content hash, the upload it came from and when that was made, `ready` flag. Without an ID in the export, the ID is derived from the content, so a retry finds the same one. When such a conversation grows, it becomes a second conversation |
 | `messages` | position, role, time, text. Very long texts are split to stay under D1's 2 MB row limit |
 | `messages_fts` | FTS5 index over `messages`, storing no second copy of the text |
-| `conversation_chunks` | first and last message position, text hash, and whether the vector for that text is stored. Notebooks already use the name `chunks` |
+| `conversation_chunks` | first and last message position, hash of the text, date and source, and whether the vector for them is stored. Notebooks already use the name `chunks` |
 | `stale_vectors` | vector IDs still to be deleted |
 
 **A cost of FTS5.** Cloudflare does not support exporting a D1 database that has virtual tables, so `wrangler d1 export` stops working, notebooks included. Its workaround is to drop the virtual table, export and recreate it. Afterwards, run the FTS5 `rebuild` command, or keyword search does not find older messages. The triggers on `messages` stay when the table is dropped, so do not drop or recreate them. Imports fail while the table is gone.
@@ -47,7 +47,7 @@
 **Import.** Conversations are handled 100 at a time, and the rows of all 100 go into one `db.batch()`. A batch ends early at 8 MB of the file, because D1 allows 30 seconds for the whole `db.batch()` call. A run handles up to 10 batches. D1 allows 1,000 queries per run on the paid plan and 50 on the free one, and a `db.batch()` counts as one. A batch with changes needs about seven calls, so on the free plan a run can hit the limit. The retry gets through, because finished batches need only one. What happens to each conversation, with the writes of a whole batch grouped together:
 
 1. Same hash and `ready`: write one row, with two things. If this upload is newer, it becomes the one that the conversation belongs to, so that deleting an older export keeps it ([rules](deletion.md)). If its update time is later, or the same and it was uploaded later, that file's update time and upload time are stored, so that an older export cannot replace it. The two times always come from the same file: a mixed pair could beat a version that is really newer. Importing one file twice, or all files again, writes nothing the second time, unless a file that was uploaded later has an earlier update time. Then the owner is written again each time, with the same result.
-2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
+2. Otherwise the `db.batch()`, which is a transaction, replaces the rows and clears `ready`. Chunks with new text, or another date or source, are marked as not embedded. Vector IDs that no longer exist are listed as stale, and IDs in use again are taken off that list.
 3. Embed and upsert every chunk that is not marked as embedded.
 4. Delete the stale vectors. Then one transaction marks the chunks as embedded, clears the stale list and sets `ready`.
 
@@ -65,7 +65,7 @@ One case depends on the order. Only one upload time is stored, and it can be fro
 
 **Large files.** A consumer run gets 15 minutes, and 30 seconds of CPU unless configured. A run stops after 10 batches and queues a message with the byte offset where the next one starts reading and the file's root type, and the counts of what was skipped. The CPU limit stays at its default: parsing 100 MB took about 0.9 seconds of CPU in Node.
 
-**Before deploying.** D1 is optional today and becomes required. The new vector index and the migrations have to exist before the new version is deployed.
+**Before deploying.** D1 is optional today and becomes required. The new vector index with its metadata indexes, and the migrations, have to exist before the new version is deployed.
 
 **Upgrade.** The Worker never deletes uploads from R2. An admin-only endpoint imports every stored upload again, **one file at a time, oldest upload first**. Nothing imports by itself after deploying: the user starts it.
 

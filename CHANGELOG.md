@@ -9,7 +9,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 `npm run setup` creates the indexes and tables that the first two steps are about, and deploys. The rewrite of notebook content and the import of stored uploads are still up to you.
 
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Notebooks" in docs/UPGRADING.md. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
-- Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
+- Create the new conversation index **and its two metadata indexes**, then apply the database migrations, all before you deploy. The commands are in "Conversations" in docs/UPGRADING.md.
 - After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Conversations" in docs/UPGRADING.md.
 
 ### Breaking
@@ -70,7 +70,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Chat gives the model the passage that matched instead of the start of the conversation.
 - "Similar" uses the stored vectors and no longer calls Workers AI.
 - `/api/stats` counts conversations and messages. Its `description` is now that of the conversation index.
-- Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
+- Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning. Each vector also holds the date of its passage and the source (ChatGPT or Claude), with metadata indexes, for filters in a later version.
 - Importing a newer export updates the conversations that changed, and removes what is gone from them. For the others it only notes that they are in this export too, so that deleting an older one keeps them. It used to skip every conversation it knew.
 - An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`.
 - Imports run one at a time (`max_concurrency = 1`), and a long one continues in new queue messages.

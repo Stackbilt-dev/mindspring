@@ -8,8 +8,14 @@ export interface PreparedConversation extends ExtractedConversation {
   id: string
   key: string
   content_hash: string
-  chunks: Array<Chunk & { text_hash: string }>
+  chunks: Array<Chunk & { metadata: ChunkMetadata; text_hash: string }>
 }
+
+/**
+ * What Vectorize can filter by. Each property needs a metadata index from before the
+ * vector was stored (tools/setup.mjs), so a new one also means storing every vector again.
+ */
+export type ChunkMetadata = { source: ExtractedConversation['source']; create_time?: number }
 
 export interface StoredConversation {
   key: string
@@ -73,7 +79,7 @@ export class ConversationStore {
   /**
    * Replace conversations in one transaction and mark them not ready.
    *
-   * A chunk whose text did not change keeps its `embedded` flag. Chunks past the
+   * A chunk whose text and metadata did not change keeps its `embedded` flag. Chunks past the
    * new end are listed as stale vectors.
    *
    * Throws, and changes nothing, if the upload was deleted while this import was
@@ -83,6 +89,7 @@ export class ConversationStore {
     if (conversations.length === 0) return
     const keys = JSON.stringify(conversations.map((c) => c.key))
     const sizes = JSON.stringify(conversations.map((c) => [c.key, c.chunks.length]))
+    const now = Date.now() / 1000
     const beyondEnd = `EXISTS (
       SELECT 1 FROM json_each(?) AS size
       WHERE size.value ->> 0 = conversation_key AND n >= size.value ->> 1)`
@@ -98,7 +105,7 @@ export class ConversationStore {
       this.db.prepare(`DELETE FROM messages WHERE conversation_key ${KEYS}`).bind(keys),
       ...this.insertAll(
         `INSERT INTO conversations (key, id, title, source, create_time, update_time, content_hash, upload_id, uploaded_at)`,
-        conversations.map((c) => [c.key, c.id, c.title, c.source, c.create_time, c.update_time, c.content_hash, upload.id, upload.uploaded_at]),
+        conversations.map((c) => [c.key, c.id, c.title, c.source, c.create_time ?? now, c.update_time, c.content_hash, upload.id, upload.uploaded_at]),
         `ON CONFLICT (key) DO UPDATE SET title = excluded.title, source = excluded.source,
            create_time = excluded.create_time, update_time = excluded.update_time,
            content_hash = excluded.content_hash, upload_id = excluded.upload_id,

@@ -1,7 +1,7 @@
 import { chunkMessages } from './chunk'
 import { documentInput, embedDocuments } from './conversation-embeddings'
-import { ConversationStore, conversationKey, vectorId, type PreparedConversation, type Upload } from './conversation-store'
-import { extractConversation, type ExtractedConversation } from './extract'
+import { ConversationStore, conversationKey, vectorId, type ChunkMetadata, type PreparedConversation, type Upload } from './conversation-store'
+import { extractConversation, type ExtractedConversation, type ExtractedMessage } from './extract'
 import { sha256Hex } from './hash'
 import type { ImportReport } from './import-report'
 import type { Env } from './types'
@@ -10,7 +10,7 @@ import type { Env } from './types'
  * Part of every content hash. Raise it when extraction or chunking changes, so
  * that the next import of an unchanged conversation indexes it again.
  */
-const INDEX_VERSION = 1
+const INDEX_VERSION = 2
 
 /** Vectorize accepts 1,000 vectors per upsert. It states no limit for deletes. */
 const VECTORS_PER_UPSERT = 500
@@ -105,7 +105,7 @@ async function syncVectors(conversations: PreparedConversation[], store: Convers
       refs.map((ref, j) => ({
         id: vectorId(ref),
         values: vectors[j],
-        metadata: { create_time: byKey.get(ref.conversation_key)!.create_time },
+        metadata: byKey.get(ref.conversation_key)!.chunks[ref.n].metadata,
       }))
     )
   }
@@ -122,16 +122,19 @@ async function prepare(conversation: ExtractedConversation): Promise<PreparedCon
   // SQLite's text functions stop at a NUL character. Chunks are made again from the
   // stored text later, so they have to be made without it here too.
   const messages = conversation.messages.map((m) => ({ ...m, text: m.text.replaceAll('\0', '') }))
-  const content_hash = await sha256Hex(
-    JSON.stringify([INDEX_VERSION, title, messages.map((m) => [m.id, m.role, m.text, m.create_time])])
-  )
-  // Without an ID, the same content still has to map to the same conversation.
-  const id = conversation.id ?? `content-${content_hash.slice(0, 32)}`
+  const content = [title, messages.map((m) => [m.id, m.role, m.text, m.create_time])]
+  const content_hash = await sha256Hex(JSON.stringify([INDEX_VERSION, ...content, conversation.source, conversation.create_time]))
+  // Without an ID, the same content still has to map to the same conversation, also in a later version.
+  const id = conversation.id ?? `content-${(await sha256Hex(JSON.stringify(content))).slice(0, 32)}`
   const chunks = await Promise.all(
-    chunkMessages(messages).map(async (chunk) => ({
-      ...chunk,
-      text_hash: await sha256Hex(documentInput(title, chunk.text)),
-    }))
+    chunkMessages(messages).map(async (chunk) => {
+      const isDated = (m: ExtractedMessage) => m.create_time !== null
+      const dated = messages.slice(chunk.first_position, chunk.last_position + 1).find(isDated) ?? messages.slice(0, chunk.first_position).reverse().find(isDated)
+      const create_time = dated?.create_time ?? conversation.create_time
+      const metadata: ChunkMetadata = { source: conversation.source, ...(create_time === null ? {} : { create_time }) }
+      // With the metadata, because Vectorize can change that only together with the vector.
+      return { ...chunk, metadata, text_hash: await sha256Hex(JSON.stringify([documentInput(title, chunk.text), metadata])) }
+    })
   )
   return { ...conversation, messages, id, key: await conversationKey(id), content_hash, chunks }
 }

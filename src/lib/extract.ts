@@ -23,7 +23,8 @@ export interface ExtractedConversation {
   id: string | null
   title: string
   source: 'gpt' | 'claude'
-  create_time: number
+  /** Seconds since 1970, or null when neither the export nor any message has a time. */
+  create_time: number | null
   update_time: number
   messages: ExtractedMessage[]
   /** Messages, or parts of them, that are not in `messages`, by reason. */
@@ -94,7 +95,7 @@ export function extractConversation(item: unknown): ExtractedConversation | null
     id: firstText(item.id, item.uuid, item.conversation_id) ?? null,
     title: firstText(item.title, item.name) ?? 'Untitled Conversation',
     source,
-    create_time: created ?? (times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : Date.now() / 1000),
+    create_time: created ?? (times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : null),
     // Not "now": an old export without times must not look like the newest version.
     update_time:
       readTime(item.update_time ?? item.updated_at) ?? times.reduce((a, b) => Math.max(a, b), created ?? 0),

@@ -63,6 +63,7 @@ export interface FakeEnv {
   vectors: FakeVector[]
   /** The conversation index. */
   conversationVectors: Map<string, number[]>
+  conversationMetadata: Map<string, Record<string, unknown>>
   /** Texts embedded for the conversation index. */
   embedded: string[]
   sent: IngestionMessage[]
@@ -115,6 +116,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   ])
   let upserts = 0
   const conversationVectors = new Map<string, number[]>()
+  const conversationMetadata: FakeEnv['conversationMetadata'] = new Map()
   const embedded: string[] = []
   const sent: IngestionMessage[] = []
   const textCalls: FakeEnv['textCalls'] = []
@@ -237,10 +239,11 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       upsert: async (items: VectorizeVector[]) => {
         if (options.failUpserts?.includes(++upserts)) throw new Error('VECTOR_UPSERT_ERROR')
         if (items.length > 1000) throw new Error('VECTOR_UPSERT_ERROR: too many vectors')
-        for (const { id, values } of items) {
+        for (const { id, values, metadata = {} } of items) {
           if (new TextEncoder().encode(id).length > 64) throw new Error('VECTOR_UPSERT_ERROR: id too long')
           if (values.length !== 512) throw new Error('VECTOR_UPSERT_ERROR: wrong dimensions')
           conversationVectors.set(id, values as number[])
+          conversationMetadata.set(id, structuredClone(metadata))
         }
       },
       query: async (vector: number[], query: VectorizeQueryOptions) => {
@@ -303,7 +306,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     kvCalls = 0
   }
 
-  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent, delays, nextDelivery }
+  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, conversationMetadata, embedded, sent, delays, nextDelivery }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */

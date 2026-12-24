@@ -37,9 +37,9 @@ function account({ failing = () => false, declining = () => false, worker = null
       state.indexes.set(c, { options: args.slice(3), metadata: [] })
       return done()
     }
-    if (`${a} ${b}` === 'vectorize list-metadata-index') return done(JSON.stringify(state.indexes.get(c).metadata.map((propertyName) => ({ propertyName }))))
+    if (`${a} ${b}` === 'vectorize list-metadata-index') return done(JSON.stringify(state.indexes.get(c).metadata.map((index) => ({ propertyName: index.split(' ')[0] }))))
     if (`${a} ${b}` === 'vectorize create-metadata-index') {
-      state.indexes.get(c).metadata.push(args[3].split('=')[1])
+      state.indexes.get(c).metadata.push(args.slice(3).map((option) => option.split('=')[1]).join(' '))
       return done()
     }
     if (`${a} ${b}` === 'queues info') return state.queues.has(c) ? done() : missing('does not exist')
@@ -101,11 +101,25 @@ describe('npm run setup', () => {
     const { state, install } = account()
     install()
     expect([...state.indexes]).toEqual([
-      ['mindspring-messages', { options: ['--dimensions=512', '--metric=cosine'], metadata: [] }],
-      ['mindspring-conversations', { options: ['--dimensions=1024', '--metric=cosine'], metadata: ['notebook_id'] }],
+      ['mindspring-messages', { options: ['--dimensions=512', '--metric=cosine'], metadata: ['create_time number', 'source string'] }],
+      ['mindspring-conversations', { options: ['--dimensions=1024', '--metric=cosine'], metadata: ['notebook_id string'] }],
     ])
     expect(state.worker.ADMIN_KEY).toMatch(/^ms_[0-9a-f]{64}$/)
     expect(state.log).toContain(state.worker.ADMIN_KEY)
+  })
+
+  it('says so when conversations may already be stored outside a metadata index that it creates', () => {
+    const { state, install } = account()
+    state.indexes.set('mindspring-messages', { options: [], metadata: ['source string'] })
+    install()
+    expect(state.indexes.get('mindspring-messages').metadata).toEqual(['source string', 'create_time number'])
+    expect(state.log).toContain('If conversations are already in the index mindspring-messages, filters by create_time will leave them out.')
+    state.log = ''
+    install()
+    expect(state.log).not.toContain('will leave them out')
+    const fresh = account()
+    fresh.install()
+    expect(fresh.state.log).not.toContain('will leave them out')
   })
 
   it('uses the names in wrangler.toml, which has no IDs of anybody', () => {
