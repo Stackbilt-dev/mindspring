@@ -210,17 +210,13 @@ export class DeletionStore {
     return row!.starts
   }
 
-  /** From now on, this is the only retry that counts. Returns the one that did before. */
-  async expectRetry(retry: string | null): Promise<string | null> {
-    const [before] = await this.db.batch<{ retry: string | null }>([
-      this.db.prepare('SELECT retry FROM deletion_state'),
-      this.db.prepare('UPDATE deletion_state SET retry = ?').bind(retry),
-    ])
-    return before.results[0].retry
+  /** From now on, no retry older than this one counts. */
+  expectRetry(retry: string): Promise<unknown> {
+    return this.db.prepare(`UPDATE deletion_state SET retry = MAX(COALESCE(retry, ''), ?)`).bind(retry).run()
   }
 
   async isExpected(retry: string): Promise<boolean> {
-    return (await this.db.prepare('SELECT 1 FROM deletion_state WHERE retry = ?').bind(retry).first()) !== null
+    return (await this.db.prepare(`SELECT 1 FROM deletion_state WHERE COALESCE(retry, '') <= ?`).bind(retry).first()) !== null
   }
 
   /** The last piece of work was done, or failed with this problem. */
