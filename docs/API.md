@@ -138,6 +138,6 @@ Every API request whose key was accepted, also if its scope is too low, and ever
 - Auth key identity (name, not the raw key)
 - For imports: started, completed or failed, and the message of the error
 
-Requests without a working key are not logged. Neither are those that are refused before the key is looked at: a body over the size limit (except uploads), or an address that does not exist.
+Requests without a working key are not logged. Neither are those that are refused before the key is looked at: a body over the size limit (except uploads), or an address outside the routes that check a key. `OPTIONS` requests are not logged either.
 
 Query telemetry via `GET /api/telemetry` (admin scope required).

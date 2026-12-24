@@ -84,6 +84,7 @@ export function telemetryMiddleware() {
         path: c.req.path,
         status: 500,
         durationMs: Date.now() - start,
+        authKeyName: c.get('authRecord')?.name,
         error: {
           message: err instanceof Error ? err.message : String(err),
           stack: err instanceof Error ? err.stack : undefined,

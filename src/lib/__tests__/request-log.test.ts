@@ -65,4 +65,11 @@ describe('the request log', () => {
       ['GET', '/api/admin/deletions', 500, 'string'],
     ])
   })
+
+  it('has a request that ends with something thrown that is not an Error', async () => {
+    const app = deployment()
+    app.env.DB!.prepare = () => { throw 'D1 is down' }
+    await expect(send(app, 'admin/deletions', 'GET', { 'X-API-Key': ADMIN_KEY })).rejects.toBe('D1 is down')
+    expect(logged(app)).toMatchObject([{ category: 'error', status: 500, authKeyName: expect.any(String), error: { message: 'D1 is down' } }])
+  })
 })
