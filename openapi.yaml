@@ -725,6 +725,12 @@ paths:
                     type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          description: A key with this name exists and is not revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     get:
       summary: List API keys
       operationId: listApiKeys
@@ -747,12 +753,14 @@ paths:
                       properties:
                         name:
                           type: string
+                          nullable: true
                         scope:
                           $ref: '#/components/schemas/ApiKeyScope'
                         createdAt:
                           type: string
                           format: date-time
                         lastUsedAt:
+                          description: Up to an hour old
                           type: string
                           format: date-time
                           nullable: true
@@ -760,11 +768,14 @@ paths:
                           type: boolean
                         keyPrefix:
                           type: string
-                          description: First 10 characters for identification
+                          description: First 10 characters of a generated key, for identification
+                        error:
+                          type: string
+                          description: Only for a record in KV that is not valid. `name` is null then, and the key does not work
 
   /api/auth/keys/{name}:
     delete:
-      summary: Revoke API key
+      summary: Revoke every API key with this name
       operationId: revokeApiKey
       tags: [auth]
       x-auth-scope: admin
