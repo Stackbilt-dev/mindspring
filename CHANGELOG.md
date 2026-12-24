@@ -10,8 +10,13 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
 - After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Upgrading conversations to v0.5" in the README.
 
+### Breaking
+
+- **A `read` key can no longer create or change anything.** Creating or changing a notebook, adding a source and creating an artifact need `ingest`, and deleting a notebook needs `admin`. Every notebook route used to accept a `read` key. A client that writes with a `read` key now gets 403: give it an `ingest` key. Reading, notebook search, workspace search and notebook chat still need only `read`.
+
 ### Fixed
 
+- The source of a conversation, health check names, the vector count, upload status text and the shortened API key are now escaped on the pages of the frontend.
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
 - Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.

@@ -91,6 +91,11 @@
     return `#/conversation/${encodeURIComponent(id)}${Number.isInteger(position) ? `/${position}` : ''}`;
   }
 
+  function renderBadge(source) {
+    const name = escapeHTML(source || 'gpt');
+    return `<span class="meta-badge ${name}">${name}</span>`;
+  }
+
   function renderScore(score) {
     return Number.isFinite(score) ? `${Math.round(score * 100)}%` : 'keyword';
   }
@@ -203,7 +208,7 @@
         </div>
         <div class="result-preview">${escapeHTML(preview)}</div>
         <div class="result-meta">
-          <span class="meta-badge ${r.source || 'gpt'}">${r.source || 'gpt'}</span>
+          ${renderBadge(r.source)}
           <span class="meta-date">${date}</span>
         </div>
       </div>`;
@@ -442,7 +447,7 @@
         <button class="detail-back" id="detail-back">${icons.back} Back</button>
         <h1 class="detail-title">${escapeHTML(c.title)}</h1>
         <div class="detail-meta-bar">
-          <span class="meta-badge ${c.source || 'gpt'}">${c.source || 'gpt'}</span>
+          ${renderBadge(c.source)}
           <span class="meta-date">${date}</span>
         </div>
         <div class="detail-content">
@@ -567,11 +572,11 @@
       : s.status === 'uploading' ? 'processing' : 'processing';
 
     const statusText = s.status === 'uploading'
-      ? `Uploading ${escapeHTML(s.fileName)}... ${uploadPct}%`
+      ? `Uploading ${s.fileName}... ${uploadPct}%`
       : s.status === 'completed'
         ? indexedText(s)
         : s.status === 'failed'
-          ? `Failed: ${escapeHTML(s.errorMessage || 'Unknown error')}`
+          ? `Failed: ${s.errorMessage || 'Unknown error'}`
           : `Processing... ${s.processedConversations} conversations`;
 
     return `
@@ -588,7 +593,7 @@
         </div>
         <div class="progress-status">
           <span class="status-dot ${statusColor}"></span>
-          <span>${statusText}</span>
+          <span>${escapeHTML(statusText)}</span>
         </div>
         ${renderSkipped(s.skipped)}
       </div>`;
@@ -783,7 +788,7 @@
                    placeholder="ms_..." value="${escapeAttr(key)}" />
             <button class="btn btn-primary" id="save-key-btn">Save</button>
           </div>
-          ${key ? `<p style="color: var(--text-muted); font-family: var(--font-mono); font-size: 0.8rem;">Active: ${masked}</p>` : ''}
+          ${key ? `<p style="color: var(--text-muted); font-family: var(--font-mono); font-size: 0.8rem;">Active: ${escapeHTML(masked)}</p>` : ''}
         </div>
 
         <div class="settings-section">
@@ -845,7 +850,7 @@
             <div class="key-card">
               <span class="status-dot ${status === 'ok' ? 'completed' : 'failed'}"></span>
               <div class="key-info">
-                <div class="key-name" style="text-transform: capitalize;">${name}</div>
+                <div class="key-name" style="text-transform: capitalize;">${escapeHTML(name)}</div>
                 <div class="key-detail">${status === 'ok' ? 'Connected' : 'Unavailable'}</div>
               </div>
             </div>
@@ -853,7 +858,7 @@
           <div class="key-card">
             <div class="key-info">
               <div class="key-name">Vectors Indexed</div>
-              <div class="key-detail" style="color: var(--cyan);">${stats.description?.vectorCount ?? 0}</div>
+              <div class="key-detail" style="color: var(--cyan);">${escapeHTML(stats.description?.vectorCount ?? 0)}</div>
             </div>
           </div>
         </div>`;
@@ -921,9 +926,9 @@
 
   // ── Utilities ───────────────────────────────
 
-  function escapeHTML(str) {
-    if (!str) return '';
-    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  /** Everything that did not come from this file goes through here before it becomes HTML. */
+  function escapeHTML(value) {
+    return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function escapeAttr(str) {

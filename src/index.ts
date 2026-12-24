@@ -4,7 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { Env, AppVariables, IngestionMessage } from './lib/types'
 import { AiModelError } from './lib/ai-error'
 import { SearchFailedError } from './lib/search-error'
-import { requireAuth } from './lib/auth'
+import { requireAuth, requireNotebookAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
 import { rateLimit } from './lib/rate-limit'
 import { validateBodySize, validateUpload, validateLimit, validateSearchParams } from './lib/validate'
@@ -102,7 +102,7 @@ app.use('/api/conversations/*', rateLimit({ maxRequests: 60, windowSeconds: 60 }
 app.route('/api/conversations', conversations)
 
 // --- Notebook v2: workspace-scoped source intelligence ---
-app.use('/api/v2/workspaces/*', requireAuth('read'))
+app.use('/api/v2/workspaces/*', requireNotebookAuth())
 app.use('/api/v2/workspaces/*', rateLimit({ maxRequests: 30, windowSeconds: 60 }))
 app.route('/api/v2/workspaces/:workspaceId', workspacesV2)
 app.route('/api/v2/workspaces/:workspaceId/notebooks', notebooksV2)

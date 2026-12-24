@@ -154,6 +154,7 @@ Agent policy:
 
 ### Failure handling
 
+- `403`: the key's scope is too low. Creating or changing needs `ingest`, deleting a notebook needs `admin`, reading, search and chat need `read`.
 - `404` on notebook/source/job endpoints: verify `workspaceId` and object IDs are from same workspace scope.
 - `failed` ingestion job: inspect `errorMessage`, fix parser type or source payload shape, retry with a fresh upload/source registration.
 
@@ -163,7 +164,7 @@ Agent policy:
 - `GET /api/v2/workspaces/:workspaceId/notebooks`
 - `GET /api/v2/workspaces/:workspaceId/notebooks/:notebookId`
 - `PATCH /api/v2/workspaces/:workspaceId/notebooks/:notebookId`
-- `DELETE /api/v2/workspaces/:workspaceId/notebooks/:notebookId` (soft delete)
+- `DELETE /api/v2/workspaces/:workspaceId/notebooks/:notebookId` (soft delete, needs an `admin` key)
 - `POST /api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources`
 - `GET /api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources`
 - `GET /api/v2/workspaces/:workspaceId/notebooks/:notebookId/sources/:sourceId`

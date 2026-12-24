@@ -95,10 +95,10 @@ export function deployment(options: FakeEnvOptions = {}) {
   /** Fails if the keyword index and the messages differ. */
   const checkIndex = () => all(`INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)`)
   /** `settings` can change between calls, for example to make Vectorize fail. Calls the API, with POST if there is a body. */
-  const call = async (path: string, body?: unknown, key = READ_KEY) => {
+  const call = async (path: string, body?: unknown, key = READ_KEY, method = body ? 'POST' : 'GET') => {
     const res = await worker.fetch(
       new Request(`https://example.test${path}`, {
-        method: body ? 'POST' : 'GET',
+        method,
         headers: { 'X-API-Key': key, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       }),

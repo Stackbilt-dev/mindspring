@@ -6,6 +6,7 @@ import { chat, deployment } from './deployment'
 import {
   MODEL_WITH_CHOICES,
   MODEL_WITH_RESPONSE,
+  INGEST_KEY,
   READ_KEY,
   choices,
   fakeContext,
@@ -29,7 +30,7 @@ async function post(path: string, body: unknown, options: FakeEnvOptions) {
   const res = await worker.fetch(
     new Request(`https://example.test${path}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${READ_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${path.endsWith('/artifacts') ? INGEST_KEY : READ_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
     fake.env,
