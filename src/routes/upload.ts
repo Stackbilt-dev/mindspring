@@ -195,7 +195,7 @@ upload.delete('/:id', requireAuth('admin'), async (c) => {
   if (!deleted) return c.json({ error: 'Upload not found' }, 404)
   const { conversations, notebooks } = deleted
   const notes = [
-    ...(conversations > 0 ? ['Older uploads can still have these conversations. POST /api/admin/reindex imports them from there again.'] : []),
+    ...(conversations > 0 ? ['Other uploads can still have these conversations. POST /api/admin/reindex imports them from there again.'] : []),
     ...(notebooks.length > 0 ? ['These notebooks keep their own searchable copy of the text.'] : []),
   ]
   return c.json({ status: 'deleting', uploadId, conversations, notebooks, note: notes.join(' ') || undefined }, 202)
