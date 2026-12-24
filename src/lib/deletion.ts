@@ -24,6 +24,7 @@ const CONVERSATIONS_PER_SWEEP = 25
 const MESSAGES_PER_CONVERSATION = 40
 const VECTORS_PER_DELETE = 100
 const RETRY_SECONDS = 300
+const TIME_DIGITS = 15
 /** Limits of a KV key and of a vector ID, in bytes. Nothing can be stored under a longer one. */
 const MAX_KV_KEY = 512
 const MAX_VECTOR_ID = 64
@@ -103,22 +104,22 @@ export async function isDeletedUpload(uploadId: string, r2Key: string, env: Env)
 /**
  * Try again in a while, in place of any other retry that is waiting. Otherwise each
  * request made during a failure would add one more that tries every few minutes.
+ *
+ * It is sent once, because more would multiply while D1 is down. It replaces the others
+ * only after that. So whatever fails, one that still counts is waiting.
+ *
+ * `previous` is the retry that this one follows, if any.
  */
-async function tryLater(deletions: DeletionStore, env: Env): Promise<void> {
-  let retry: string | undefined = crypto.randomUUID()
-  let waiting: string | null = null
+async function tryLater(previous: string | undefined, deletions: DeletionStore, env: Env): Promise<void> {
+  // Sorted by time, and always after the previous one, whatever the clock says. The random
+  // part decides between two of the same millisecond.
+  const time = Math.max(Date.now(), Number(previous?.slice(0, TIME_DIGITS) ?? 0) + 1)
+  const retry = `${String(time).padStart(TIME_DIGITS, '0')}-${crypto.randomUUID()}`
+  await env.INGESTION_QUEUE.send({ deletion: true, retry }, { delaySeconds: RETRY_SECONDS })
   try {
-    waiting = await deletions.expectRetry(retry)
+    await deletions.expectRetry(retry)
   } catch (err) {
-    console.error('Could not store which retry is the newest:', err)
-    retry = undefined // Then it always counts, so that the work goes on
-  }
-  try {
-    // Never more than one for each message that arrives, or they would multiply while D1 is down.
-    await env.INGESTION_QUEUE.send({ deletion: true, retry }, { delaySeconds: RETRY_SECONDS })
-  } catch (err) {
-    if (retry) await deletions.expectRetry(waiting) // The one that is waiting still counts
-    throw err
+    console.error('Could not store which retry is the newest:', err) // Then older ones count too
   }
 }
 
@@ -126,7 +127,7 @@ async function tryLater(deletions: DeletionStore, env: Env): Promise<void> {
 export async function continueDeletion(attempt: number, retry: string | undefined, env: Env): Promise<void> {
   const deletions = store(env)
   // The queue delivers a message only 4 times. After a run that was killed, go on in a new one.
-  if (attempt > 1) return tryLater(deletions, env)
+  if (attempt > 1) return tryLater(retry, deletions, env)
   if (retry && !(await deletions.isExpected(retry))) return
   try {
     for (let step = 0; step < STEPS_PER_RUN; step++) {
@@ -139,7 +140,7 @@ export async function continueDeletion(attempt: number, retry: string | undefine
   } catch (err) {
     console.error('Deleting failed:', err)
     await deletions.note(String(err))
-    return tryLater(deletions, env)
+    return tryLater(retry, deletions, env)
   }
   await wake(env)
 }

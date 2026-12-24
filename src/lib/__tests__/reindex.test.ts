@@ -100,7 +100,7 @@ describe('importing the stored uploads again', () => {
       const newest = files.reduce((a, b) => (b.day >= a.day ? b : a))
       expect(messagesOf(app, 'a'), JSON.stringify(files)).toBe(2 * newest.size)
     }
-  }, 20_000)
+  })
 
   it('includes files uploaded while it runs, in their place', async () => {
     const app = deployment()
