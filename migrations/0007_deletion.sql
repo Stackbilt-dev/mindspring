@@ -37,7 +37,7 @@ CREATE TABLE deletion_state (
     starts INTEGER NOT NULL DEFAULT 0, -- of the current piece of work, since the last one was done
     problem TEXT,
     updated_at TEXT,
-    retry TEXT                         -- the message that tries again after a failure
+    retry TEXT                         -- the newest message that tries again after a failure; older ones do not count
 );
 INSERT INTO deletion_state (id) VALUES (1);
 
