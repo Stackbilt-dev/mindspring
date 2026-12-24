@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 const source = readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8')
 
 /** Runs the real frontend/app.js against a minimal DOM and a scripted fetch. */
-function openChat(replies, hash = '') {
+function openChat(replies, hash = '', reindex = { status: 200, body: { phase: 'not_started', files: {}, problem: null } }) {
   const elements = new Map()
   const element = (id) => ({
     scrollIntoView: () => scrolled.push(id), innerHTML: '', value: '', style: {}, dataset: {}, listeners: {},
@@ -40,6 +40,7 @@ function openChat(replies, hash = '') {
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn; else onDocument[type] = fn },
     },
     fetch: async (url, init) => {
+      if (url.endsWith('/api/reindex')) return { ok: reindex.status < 400, status: reindex.status, json: async () => reindex.body }
       urls.push(url)
       requests.push(typeof init.body === 'string' && JSON.parse(init.body))
       const { status, body } = await (typeof replies === 'function' ? replies(url) : replies.shift())
@@ -89,6 +90,12 @@ function openChat(replies, hash = '') {
     go: (page) => window._msNavigate(page),
     html: () => byId('app-main').innerHTML,
     results: () => byId('search-results').innerHTML,
+    /** Opens the search page and returns what it says about importing stored files again. */
+    async reindex() {
+      window._msNavigate('search')
+      await new Promise((resolve) => setImmediate(resolve))
+      return byId('reindex-status').innerHTML
+    },
     /** Opens a conversation and returns its "similar" list. */
     async similar() {
       window._msNavigate('detail', { id: 'c1', title: 'T', messages: [] })
@@ -157,6 +164,33 @@ describe('search page', () => {
     expect(page.results()).not.toContain('No conversations matched')
     await page.search('trains')
     expect(page.results()).toContain('No conversations matched')
+  })
+})
+
+describe('importing stored files again', () => {
+  const files = { pending: 3, imported: 4, partial: 1, no_conversations: 1, failed: 1 }
+  const shown = (body, status = 200) => openChat([], '', { status, body }).reindex()
+
+  it('says on the search page how far it is, and that search is not complete', async () => {
+    const running = await shown({ phase: 'files', files, problem: 'No <b>allowance</b> left.' })
+    expect(running).toContain('7 of 10 done')
+    expect(running).toContain('Search does not cover everything yet')
+    expect(running).toContain('Problem: No &lt;b&gt;allowance&lt;/b&gt; left.')
+    expect(await shown({ phase: 'records', files, problem: null })).toContain('Search does not cover everything yet')
+  })
+
+  it('names failed files when finished, and says nothing when all is well', async () => {
+    expect(await shown({ phase: 'finished', files, problem: null })).toContain('1 of your earlier files or conversations could not')
+    expect(await shown({ phase: 'finished', files: { ...files, failed: 0 }, problem: null })).toBe('')
+    expect(await shown({ phase: 'not_started', files: { ...files, failed: 0 }, problem: null })).toBe('')
+  })
+
+  it('says when earlier conversations still have to be imported', async () => {
+    expect(await shown({ phase: 'not_started', files, problem: 'Start <it>.' })).toContain('Start &lt;it&gt;.')
+  })
+
+  it('says when it could not find out', async () => {
+    expect(await shown({ error: 'Database <down>' }, 500)).toContain('Database &lt;down&gt;')
   })
 })
 

@@ -16,23 +16,34 @@ const INDEX_VERSION = 1
 const VECTORS_PER_UPSERT = 500
 const VECTORS_PER_DELETE = 100
 
+/** Store a batch of exported items. */
+export async function importItems(items: unknown[], upload: Upload, env: Env, report: ImportReport): Promise<void> {
+  const conversations: ExtractedConversation[] = []
+  for (const item of items) {
+    const extracted = extractConversation(item)
+    if (extracted) conversations.push(extracted)
+    else report.skipConversation(readId(item), 'unrecognized_format')
+  }
+  await importConversations(conversations, upload, env, report)
+}
+
 /**
- * Store a batch of exported items, writing nothing for unchanged conversations.
+ * Store conversations, writing nothing for unchanged ones.
  *
  * Safe to repeat after a crash at any point: a conversation is `ready` only when
  * its rows and vectors are complete, and vector IDs are the same every time.
  */
-export async function importItems(items: unknown[], upload: Upload, env: Env, report: ImportReport): Promise<void> {
+export async function importConversations(
+  conversations: ExtractedConversation[],
+  upload: Upload,
+  env: Env,
+  report: ImportReport
+): Promise<void> {
   if (!env.DB) throw new Error('The D1 binding DB is required to import conversations')
   const store = new ConversationStore(env.DB)
 
   const incoming = new Map<string, PreparedConversation>()
-  for (const item of items) {
-    const extracted = extractConversation(item)
-    if (!extracted) {
-      report.skipConversation(readId(item), 'unrecognized_format')
-      continue
-    }
+  for (const extracted of conversations) {
     report.skipMessages(extracted.skipped)
     if (extracted.messages.length === 0) {
       report.skipConversation(extracted.id, 'no_messages')

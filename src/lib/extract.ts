@@ -117,7 +117,8 @@ export function conversationText({
 /**
  * ChatGPT keeps every edited prompt and regenerated reply as a branch.
  * `current_node` is the end of the branch the user kept: follow it up through
- * `parent`. Calls `onOther` for each message on another branch.
+ * `parent`. When nothing is said on that branch, take the newest one. Calls
+ * `onOther` for each message on another branch.
  */
 function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): Json[] {
   const nodes = new Map(
@@ -133,38 +134,38 @@ function keptBranch(mapping: Json, currentNode: unknown, onOther: () => void): J
   // Without any links there are no branches to tell apart.
   if (![...nodes.keys()].some(parentOf)) return messagesOf(nodes.keys())
 
-  let id: string | null =
-    typeof currentNode === 'string' && nodes.has(currentNode)
-      ? currentNode
-      : newestLeaf(nodes, parentOf)
-  const branch = new Set<string>()
-  while (id !== null && nodes.has(id) && !branch.has(id)) {
-    branch.add(id)
-    id = parentOf(id)
+  const branchTo = (leaf: unknown): Set<string> => {
+    const ids = new Set<string>()
+    let id = typeof leaf === 'string' ? leaf : null
+    while (id !== null && nodes.has(id) && !ids.has(id)) {
+      ids.add(id)
+      id = parentOf(id)
+    }
+    return ids
+  }
+  const isSaid = (message: Json) => {
+    const { role, content } = readGptMessage(message)
+    return (role === 'user' || role === 'assistant') && content.text !== ''
+  }
+  let branch = branchTo(currentNode)
+  if (!messagesOf(branch).some(isSaid)) {
+    const others = newestLeaves(nodes, parentOf).map(branchTo)
+    branch = others.find((ids) => messagesOf(ids).some(isSaid)) ?? (branch.size > 0 ? branch : (others[0] ?? branch))
   }
 
   messagesOf([...nodes.keys()].filter((key) => !branch.has(key))).forEach(onOther)
   return messagesOf([...branch].reverse())
 }
 
-/** Stand-in for a missing `current_node`. In a cycle every node counts as a leaf. */
-function newestLeaf(
-  nodes: Map<string, Json>,
-  parentOf: (id: string) => string | null
-): string | null {
+/** The ends of all branches, newest first. In a cycle every node counts as one. */
+function newestLeaves(nodes: Map<string, Json>, parentOf: (id: string) => string | null): string[] {
   const parents = new Set([...nodes.keys()].map(parentOf))
   const leaves = [...nodes.keys()].filter((id) => !parents.has(id))
-  let newest: string | null = null
-  let newestTime = -Infinity
-  for (const id of leaves.length > 0 ? leaves : nodes.keys()) {
+  const timeOf = (id: string) => {
     const message = nodes.get(id)?.message
-    const time = (isObject(message) ? readTime(message.create_time) : null) ?? 0
-    if (time >= newestTime) {
-      newest = id
-      newestTime = time
-    }
+    return (isObject(message) ? readTime(message.create_time) : null) ?? 0
   }
-  return newest
+  return (leaves.length > 0 ? leaves : [...nodes.keys()]).reverse().sort((a, b) => timeOf(b) - timeOf(a))
 }
 
 function readGptMessage(message: Json): RawMessage {

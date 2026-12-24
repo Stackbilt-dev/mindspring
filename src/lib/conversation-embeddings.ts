@@ -24,17 +24,21 @@ export async function embedDocuments(inputs: string[], env: Env): Promise<number
   return vectors
 }
 
-/** Throws AiModelError, which is safe to report, when the model fails. */
 export async function embedQuery(query: string, env: Env): Promise<number[]> {
+  const [vector] = await embed([`task: search result | query: ${query}`], env)
+  return vector
+}
+
+/** Throws AiModelError, which is safe to report, when the model fails. */
+async function embed(input: string[], env: Env): Promise<number[][]> {
   try {
-    const [vector] = await embed([`task: search result | query: ${query}`], env)
-    return vector
+    return await runModel(input, env)
   } catch (err) {
     throw toAiModelError(err, 'embedding', MODEL)
   }
 }
 
-async function embed(input: string[], env: Env): Promise<number[][]> {
+async function runModel(input: string[], env: Env): Promise<number[][]> {
   const ai = env.AI as unknown as { run(model: string, input: unknown): Promise<unknown> }
   const reply = (await ai.run(MODEL, { input, dimensions: DIMENSIONS })) as {
     data?: Array<{ embedding?: number[] }>

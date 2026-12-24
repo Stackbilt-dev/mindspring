@@ -522,6 +522,22 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /api/reindex:
+    get:
+      summary: Progress of importing the stored uploads again
+      operationId: getReindexProgress
+      tags: [system]
+      x-auth-scope: read
+      responses:
+        '200':
+          description: How far it is. Until it has finished, search does not cover everything.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReindexProgress'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /api/health:
     get:
       summary: Health check
@@ -697,6 +713,89 @@ paths:
         '502':
           $ref: '#/components/responses/SearchFailed'
 
+  /api/admin/reindex:
+    post:
+      summary: Import every stored upload again
+      description: |
+        Imports the files in R2 again in the background, one at a time, oldest
+        first, then copies conversations whose file is gone from their old KV
+        record. If a run has not finished, it continues. Repeating is harmless.
+      operationId: startReindex
+      tags: [admin]
+      x-auth-scope: admin
+      responses:
+        '202':
+          description: Started or continued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReindexStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+    get:
+      summary: Progress of the reindex and incomplete files
+      operationId: getReindex
+      tags: [admin]
+      x-auth-scope: admin
+      responses:
+        '200':
+          description: How far it is
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReindexStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+
+  /api/admin/reindex/cleanup:
+    post:
+      summary: Delete conversation vectors from before v0.5
+      description: |
+        Deletes the old vectors of conversations that the new index has. The old
+        text stays in KV. Handles 50 records per call. Send `next_cursor` back
+        until it is null.
+      operationId: cleanUpAfterReindex
+      tags: [admin]
+      x-auth-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+      responses:
+        '200':
+          description: One page handled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, kept, next_cursor]
+                properties:
+                  deleted:
+                    type: integer
+                  kept:
+                    type: integer
+                    description: Old records of conversations that cannot be found without their old vector
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+        '409':
+          description: The reindex has not finished
+
   /api/telemetry:
     get:
       summary: Query flow logs
@@ -792,6 +891,26 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notebook'
+    post:
+      summary: Create notebook
+      operationId: createNotebookV2
+      tags: [notebooks-v2]
+      x-auth-scope: read
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotebookCreateRequest'
+      responses:
+        '201':
+          description: Notebook created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
 
   /api/v2/workspaces/{workspaceId}/search:
     post:
@@ -833,26 +952,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '502':
           $ref: '#/components/responses/SearchFailed'
-    post:
-      summary: Create notebook
-      operationId: createNotebookV2
-      tags: [notebooks-v2]
-      x-auth-scope: read
-      parameters:
-        - $ref: '#/components/parameters/WorkspaceId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/NotebookCreateRequest'
-      responses:
-        '201':
-          description: Notebook created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Notebook'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/sources:
     get:
@@ -1184,6 +1283,62 @@ components:
         format: uuid
 
   schemas:
+    ReindexProgress:
+      type: object
+      required: [phase, files, problem]
+      properties:
+        phase:
+          type: string
+          enum: [not_started, listing, files, records, finished]
+        problem:
+          type: string
+          nullable: true
+          description: Why it is waiting, stands still or still has to be started
+        files:
+          type: object
+          description: Number of files by state. `failed` also counts old records that could not be copied.
+          required: [pending, imported, partial, no_conversations, failed]
+          properties:
+            pending: { type: integer }
+            imported: { type: integer }
+            partial:
+              type: integer
+              description: Imported, except for items that could not be read or recognized
+            no_conversations: { type: integer }
+            failed: { type: integer }
+
+    ReindexStatus:
+      allOf:
+        - $ref: '#/components/schemas/ReindexProgress'
+        - type: object
+          required: [last_error, started_at, updated_at, indexed, copied_records, incomplete_files]
+          properties:
+            last_error:
+              type: string
+              nullable: true
+              description: The error behind `problem`. It can contain a file name, so only an admin sees it.
+            started_at:
+              type: string
+              nullable: true
+            updated_at:
+              type: string
+              nullable: true
+            indexed:
+              type: integer
+              description: Conversations from the files that are stored from their file
+            copied_records:
+              type: integer
+              description: Conversations that exist only as a copy of an old record
+            incomplete_files:
+              type: array
+              description: The first 50 files that failed or were imported in part, and old records that could not be copied
+              items:
+                type: object
+                properties:
+                  file: { type: string }
+                  status: { type: string, enum: [failed, partial] }
+                  error: { type: string, nullable: true }
+
     Notebook:
       type: object
       required: [id, workspace_id, title, type, instructions, created_at, updated_at]
@@ -1221,6 +1376,8 @@ components:
         type:
           type: string
           enum: [conversation_archive, dev_docs, style_guide, narrative_bible, workflow_ops, personal_archive, research]
+        instructions:
+          type: string
     NotebookPatchRequest:
       type: object
       properties:
@@ -1234,8 +1391,6 @@ components:
         type:
           type: string
           enum: [conversation_archive, dev_docs, style_guide, narrative_bible, workflow_ops, personal_archive, research]
-        instructions:
-          type: string
     RegisterSourceUploadRequest:
       type: object
       required: [title, type, sourceUploadId]

@@ -53,6 +53,8 @@ export interface IngestionMessage {
   userId?: string
   /** Where an import that needs more than one run continues. */
   resume?: ImportCheckpoint
+  /** Continue importing the stored uploads again. */
+  reindex?: { run: string; step: number }
 }
 
 // Upload progress stored in KV

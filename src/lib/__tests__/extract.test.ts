@@ -49,6 +49,25 @@ describe('extractConversation', () => {
     (item) => expect(extractConversation(item)).toBeNull()
   )
 
+  it('takes the newest branch when the current one has nothing said in it', () => {
+    const said = (id: string, parent: string | null, role: string, text: string, time: number) => ({
+      parent, message: { id, author: { role }, content: { parts: [text] }, create_time: time },
+    })
+    const mapping = {
+      root: { parent: null, message: null },
+      system: said('system', 'root', 'system', '', 0),
+      q: said('q', 'system', 'user', 'Question', 1),
+      old: said('old', 'q', 'assistant', 'Old answer', 2),
+      new: said('new', 'q', 'assistant', 'New answer', 3),
+    }
+    const empty = { ...mapping, blank: said('blank', 'root', 'user', '', 9), late: said('late', 'root', 'system', 'Setup', 10) }
+    for (const current_node of ['root', 'system', 'blank', 'late', undefined]) {
+      const conversation = extractConversation({ id: 'x', mapping: empty, current_node })
+      expect(conversation?.messages.map((m) => m.text)).toEqual(['Question', 'New answer'])
+    }
+    expect(extractConversation({ id: 'x', mapping, current_node: 'old' })?.messages.at(-1)?.text).toBe('Old answer')
+  })
+
   it('survives malformed nodes and messages', () => {
     const mapping = { a: null, b: { parent: 'a', message: 5 }, c: { parent: 'b', message: { content: 'text' } } }
     expect(extractConversation({ id: 'x', mapping, current_node: 'c' })?.messages.map((m) => m.text)).toEqual(['text'])

@@ -303,7 +303,8 @@ describe('limits of the platform', () => {
     const vector = { embedding: new Array(512).fill(0.1) }
     app.env.AI.run = (async () => ({ data: [vector] })) as unknown as Ai['run']
     const { status } = await app.upload([chat('a', turns(2))])
-    expect(status).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('returned 1 vectors for 2 texts') })
+    expect(status).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('embedding model') })
+    expect(String(vi.mocked(console.error).mock.calls)).toContain('returned 1 vectors for 2 texts')
   })
 
   it('ignores a second delivery of a completed upload', async () => {

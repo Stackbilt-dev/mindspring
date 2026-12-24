@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { embedQuery } from '../lib/conversation-embeddings'
 import { ConversationReader } from '../lib/conversation-reader'
+import { reindexStatus } from '../lib/reindex'
 import type { Env } from '../lib/types'
 
 const stats = new Hono<{ Bindings: Env }>()
@@ -21,6 +22,15 @@ stats.get('/stats', async (c) => {
     console.error('Stats failed:', err)
     return c.json({ error: 'Failed to fetch stats' }, 502)
   }
+})
+
+/**
+ * GET /api/reindex — Progress of importing the stored uploads again. Until it has
+ * finished, search does not cover everything.
+ */
+stats.get('/reindex', async (c) => {
+  const { phase, files, problem } = await reindexStatus(c.env)
+  return c.json({ phase, files, problem })
 })
 
 /**
