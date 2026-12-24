@@ -539,8 +539,9 @@ paths:
       summary: Delete an upload and its conversations
       description: |
         Deletes the file and every conversation last imported from it, even if
-        another upload contains it too. They stay deleted. Repeating the call is
-        harmless.
+        an older upload contains it too. Conversations that a newer upload
+        contains unchanged stay. The deleted ones stay deleted. Repeating the
+        call is harmless.
       operationId: deleteUpload
       tags: [uploads]
       x-auth-scope: admin

@@ -696,6 +696,26 @@ describe('when something fails, or happens at the same time', () => {
     await expectClean(app)
   })
 
+  it('keeps the retry that is waiting when the queue takes no newer one', async () => {
+    const app = await prepare()
+    const { deleteByIds } = app.index
+    app.index.deleteByIds = async () => { throw new Error('daily limit') }
+    await remove(app, '/api/conversations/a')
+    await app.deliver(1)
+    const waiting = app.sent.splice(0)
+    expect(waiting).toHaveLength(1)
+    await remove(app, '/api/conversations/a')
+    const { send } = app.env.INGESTION_QUEUE
+    app.env.INGESTION_QUEUE.send = async () => { throw new Error('Queue send failed') }
+    await app.deliver()
+    expect(app.deadLetters.splice(0)).toHaveLength(1)
+    app.env.INGESTION_QUEUE.send = send
+    app.index.deleteByIds = deleteByIds
+    app.sent.push(...waiting)
+    await app.deliver()
+    await expectClean(app)
+  })
+
   it('still tries again when D1 cannot remember which retry is the newest', async () => {
     const app = await prepare()
     await remove(app, '/api/conversations/a')
