@@ -83,7 +83,7 @@ export type ConversationSkipReason =
   | 'no_messages'
   | 'unrecognized_format'
   | 'unreadable_json'
-  /** The user deleted it, and it stays deleted. */
+  /** The user deleted this conversation by itself, and it stays deleted. */
   | 'deleted'
 
 export interface ImportCheckpoint {
