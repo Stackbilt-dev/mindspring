@@ -102,6 +102,41 @@ describe('importing deleted conversations again', () => {
     expect(ids(app)).toEqual(['old'])
   })
 
+  it('needs a file, also when it is deleted and allowed again while its record from before v0.5 is copied', async () => {
+    const app = deployment()
+    for (const [id, upload_id] of [['a1', 'gone1'], ['old', 'gone2']]) {
+      app.kv.set(`conv:${id}`, JSON.stringify({ id, title: 'Old', text: 'human: private', create_time: 1, update_time: 1, source: 'claude', upload_id }))
+    }
+    const { upsert } = app.index
+    let requested = false
+    app.index.upsert = async (vectors) => {
+      // The other record is being copied, and this one comes next.
+      if (!requested) {
+        requested = true
+        expect((await remove(app, '/api/conversations/old')).status).toBe(202)
+        expect((await forget(app, { id: 'old' })).status).toBe(200)
+      }
+      return upsert(vectors)
+    }
+    await app.call('/api/admin/reindex', {}, ADMIN_KEY)
+    await app.deliver()
+    expect([requested, ids(app)]).toEqual([true, ['a1']])
+    expect(app.all("SELECT conversation_key FROM messages WHERE conversation_key NOT IN (SELECT key FROM conversations)")).toEqual([])
+    await app.upload([chat('old', turns(2))])
+    expect(ids(app)).toEqual(['a1', 'old'])
+    app.checkIndex()
+  })
+
+  it('takes a conversation off the list a second time', async () => {
+    const app = deployment()
+    for (let round = 0; round < 2; round++) {
+      await app.upload(file)
+      await remove(app, '/api/conversations/a')
+      await app.deliver()
+      expect(await forget(app, { id: 'a' })).toMatchObject({ status: 200, body: { forgotten: 1 } })
+    }
+  })
+
   it('does nothing without an admin key or a clear request', async () => {
     const app = deployment()
     await app.upload(file)

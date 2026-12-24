@@ -131,8 +131,14 @@ export class ConversationStore {
       this.db
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
-      // Deleted while this import was running, so it is still on the list to sweep.
-      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND key IN (SELECT key FROM deleted_conversations)`).bind(keys),
+      // Deleted while this import was running, so it is still on the list to sweep. A record
+      // from before v0.5 (upload time 0) stays out also if the conversation was allowed again.
+      this.db
+        .prepare(
+          `DELETE FROM conversations WHERE key ${KEYS} AND (key IN (SELECT key FROM deleted_conversations)
+           OR (uploaded_at = 0 AND key IN (SELECT key FROM deleted_with_upload)))`
+        )
+        .bind(keys),
     ])
   }
 
