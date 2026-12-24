@@ -12,7 +12,7 @@
 
 "Last imported from" means the upload that was uploaded last, of those that contain the stored version and were imported. A later export with the same content is counted as `unchanged` and takes the conversation over. So:
 
-- Deleting an old export loses nothing that a newer upload has. If that one is still being imported, its conversations are there when it is done. If its import failed, it has to be uploaded again.
+- Deleting an old export keeps the conversations that a newer upload has in the stored version. If the upload that came later has an older version, for example because the exports were uploaded in the wrong order, the later version goes with its file, and a reindex brings back the older one. If that one is still being imported, its conversations are there when it is done. If its import failed, it has to be uploaded again.
 - Deleting the newest full export hides nearly everything, although older exports have most of it too. `POST /api/admin/reindex` imports their versions again.
 
 Before 2026-12-23, conversations deleted with an upload stayed deleted, and unchanged ones stayed with the first upload that had them. So deleting an old export, or deleting it too early, lost conversations that a newer one had, and uploading that again did not help. The maintainer approved both changes.
@@ -31,7 +31,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 
 **Failures.** Every step can be repeated. After a failure the consumer waits five minutes and goes on with fewer items at a time. Only the newest retry counts, so sending a request again during a failure costs one more try, not one more every five minutes. `GET /api/admin/deletions` shows what is left and the last problem. If the request itself fails, or nothing moves any more, send it again.
 
-**An upload cannot be deleted before the upgrade to v0.5 has finished** (409). Until then it is not known which file a conversation was last imported from. Deleting one conversation or everything always works.
+**An upload cannot be deleted before the upgrade to v0.5 has finished, or while a later reindex is running** (409). Until then it is not known which file a conversation was last imported from. Deleting one conversation or everything always works.
 
 **Records from before v0.5** never bring back a conversation that was deleted, also not one that was deleted with an upload. They are deleted too, but KV can show them for a while. So the hash of those conversations is kept as well, in `deleted_with_upload`, which imports of files do not look at.
 
@@ -42,7 +42,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 - D1 keeps its history: Time Travel can restore the database to any minute of the last 7 days on the free plan and 30 days on the paid one.
 - Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it.
 - Vectorize removes vectors some seconds after it is told to, and other locations can see deleted KV values for a minute or more.
-- Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads, or everything, removes them.
+- Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads removes them. So does deleting everything, except for files that a notebook uses.
 - Request logs keep the path, which contains the ID, for 7 days. Cloudflare's own logs of requests were on by default before v0.5, and are kept for up to 7 days.
 - The status of another upload can list the ID of a conversation it skipped.
 - A large upload that was started and never completed. R2 removes its parts after 7 days by default. One that is still being sent when its upload or everything is deleted has to be started again.

@@ -539,10 +539,11 @@ paths:
       summary: Delete an upload and its conversations
       description: |
         Deletes the file and every conversation last imported from it.
-        Conversations that a newer upload has stay, once that is imported. Any
-        file that has the deleted ones brings them back when it is imported.
-        `POST /api/admin/reindex` does that for older uploads. Repeating the call
-        is harmless.
+        Conversations that a newer upload has too stay, once that is imported,
+        unless it has only an older version of them. Any file that has the
+        deleted ones brings them back when it is imported.
+        `POST /api/admin/reindex` does that for stored uploads. Repeating the
+        call is harmless.
       operationId: deleteUpload
       tags: [uploads]
       x-auth-scope: admin
@@ -591,7 +592,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The stored uploads have to be imported again first
+          description: The stored uploads have to be imported again first, or that is still running
 
   /api/uploads/{id}/status:
     get:
