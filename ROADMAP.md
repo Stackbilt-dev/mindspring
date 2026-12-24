@@ -4,7 +4,7 @@
 
 - v1 production flows stable:
   - conversation upload (`/api/uploads/*`)
-  - semantic search (`/api/search`)
+  - search by meaning and by keyword (`/api/search`)
   - RAG chat (`/api/chat`)
 - v2 backend foundation live:
   - notebooks CRUD/read lifecycle (workspace scoped)

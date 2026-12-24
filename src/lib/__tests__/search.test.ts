@@ -48,85 +48,6 @@ const ids = (body: { results: Array<{ id: string }> }) => body.results.map((r) =
 beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined))
 afterEach(() => void vi.restoreAllMocks())
 
-describe('conversation search', () => {
-  it('accepts limit=100 and returns at most 50', async () => {
-    const res = await client({ vectors: many(80, (n) => conversation(n, 0.9)) })('/api/search?q=x&limit=100')
-    expect(res.status).toBe(200)
-    expect(res.body.count).toBe(50)
-  })
-
-  it('leaves notebook chunks out of search, chat sources, similar and browse', async () => {
-    const vectors = [chunk(1, 0.95), conversation(1, 0.9), conversation(2, 0.8)]
-    const search = await client({ vectors })('/api/search?q=x&limit=2')
-    expect(ids(search.body)).toEqual(['c1', 'c2'])
-    const chat = await client({ vectors })('/api/chat', { question: 'x' })
-    expect(chat.body.sources.map((s: { id: string }) => s.id)).toEqual(['c1', 'c2'])
-
-    const fake = fakeEnv({ vectors })
-    fake.kv.set('conv:c1', JSON.stringify({ id: 'c1', title: 'Chat 1', text: 'text' }))
-    fake.kv.set('convmeta:c1', JSON.stringify({ id: 'c1', source: 'gpt' }))
-    fake.kv.set('convmeta:k1', JSON.stringify({ id: 'k1', source: 'doc' }))
-    const get = async (path: string) => {
-      const req = new Request(`https://example.test${path}`, { headers: { 'X-API-Key': READ_KEY } })
-      return (await worker.fetch(req, fake.env, fakeContext)).json() as Promise<any>
-    }
-    expect(ids(await get('/api/conversations/c1/similar'))).toEqual(['c2'])
-    expect((await get('/api/conversations')).conversations.map((c: { id: string }) => c.id)).toEqual(['c1'])
-  })
-
-  it('says when notebook chunks crowded out conversations', async () => {
-    const vectors = [...many(60, (n) => chunk(n, 0.9)), conversation(1, 0.5)]
-    const search = await client({ vectors })('/api/search?q=x')
-    expect(search.body).toMatchObject({ count: 0, incomplete: true })
-    const chat = await client({ vectors })('/api/chat', { question: 'x' })
-    expect(chat.body.answer).toContain('notebook')
-  })
-
-  it('says so in chat and similar too when there are some results', async () => {
-    const vectors = [conversation(1, 0.95), ...many(60, (n) => chunk(n, 0.9)), conversation(2, 0.5)]
-    const kv = { 'conv:c9': JSON.stringify({ id: 'c9', title: 'Chat 9', text: 'text' }) }
-    const chat = await client({ vectors })('/api/chat', { question: 'x' })
-    expect(chat.body).toMatchObject({ sources: [{ id: 'c1' }], incomplete: true })
-    const similar = await client({ vectors, kv })('/api/conversations/c9/similar')
-    expect(similar.body).toMatchObject({ results: [{ id: 'c1' }], incomplete: true })
-  })
-
-  it('keeps the threshold, the page size of similar, and incomplete on failed or empty chats', async () => {
-    const low = await client({ vectors: [conversation(1, 0.2)] })('/api/search?q=x&threshold=0.5')
-    expect(low.body.count).toBe(0)
-    const kv = { 'conv:c0': JSON.stringify({ id: 'c0', title: 'Chat 0', text: 'text' }) }
-    const similar = await client({ vectors: many(9, (n) => conversation(n, 0.9)), kv })('/api/conversations/c0/similar?limit=3')
-    expect(ids(similar.body)).toEqual(['c1', 'c2', 'c3'])
-    const crowd = many(60, (n) => chunk(n, 0.9))
-    expect((await client({ vectors: crowd })('/api/chat', { question: 'x' })).body.incomplete).toBe(true)
-    const textModel = () => { throw new Error('3040: busy') }
-    const failed = await client({ vectors: [conversation(1, 0.95), ...crowd], textModel })('/api/chat', { question: 'x' })
-    expect(failed).toMatchObject({ status: 502, body: { incomplete: true } })
-  })
-
-  it.each(['abc', '-5', '0', ''])('answers limit=%j with 400 instead of an empty result', async (limit) => {
-    const kv = { 'conv:c0': JSON.stringify({ id: 'c0', title: 'Chat 0', text: 'text' }) }
-    const call = client({ vectors: many(9, (n) => conversation(n, 0.9)), kv })
-    for (const path of ['/api/search?q=x&', '/api/conversations?', '/api/conversations/c0/similar?']) {
-      expect((await call(`${path}limit=${limit}`)).status).toBe(400)
-      expect((await call(`${path}limit=${limit}`, undefined, 'ms_unknown')).status).toBe(401)
-    }
-  })
-
-  it('does not call a small library or a full page of results incomplete', async () => {
-    const small = await client({ vectors: [chunk(1, 0.9), conversation(1, 0.8)] })('/api/search?q=x')
-    expect(small.body).toMatchObject({ count: 1, incomplete: false })
-    const full = await client({ vectors: many(60, (n) => conversation(n, 0.9)) })('/api/search?q=x&limit=10')
-    expect(full.body).toMatchObject({ count: 10, incomplete: false })
-  })
-
-  it('does not call a result incomplete when the rest score too low anyway', async () => {
-    const vectors = [...many(60, (n) => chunk(n, 0.1)), conversation(1, 0.9)]
-    const res = await client({ vectors })('/api/search?q=x')
-    expect(res.body).toMatchObject({ count: 1, incomplete: false })
-  })
-})
-
 describe('notebook search', () => {
   it('finds a chunk that ranks below 50 others', async () => {
     const vectors = [...many(80, (n) => conversation(n, 0.9)), chunk(1, 0.4)]
@@ -198,7 +119,6 @@ describe('notebook search', () => {
     const store = new VectorStore(fake.env)
     await store.upsert([{ id: 'k1', vector: [0.1], record }])
     expect((await store.searchNotebooks([0.1], ['n1'], 5, 0)).results.map((r) => r.id)).toEqual(['k1'])
-    expect((await store.searchConversations([0.1], 5, 0)).results).toEqual([])
   })
 
   it.each([['abc'], [-1], [2], [[]]])('rejects threshold %j instead of finding nothing', async (threshold) => {
@@ -242,7 +162,8 @@ describe('when search fails', () => {
       ['ai_quota_exceeded', { aiError: '3036: internal detail' }],
     ] as const
     for (const [code, down] of failures) {
-      const res = await client({ ...down, rows: [notebookRow] })(path, body)
+      const rows = (sql: string) => (sql.includes('messages_fts') ? [] : [notebookRow])
+      const res = await client({ ...down, rows })(path, body)
       expect(res.status).toBe(502)
       expect(res.body.code).toBe(code)
       expect(JSON.stringify(res.body)).not.toContain('internal detail')

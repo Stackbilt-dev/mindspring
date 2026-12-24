@@ -101,7 +101,10 @@ async function syncVectors(conversations: PreparedConversation[], store: Convers
 }
 
 async function prepare(conversation: ExtractedConversation): Promise<PreparedConversation> {
-  const { title, messages } = conversation
+  const { title } = conversation
+  // SQLite's text functions stop at a NUL character. Chunks are made again from the
+  // stored text later, so they have to be made without it here too.
+  const messages = conversation.messages.map((m) => ({ ...m, text: m.text.replaceAll('\0', '') }))
   const content_hash = await sha256Hex(
     JSON.stringify([INDEX_VERSION, title, messages.map((m) => [m.id, m.role, m.text, m.create_time])])
   )
@@ -113,7 +116,7 @@ async function prepare(conversation: ExtractedConversation): Promise<PreparedCon
       text_hash: await sha256Hex(documentInput(title, chunk.text)),
     }))
   )
-  return { ...conversation, id, key: await conversationKey(id), content_hash, chunks }
+  return { ...conversation, messages, id, key: await conversationKey(id), content_hash, chunks }
 }
 
 function readId(item: unknown): string | null {

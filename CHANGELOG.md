@@ -8,7 +8,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 - Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
-- **Do not deploy this state yet.** New imports go to the new storage, but search and browse still read the old one. The next two changes switch them over and rebuild existing installs from the stored uploads.
+- **Do not deploy this state yet.** Search, chat and browse now read only the new storage, so conversations imported before are missing until their files are imported again. The next change rebuilds them from the stored uploads.
 
 ### Fixed
 
@@ -16,8 +16,9 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - Notebook search looks only inside the requested notebooks. It used to search everything and filter afterwards, which lost results.
 - Notebook chat no longer answers from the newest chunks, with an invented score of 1, when search fails or finds nothing.
 - When search cannot run, every search and chat endpoint returns 502 with the reason and a `code`: `search_failed`, or the Workers AI reason when embedding the query failed. The search page shows the error instead of leaving earlier results on screen.
-- Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when those chunks filled the closest 50 matches, and the search, chat and conversation pages show it. A browse page can now be short or empty and still have a `next_cursor`.
-- Browse and "similar" return 400 for a `limit` that is not a positive number.
+- Conversation search, chat, "similar" and browse leave out notebook chunks. `incomplete: true` says when a few long conversations filled the closest 100 matches, so that others may be missing. The search, chat and conversation pages show it.
+- Browse and "similar" return 400 for a `limit` that is not a positive number, and browse for a `cursor` it did not return.
+- `/api/health` logs the reason a check failed.
 - Notebook and workspace search return 400 for a `threshold` that is not a number from 0 to 1. They used to return no results.
 - Notebook chat returns 404 for a notebook that is not in the workspace, and its citations carry the real source ID.
 - ChatGPT imports keep every text part of a message and mark images as `[Image]`. A message whose first part was an image used to be dropped.
@@ -37,6 +38,13 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.
+- **Breaking:** in conversation search, "similar" and chat sources, `score` is `null` when only keywords matched. Results are not sorted by `score`. Clients that calculate with it must handle `null`.
+- **Breaking:** browse returns the newest conversations first, and cursors from earlier versions return 400. `/api/health` has the checks `database`, `conversations`, `notebooks` and `ai` instead of `vectorize` and `ai`.
+- Search results and chat sources have a `position` and a `url` that open the conversation at the message that matched. `/api/conversations/:id` also returns `messages`.
+- Chat gives the model the passage that matched instead of the start of the conversation.
+- "Similar" uses the stored vectors and no longer calls Workers AI.
+- `/api/stats` counts conversations and messages. Its `description` is now that of the conversation index.
 - Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
 - Importing a newer export updates the conversations that changed, removes what is gone from them, and writes nothing for the others. It used to skip every conversation it knew.
 - An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`. One rare case is missed: a conversation changed and changed back, the exports have equal update times, and the queue delivers them out of order.

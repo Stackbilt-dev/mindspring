@@ -1,23 +1,25 @@
 import { Hono } from 'hono'
+import { embedQuery } from '../lib/conversation-embeddings'
+import { ConversationReader } from '../lib/conversation-reader'
 import type { Env } from '../lib/types'
-import { VectorStore } from '../lib/vectorize'
 
 const stats = new Hono<{ Bindings: Env }>()
 
+function reader(env: Env): ConversationReader {
+  if (!env.DB) throw new Error('The D1 binding DB is missing')
+  return new ConversationReader(env.DB)
+}
+
 /**
- * GET /api/stats — Vectorize index statistics.
+ * GET /api/stats — How much is stored, and the state of the conversation index.
  */
 stats.get('/stats', async (c) => {
-  const store = new VectorStore(c.env)
-
   try {
-    const info = await store.getStats()
-    return c.json(info)
+    const [counts, description] = await Promise.all([reader(c.env).counts(), c.env.CONVERSATION_INDEX.describe()])
+    return c.json({ ...counts, description })
   } catch (err) {
-    return c.json(
-      { error: 'Failed to fetch stats', detail: String(err) },
-      502
-    )
+    console.error('Stats failed:', err)
+    return c.json({ error: 'Failed to fetch stats' }, 502)
   }
 })
 
@@ -25,39 +27,27 @@ stats.get('/stats', async (c) => {
  * GET /api/health — Service health check.
  */
 stats.get('/health', async (c) => {
-  const checks: Record<string, 'ok' | 'error'> = {
-    vectorize: 'error',
-    ai: 'error',
+  const probes: Record<string, () => Promise<unknown>> = {
+    database: () => reader(c.env).exists('health-check'),
+    conversations: () => c.env.CONVERSATION_INDEX.describe(),
+    notebooks: () => c.env.VECTORIZE.describe(),
+    ai: () => embedQuery('health check', c.env),
   }
-
-  // Check Vectorize connectivity
-  try {
-    const store = new VectorStore(c.env)
-    await store.getStats()
-    checks.vectorize = 'ok'
-  } catch {
-    // stays error
-  }
-
-  // Check Workers AI availability
-  try {
-    const result = (await c.env.AI.run(
-      '@cf/baai/bge-large-en-v1.5',
-      { text: ['health check'] }
-    )) as { data: number[][] }
-    if (result.data && result.data.length > 0) {
-      checks.ai = 'ok'
-    }
-  } catch {
-    // stays error
-  }
-
-  const healthy = Object.values(checks).every((v) => v === 'ok')
-
-  return c.json(
-    { status: healthy ? 'healthy' : 'degraded', checks },
-    healthy ? 200 : 503
+  const checks = Object.fromEntries(
+    await Promise.all(
+      Object.entries(probes).map(async ([name, probe]) => {
+        try {
+          await probe()
+          return [name, 'ok'] as const
+        } catch (err) {
+          console.error(`Health check "${name}" failed:`, err)
+          return [name, 'error'] as const
+        }
+      })
+    )
   )
+  const healthy = Object.values(checks).every((status) => status === 'ok')
+  return c.json({ status: healthy ? 'healthy' : 'degraded', checks }, healthy ? 200 : 503)
 })
 
 export { stats }

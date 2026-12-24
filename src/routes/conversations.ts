@@ -1,48 +1,40 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { ConversationReader } from '../lib/conversation-reader'
+import { similarConversations } from '../lib/conversation-search'
+import { conversationText } from '../lib/extract'
+import { toResult } from '../lib/search-result'
 import type { Env } from '../lib/types'
-import { VectorStore } from '../lib/vectorize'
-import { generateQueryEmbedding } from '../lib/embeddings'
+
+type AppContext = Context<{ Bindings: Env }>
 
 const conversations = new Hono<{ Bindings: Env }>()
 
+function reader(c: AppContext): ConversationReader {
+  if (!c.env.DB) throw new Error('The D1 binding DB is required to read conversations')
+  return new ConversationReader(c.env.DB)
+}
+
 /**
- * GET / — Browse all conversations (paginated).
+ * GET / — Browse all conversations, newest first (paginated).
  */
 conversations.get('/', async (c) => {
   const limit = Math.min(parseInt(c.req.query('limit') ?? '20'), 100)
-  const cursor = c.req.query('cursor') ?? undefined
-
-  const store = new VectorStore(c.env)
-  const { conversations: convs, cursor: nextCursor } = await store.list(
-    limit,
-    cursor
-  )
-
-  return c.json({
-    conversations: convs.map((conv) => ({
-      id: conv.id,
-      title: conv.title,
-      text: conv.text_preview,
-      create_time: conv.create_time,
-      source: conv.source,
-    })),
-    next_cursor: nextCursor,
-  })
+  try {
+    return c.json(await reader(c).list(limit, c.req.query('cursor') || undefined))
+  } catch (err) {
+    if (err instanceof RangeError) return c.json({ error: 'Invalid cursor' }, 400)
+    throw err
+  }
 })
 
 /**
- * GET /:id — Fetch a single conversation by ID.
+ * GET /:id — Fetch a single conversation by ID, as messages and as one text.
  */
 conversations.get('/:id', async (c) => {
-  const id = c.req.param('id')
-  const store = new VectorStore(c.env)
-  const conv = await store.getById(id)
-
-  if (!conv) {
-    return c.json({ error: 'Conversation not found' }, 404)
-  }
-
-  return c.json(conv)
+  const conversation = await reader(c).get(c.req.param('id'))
+  if (!conversation) return c.json({ error: 'Conversation not found' }, 404)
+  return c.json({ ...conversation, text: conversationText(conversation) })
 })
 
 /**
@@ -51,19 +43,10 @@ conversations.get('/:id', async (c) => {
 conversations.get('/:id/similar', async (c) => {
   const id = c.req.param('id')
   const limit = Math.min(parseInt(c.req.query('limit') ?? '5'), 20)
+  if (!(await reader(c).exists(id))) return c.json({ error: 'Conversation not found' }, 404)
 
-  const store = new VectorStore(c.env)
-  const conv = await store.getById(id)
-
-  if (!conv) {
-    return c.json({ error: 'Conversation not found' }, 404)
-  }
-
-  const queryVector = await generateQueryEmbedding(conv.text, c.env)
-  const { results, incomplete } = await store.searchConversations(queryVector, limit + 1, 0.2)
-  const filtered = results.filter((r) => r.id !== id).slice(0, limit)
-
-  return c.json({ results: filtered, incomplete })
+  const { results, incomplete } = await similarConversations(id, limit, c.env)
+  return c.json({ results: results.map((hit) => toResult(hit, c.req.url)), incomplete })
 })
 
 export { conversations }

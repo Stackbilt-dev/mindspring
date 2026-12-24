@@ -26,7 +26,7 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 app.onError((err, c) => {
   console.error(err)
   // Log events drop an error's `cause`, so write it out.
-  if (err instanceof SearchFailedError) console.error(`Vectorize error: ${String(err.cause)}`)
+  if (err instanceof SearchFailedError) console.error(`Search error: ${String(err.cause)}`)
   if (err instanceof SearchFailedError || err instanceof AiModelError) {
     return c.json({ error: err.message, code: err.code }, 502)
   }
@@ -118,14 +118,14 @@ app.get('/', (c) => {
   return c.json({
     name: 'MindSpring',
     version: '0.4.0',
-    description: 'Semantic search engine for AI conversation exports',
+    description: 'Search engine for AI conversation exports',
     auth: 'API key required — pass via Authorization: Bearer <key> or X-API-Key header',
     docs: 'https://github.com/Stackbilt-dev/mindspring',
     endpoints: {
       'POST /api/uploads/simple': 'Upload a conversation file (<5MB)',
       'POST /api/uploads': 'Initiate multipart upload for large files',
       'GET /api/uploads/:id/status': 'Check ingestion progress',
-      'GET /api/search?q=': 'Semantic search',
+      'GET /api/search?q=': 'Search by meaning and by keyword',
       'POST /api/chat': 'RAG chat — ask questions about your conversation history',
       'GET /api/conversations': 'Browse all conversations',
       'GET /api/conversations/:id': 'Fetch a single conversation',

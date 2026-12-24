@@ -125,16 +125,40 @@ export interface ConversationRecord {
   content_hash?: string
 }
 
-// Lightweight conversation summary for browse/search preview paths.
-export interface ConversationSummaryRecord {
+/** A stored conversation in a list. `text` is a preview. */
+export interface ConversationSummary {
   id: string
   title: string
-  text_preview: string
+  text: string
   create_time: number
-  source: 'gpt' | 'claude' | 'doc'
+  source: 'gpt' | 'claude'
 }
 
-// Search result returned to clients
+export interface ConversationMessage {
+  position: number
+  id: string
+  role: string
+  text: string
+  create_time: number | null
+}
+
+export interface ConversationDetail extends Omit<ConversationSummary, 'text'> {
+  update_time: number
+  upload_id: string
+  messages: ConversationMessage[]
+}
+
+/** One conversation found by search, and the message where the match is. */
+export interface ConversationHit extends ConversationSummary {
+  key: string
+  position: number
+  /** Similarity in meaning, or null when only keywords matched. */
+  score: number | null
+}
+
+export type ConversationResult = Omit<ConversationHit, 'key'> & { url: string }
+
+// Notebook search result returned to clients
 export interface SearchResult {
   id: string
   title: string

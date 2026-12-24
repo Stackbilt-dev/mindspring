@@ -1,12 +1,15 @@
 import { Hono } from 'hono'
+import { searchConversations } from '../lib/conversation-search'
+import { DEFAULT_THRESHOLD, toResult } from '../lib/search-result'
 import type { Env } from '../lib/types'
-import { VectorStore } from '../lib/vectorize'
-import { generateQueryEmbedding } from '../lib/embeddings'
 
 const search = new Hono<{ Bindings: Env }>()
 
+/** Most conversations one search returns. */
+const MAX_LIMIT = 50
+
 /**
- * GET /search — Semantic search across conversations.
+ * GET /search — Search conversations by meaning and by keyword.
  */
 search.get('/', async (c) => {
   const query = c.req.query('q')
@@ -14,21 +17,11 @@ search.get('/', async (c) => {
     return c.json({ error: 'Query parameter "q" is required' }, 400)
   }
 
-  const limit = parseInt(c.req.query('limit') ?? '10')
-  const threshold = parseFloat(c.req.query('threshold') ?? '0.3')
+  const limit = Math.min(parseInt(c.req.query('limit') ?? '10'), MAX_LIMIT)
+  const threshold = parseFloat(c.req.query('threshold') ?? String(DEFAULT_THRESHOLD))
+  const { results, incomplete } = await searchConversations(query, limit, threshold, c.env)
 
-  const store = new VectorStore(c.env)
-  const queryVector = await generateQueryEmbedding(query, c.env)
-  const { results, incomplete } = await store.searchConversations(queryVector, limit, threshold, {
-    hydrateFullText: false,
-  })
-
-  return c.json({
-    query,
-    count: results.length,
-    results,
-    incomplete,
-  })
+  return c.json({ query, count: results.length, results: results.map((hit) => toResult(hit, c.req.url)), incomplete })
 })
 
 export { search }

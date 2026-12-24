@@ -3,7 +3,7 @@ info:
   title: MindSpring
   version: 0.4.0
   description: |
-    Semantic search engine for AI conversation exports.
+    Search engine for AI conversation exports.
     Deployed on Cloudflare Workers with Vectorize, R2, Workers AI, and KV.
   license:
     name: MIT
@@ -58,7 +58,7 @@ paths:
       x-auth-scope: read
       description: |
         Ask questions about your conversation history. Retrieves relevant
-        conversations via semantic search, then generates a synthesized
+        conversations by meaning and by keyword, then generates a synthesized
         answer with the Workers AI model set in `CHAT_MODEL`.
       requestBody:
         required: true
@@ -100,7 +100,7 @@ paths:
                     $ref: '#/components/schemas/ChatSources'
                   incomplete:
                     type: boolean
-                    description: Notebook chunks took places that further matching conversations could have had
+                    description: The closest matches came from only a few conversations, so others may be missing
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -127,11 +127,11 @@ paths:
                     $ref: '#/components/schemas/ChatSources'
                   incomplete:
                     type: boolean
-                    description: Notebook chunks took places that further matching conversations could have had
+                    description: The closest matches came from only a few conversations, so others may be missing
 
   /api/search:
     get:
-      summary: Semantic search
+      summary: Search by meaning and by keyword
       operationId: searchConversations
       tags: [search]
       x-auth-scope: read
@@ -150,10 +150,10 @@ paths:
             default: 10
             minimum: 1
             maximum: 50
-          description: Larger values are treated as 50, the most Vectorize returns with metadata.
+          description: Larger values are treated as 50.
         - name: threshold
           in: query
-          description: Minimum similarity score
+          description: Lowest similarity in meaning that counts. Does not apply to keyword matches.
           schema:
             type: number
             format: float
@@ -162,7 +162,11 @@ paths:
             maximum: 1
       responses:
         '200':
-          description: Conversations ranked by semantic similarity. Notebook chunks are left out.
+          description: |
+            One result per conversation, best first. Conversations that contain a
+            query of three words or more as an exact phrase come first, unless
+            more than 10 do. The rest are ranked by combining the order of the
+            matches by meaning and by keyword, so `score` can rise and fall.
           content:
             application/json:
               schema:
@@ -176,7 +180,7 @@ paths:
                   results:
                     type: array
                     items:
-                      $ref: '#/components/schemas/SearchResult'
+                      $ref: '#/components/schemas/ConversationResult'
                   incomplete:
                     $ref: '#/components/schemas/SearchIncomplete'
         '400':
@@ -191,9 +195,7 @@ paths:
   /api/conversations:
     get:
       summary: Browse conversations
-      description: |
-        Notebook chunks are left out after a page is read, so a page can be
-        short or empty. Continue until there is no `next_cursor`.
+      description: Newest first. `next_cursor` is null on the last page.
       operationId: listConversations
       tags: [conversations]
       x-auth-scope: read
@@ -268,7 +270,9 @@ paths:
             maximum: 20
       responses:
         '200':
-          description: Similar conversations ranked by similarity
+          description: |
+            Conversations that share topics with this one, ranked by similarity.
+            Uses up to five of its stored vectors.
           content:
             application/json:
               schema:
@@ -278,10 +282,10 @@ paths:
                   results:
                     type: array
                     items:
-                      $ref: '#/components/schemas/SearchResult'
+                      $ref: '#/components/schemas/ConversationResult'
                   incomplete:
                     type: boolean
-                    description: Notebook chunks took places that further matching conversations could have had
+                    description: The closest matches came from only a few conversations, so others may be missing
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -492,22 +496,27 @@ paths:
       x-auth-scope: read
       responses:
         '200':
-          description: Vectorize index statistics
+          description: What is stored, and the state of the conversation index
           content:
             application/json:
               schema:
                 type: object
+                required: [conversations, messages, description]
                 properties:
+                  conversations:
+                    type: integer
+                  messages:
+                    type: integer
                   description:
                     type: object
                     properties:
                       dimensions:
                         type: integer
-                        example: 1024
+                        example: 512
                       vectorCount:
                         type: integer
         '502':
-          description: Vectorize unavailable
+          description: D1 or Vectorize unavailable
           content:
             application/json:
               schema:
@@ -1313,6 +1322,33 @@ components:
           format: float
           description: Cosine similarity score (0-1)
 
+    ConversationResult:
+      type: object
+      required: [id, title, text, source, create_time, score, position, url]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        text:
+          type: string
+          description: The start of the passage that matched, or the words around a keyword match
+        source:
+          $ref: '#/components/schemas/ConversationSource'
+        create_time:
+          type: number
+          description: Unix timestamp (seconds)
+        score:
+          type: [number, 'null']
+          format: float
+          description: Similarity in meaning (cosine). Null when only keywords matched. For similar conversations, an average over up to five passages.
+        position:
+          type: integer
+          description: The message where the match is, as in `messages[].position`
+        url:
+          type: string
+          description: Opens the conversation at that message in the web page
+
     ConversationSummary:
       type: object
       required: [id, title, text, create_time, source]
@@ -1331,7 +1367,7 @@ components:
 
     ConversationRecord:
       type: object
-      required: [id, title, text, create_time, update_time, source, upload_id]
+      required: [id, title, text, messages, create_time, update_time, source, upload_id]
       properties:
         id:
           type: string
@@ -1339,7 +1375,24 @@ components:
           type: string
         text:
           type: string
-          description: Full extracted conversation text
+          description: Title and all messages as one text
+        messages:
+          type: array
+          items:
+            type: object
+            required: [position, id, role, text, create_time]
+            properties:
+              position:
+                type: integer
+                description: Place in the conversation, from 0. Search results point to it.
+              id:
+                type: string
+              role:
+                type: string
+              text:
+                type: string
+              create_time:
+                type: [number, 'null']
         create_time:
           type: number
         update_time:
@@ -1443,7 +1496,13 @@ components:
         checks:
           type: object
           properties:
-            vectorize:
+            database:
+              type: string
+              enum: [ok, error]
+            conversations:
+              type: string
+              enum: [ok, error]
+            notebooks:
               type: string
               enum: [ok, error]
             ai:
@@ -1498,8 +1557,8 @@ components:
     SearchIncomplete:
       type: boolean
       description: |
-        True when notebook content filled the 50 closest matches, so matching
-        conversations further down may be missing.
+        True when a few long conversations filled the 100 closest matches in
+        meaning, so other matching conversations may be missing.
     SearchNote:
       type: string
       description: |
@@ -1515,8 +1574,13 @@ components:
           title:
             type: string
           score:
-            type: number
+            type: [number, 'null']
             format: float
+            description: Similarity in meaning. Null when only keywords matched.
+          position:
+            type: integer
+          url:
+            type: string
 
     SearchFailureCode:
       type: string
@@ -1592,7 +1656,7 @@ tags:
   - name: chat
     description: RAG chat — ask questions about your conversation history
   - name: search
-    description: Semantic search across conversations
+    description: Search across conversations by meaning and by keyword
   - name: conversations
     description: Browse, read, and discover conversations
   - name: uploads

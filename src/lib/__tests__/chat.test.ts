@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import wranglerToml from '../../../wrangler.toml?raw'
 import worker from '../../index'
 import { DEFAULT_CHAT_MODEL } from '../generate'
+import { chat, deployment } from './deployment'
 import {
   MODEL_WITH_CHOICES,
   MODEL_WITH_RESPONSE,
@@ -13,9 +14,7 @@ import {
 } from './fake-env'
 
 const RETIRED = '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
-const vectors = [
-  { id: 'c1', score: 0.8, metadata: { id: 'c1', title: 'Garden plans', text_preview: 'Tomatoes need sun.' } },
-]
+const source = { id: 'c1', title: 'Garden plans', score: expect.any(Number), position: 0, url: 'https://example.test/#/conversation/c1/0' }
 const notebookVectors = [
   {
     id: 'k1',
@@ -40,8 +39,13 @@ async function post(path: string, body: unknown, options: FakeEnvOptions) {
   return { status: res.status, body: text.startsWith('{') ? JSON.parse(text) : text, ...fake }
 }
 
-const ask = (options: FakeEnvOptions = {}) =>
-  post('/api/chat', { question: 'What did I plan?' }, { vectors, ...options })
+async function ask({ vars, ...options }: FakeEnvOptions = {}, body: object = { question: 'What did I plan?' }) {
+  const app = deployment()
+  await app.upload([chat('c1', [['What did I plan?', 'Tomatoes need sun.']], 1, 'Garden plans')])
+  Object.assign(app.settings, options)
+  Object.assign(app.env, vars)
+  return { ...app, ...(await app.call('/api/chat', body)) }
+}
 const askNotebook = (options: FakeEnvOptions = {}) =>
   post('/api/v2/workspaces/w/notebooks/n/chat', { message: 'What did I plan?' }, { vectors: notebookVectors, rows, ...options })
 
@@ -50,15 +54,15 @@ describe('POST /api/chat', () => {
     const res = await ask()
     expect(res.status).toBe(200)
     expect(res.body.answer).toBe('An answer.')
-    expect(res.body.sources).toEqual([{ id: 'c1', title: 'Garden plans', score: 0.8 }])
+    expect(res.body.sources).toEqual([source])
     expect(res.textCalls[0].model).toBe(MODEL_WITH_CHOICES)
   })
 
   it('sends the last 8 messages, the question and a response limit', async () => {
     const history = Array.from({ length: 10 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `m${n}` }))
-    const { textCalls } = await post('/api/chat', { question: 'And now?', history }, { vectors })
+    const { textCalls } = await ask({}, { question: 'What did I plan now?', history })
     const { messages, max_tokens } = textCalls[0].input as { messages: Array<{ content: string }>; max_tokens: number }
-    expect(messages.slice(1).map((m) => m.content)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'And now?'])
+    expect(messages.slice(1).map((m) => m.content)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'What did I plan now?'])
     expect(max_tokens).toBe(4096)
   })
 
@@ -78,7 +82,7 @@ describe('POST /api/chat', () => {
     expect(res.body.code).toBe('model_retired')
     expect(res.body.error).toContain(RETIRED)
     expect(res.body.error).toContain('CHAT_MODEL')
-    expect(res.body.sources).toEqual([{ id: 'c1', title: 'Garden plans', score: 0.8 }])
+    expect(res.body.sources).toEqual([source])
   })
 
   it.each([

@@ -59,8 +59,8 @@ export interface FakeEnv {
   /** The values bound to each of `writes`. */
   writeParams: unknown[][]
   vectors: FakeVector[]
-  /** IDs in the conversation index. */
-  conversationVectors: Set<string>
+  /** The conversation index. */
+  conversationVectors: Map<string, number[]>
   /** Texts embedded for the conversation index. */
   embedded: string[]
   sent: IngestionMessage[]
@@ -82,6 +82,25 @@ function matchesFilter(vector: FakeVector, filter?: VectorizeVectorMetadataFilte
   })
 }
 
+/** Words the fake embedding model takes to mean the same. */
+const MEANS: Record<string, string> = { automobile: 'car', vehicle: 'car', physician: 'doctor' }
+
+/** Texts that share words point the same way. Like the real model, it ignores the task prefixes. */
+function embedWords(text: string, dimensions: number): number[] {
+  const vector = new Array<number>(dimensions).fill(0)
+  for (const word of text.replace(/^(task: search result \| query: |title: .* \| text: )/, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    let hash = 7
+    for (const char of MEANS[word] ?? word) hash = (hash * 31 + char.codePointAt(0)!) % 1_000_003
+    vector[hash % dimensions]++
+  }
+  return vector
+}
+
+function cosine(a: number[], b: number[]): number {
+  const dot = (x: number[], y: number[]) => x.reduce((sum, value, i) => sum + value * y[i], 0)
+  return dot(a, b) / (Math.sqrt(dot(a, a) * dot(b, b)) || 1)
+}
+
 export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   const vectors = [...(options.vectors ?? [])]
   const kv = new Map<string, string>([
@@ -91,7 +110,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...Object.entries(options.kv ?? {}),
   ])
   let upserts = 0
-  const conversationVectors = new Set<string>()
+  const conversationVectors = new Map<string, number[]>()
   const embedded: string[] = []
   const sent: IngestionMessage[] = []
   const textCalls: FakeEnv['textCalls'] = []
@@ -135,7 +154,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         if (model === CONVERSATION_MODEL) {
           const texts = input.input as string[]
           embedded.push(...texts)
-          return { data: texts.map((_, index) => ({ index, embedding: new Array(input.dimensions as number).fill(0.1) })) }
+          return { data: texts.map((text, index) => ({ index, embedding: embedWords(text, input.dimensions as number) })) }
         }
         textCalls.push({ model, input })
         if (RETIRED_MODELS.has(model)) {
@@ -182,8 +201,28 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         for (const { id, values } of items) {
           if (new TextEncoder().encode(id).length > 64) throw new Error('VECTOR_UPSERT_ERROR: id too long')
           if (values.length !== 512) throw new Error('VECTOR_UPSERT_ERROR: wrong dimensions')
-          conversationVectors.add(id)
+          conversationVectors.set(id, values as number[])
         }
+      },
+      query: async (vector: number[], query: VectorizeQueryOptions) => {
+        if (options.vectorizeDown) throw new Error('VECTOR_QUERY_ERROR: internal detail')
+        const topK = query.topK ?? 5
+        const max = query.returnValues || query.returnMetadata === 'all' ? MAX_TOP_K_WITH_METADATA : MAX_TOP_K
+        if (topK > max) throw new Error(`VECTOR_QUERY_ERROR: topK ${topK} exceeds ${max}`)
+        const matches = [...conversationVectors]
+          .map(([id, values]) => ({ id, score: cosine(vector, values) }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, topK)
+        return { matches, count: matches.length }
+      },
+      getByIds: async (ids: string[]) => {
+        if (options.vectorizeDown) throw new Error('VECTOR_GET_ERROR: internal detail')
+        if (ids.length > 20) throw new Error('VECTOR_GET_ERROR: too many ids')
+        return ids.flatMap((id) => (conversationVectors.has(id) ? [{ id, values: conversationVectors.get(id)! }] : []))
+      },
+      describe: async () => {
+        if (options.vectorizeDown) throw new Error('VECTOR_DESCRIBE_ERROR: internal detail')
+        return { vectorCount: conversationVectors.size, dimensions: 512 }
       },
       deleteByIds: async (ids: string[]) => ids.forEach((id) => conversationVectors.delete(id)),
     },

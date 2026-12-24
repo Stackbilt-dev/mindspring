@@ -69,7 +69,7 @@ MindSpring includes a vanilla HTML/CSS/JS single-page application served as stat
 
 **Pages:**
 
-- **Search** — Semantic search with debounced input, score bars, staggered card animations
+- **Search** — Search by meaning and by keyword with debounced input, score bars, staggered card animations
 - **Chat** — RAG-powered conversational interface for asking questions about your conversation history. Uses a Workers AI model to synthesize insights across multiple conversations, with source citations
 - **Upload** — Drag-and-drop file upload with multipart chunking for large files (50MB chunks) and real-time progress
 - **Detail** — Full conversation view with message threading and similar conversation discovery
@@ -190,11 +190,11 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `GET` | `/api/search?q=<query>` | `read` | Semantic search. Params: `q` (required), `limit` (max 50), `threshold` (0-1). Leaves out notebook content; `incomplete: true` means notebook content filled the 50 closest matches. Returns 502 with `error` and `code` when search cannot run. |
+| `GET` | `/api/search?q=<query>` | `read` | Search conversations by meaning and by keyword. Params: `q` (required), `limit` (max 50), `threshold` (0-1, for matches by meaning only). Each result has the `position` of the message and a `url` that opens it; `score` is null when only keywords matched. Keyword search covers messages, not titles. It needs about a third of the query in one message, where rare and misspelled words count more than common ones, and uses the first 64 different words of a query, without the most common ones when there are very many matches to go through. `incomplete: true` means a few long conversations filled the 100 closest matches, so others may be missing. Returns 502 with `error` and `code` when search cannot run. |
 | `POST` | `/api/chat` | `read` | RAG chat. Body: `{"question": "...", "history": [...]}`. Returns `{"answer": "...", "sources": [...], "incomplete": false}`. Returns 502 with `error` and `code` if the search or the chat model fails; `sources` is included when the search had worked. |
-| `GET` | `/api/conversations` | `read` | Browse all conversations. Params: `limit` (max 100), `cursor`. A page can be short or empty; continue until `next_cursor` is null. |
-| `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID. |
-| `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). |
+| `GET` | `/api/conversations` | `read` | Browse all conversations, newest first. Params: `limit` (max 100), `cursor`. `next_cursor` is null on the last page. |
+| `GET` | `/api/conversations/:id` | `read` | Fetch a single conversation by ID, with its `messages`. |
+| `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). A conversation of about 100 exchanges or more can find only itself; the result is then short, with `incomplete: true`. |
 
 ### Upload & Ingestion
 
@@ -241,8 +241,8 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `GET` | `/api/stats` | `read` | Vectorize index statistics. |
-| `GET` | `/api/health` | `read` | Service health check (Vectorize + Workers AI). |
+| `GET` | `/api/stats` | `read` | Number of conversations and messages, and the conversation index statistics. |
+| `GET` | `/api/health` | `read` | Service health check (D1, both Vectorize indexes, Workers AI). |
 | `GET` | `/` | public | Service info and endpoint listing (or frontend UI if assets are deployed). |
 
 The full OpenAPI 3.1 specification is in [`openapi.yaml`](openapi.yaml).
@@ -275,17 +275,17 @@ MindSpring includes a conversational RAG (Retrieval-Augmented Generation) interf
 
 **How it works:**
 
-1. Your question is embedded and used to retrieve the top 8 most relevant conversations from Vectorize
-2. Retrieved conversations are packed into a context window (~4K tokens) as source material
-3. The chat model reads the retrieved conversations and synthesizes an answer
-4. The response includes source citations linking back to specific conversations
+1. Your question is searched by meaning and by keyword, and the best 8 conversations are used
+2. From each, the passage that matched goes into a context window (~4K tokens) as source material
+3. The chat model reads the passages and synthesizes an answer
+4. The response includes source citations that link to the message in the conversation
 
 **What makes it useful:**
 
 - Surfaces **cross-conversation patterns** — recurring themes, evolving thinking, contradictions
 - Supports **multi-turn chat** — follow up on previous answers with up to 4 exchanges of history
 - **Collapsible reasoning blocks** — shown when the chosen model puts its reasoning in `<think>` tags
-- Every answer cites its **source conversations** with relevance scores, clickable to view the full conversation
+- Every answer cites its **source conversations** with relevance scores, clickable to open the conversation at the message
 
 ## Auth Model
 
@@ -359,19 +359,23 @@ src/
 │   ├── rate-limit.ts         — KV-backed sliding window rate limiter
 │   ├── validate.ts           — Request validation (body size, params, uploads)
 │   ├── stream-parser.ts      — Zero-dep streaming JSON parser for large files
-│   ├── vectorize.ts          — Cloudflare Vectorize client (vectors + KV text hydration)
-│   ├── embeddings.ts         — Workers AI embedding generation
+│   ├── vectorize.ts          — Notebook chunks (Vectorize + KV text)
+│   ├── embeddings.ts         — Embeddings for notebook chunks
 │   ├── generate.ts           — Workers AI text generation for RAG chat
 │   ├── extract.ts            — Conversation text extraction (GPT + Claude)
 │   ├── conversation-import.ts — Compare with what is stored, write changes, sync vectors
 │   ├── conversation-store.ts — Conversations, messages and chunks in D1
-│   ├── conversation-embeddings.ts — Embeddings for conversation chunks
+│   ├── conversation-embeddings.ts — Embeddings for conversation chunks and queries
+│   ├── conversation-search.ts — Hybrid search, chat passages, similar conversations
+│   ├── keyword-search.ts     — Full-text search in D1
+│   ├── conversation-reader.ts — Browse and read conversations from D1
+│   ├── search-result.ts      — Result format and message links
 │   ├── chunk.ts              — One chunk per exchange
 │   └── __tests__/            — Unit tests
 ├── routes/
 │   ├── auth.ts               — API key CRUD (admin)
 │   ├── upload.ts             — Simple + multipart upload flows
-│   ├── search.ts             — Semantic search
+│   ├── search.ts             — Search by meaning and by keyword
 │   ├── chat.ts               — RAG chat (retrieve → reason → respond)
 │   ├── conversations.ts      — Browse, detail, similar
 │   ├── stats.ts              — Collection stats + health check
