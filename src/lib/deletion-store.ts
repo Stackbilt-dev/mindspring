@@ -72,11 +72,13 @@ export class DeletionStore {
 
   /**
    * Take conversations that were deleted by themselves off the list, or all with null, so
-   * that they can be imported again. Returns how many.
+   * that they can be imported again. Only from a file: their record from before v0.5 is
+   * still kept out. Returns how many.
    */
   async forget(key: string | null): Promise<number> {
     const [before] = await this.db.batch<{ n: number }>([
       this.db.prepare('SELECT COUNT(*) AS n FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+      this.db.prepare('INSERT OR IGNORE INTO deleted_with_upload SELECT key FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
       this.db.prepare('DELETE FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
     ])
     return before.results[0].n
@@ -210,7 +212,7 @@ export class DeletionStore {
     return row!.starts
   }
 
-  /** From now on, no retry older than this one counts. */
+  /** Until some work is done, no retry older than this one counts. */
   expectRetry(retry: string): Promise<unknown> {
     return this.db.prepare(`UPDATE deletion_state SET retry = MAX(COALESCE(retry, ''), ?)`).bind(retry).run()
   }
@@ -219,10 +221,13 @@ export class DeletionStore {
     return (await this.db.prepare(`SELECT 1 FROM deletion_state WHERE COALESCE(retry, '') <= ?`).bind(retry).first()) !== null
   }
 
-  /** The last piece of work was done, or failed with this problem. */
+  /**
+   * The last piece of work was done, or failed with this problem. When it was done, every
+   * retry counts again. Otherwise the number of one that is gone could keep out the next.
+   */
   note(problem: string | null): Promise<unknown> {
     return this.db
-      .prepare('UPDATE deletion_state SET starts = CASE WHEN ?1 IS NULL THEN 0 ELSE starts END, problem = ?1, updated_at = ?2')
+      .prepare('UPDATE deletion_state SET starts = CASE WHEN ?1 IS NULL THEN 0 ELSE starts END, retry = CASE WHEN ?1 IS NULL THEN NULL ELSE retry END, problem = ?1, updated_at = ?2')
       .bind(problem, new Date().toISOString())
       .run()
   }

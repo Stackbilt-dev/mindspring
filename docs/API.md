@@ -61,7 +61,7 @@ Deleting needs an `admin` key and has no undo. The conversations are hidden as s
   - Deleting an old export deletes the conversations that no newer upload has, and those that a newer one has only in an older version. The others stay. If the newer one is still being imported, they are there when it is done. If its import failed, upload it again.
   - Deleting your newest export, or your only one, can delete your whole history, even if older uploads contain most of it too.
 
-  While the stored uploads are being imported again, the reply is 409. Wait until `GET /api/reindex` says that it has finished.
+  The reply is 409 while the stored uploads are being imported again, and also if that was not started yet after [upgrading](UPGRADING.md). Start it if needed, and wait until `GET /api/reindex` says that it has finished.
 
   Any file that has the deleted conversations brings them back when it is imported: the same one uploaded again, a newer export, or older uploads with `POST /api/admin/reindex`.
 - **Everything:** notebooks and the files they use stay.
