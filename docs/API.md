@@ -131,11 +131,13 @@ Responses to accepted keys have these headers, and a `429` also has `Retry-After
 
 This is MindSpring's own log. Cloudflare has one too, in the dashboard. `wrangler.toml` limits it to error messages, which can quote a few words of your text, because it would otherwise hold the address of every request, with what you search for.
 
-Every API request and ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
+Every API request whose key was accepted, also if its scope is too low, and every ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
 
 - Request ID, timestamp, HTTP method/path/status
 - Duration in milliseconds
 - Auth key identity (name, not the raw key)
 - For imports: started, completed or failed, and the message of the error
+
+Requests without a working key are not logged. Neither are those that are refused before the key is looked at: a body over the size limit (except uploads), or an address outside the routes that check a key. `OPTIONS` requests are not logged either.
 
 Query telemetry via `GET /api/telemetry` (admin scope required).

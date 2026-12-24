@@ -166,6 +166,9 @@ export function requireAuth(requiredScope: ApiKeyScope) {
       return c.json({ error: 'API key has been revoked' }, 401)
     }
 
+    // From here on the request log has it, also when the scope is too low
+    c.set('authRecord', record)
+
     if (!scopeSatisfies(record.scope, requiredScope)) {
       return c.json(
         {
@@ -184,7 +187,6 @@ export function requireAuth(requiredScope: ApiKeyScope) {
 
     // Attach identity to context for downstream use
     c.set('authKey', apiKey)
-    c.set('authRecord', record)
 
     await next()
   }
