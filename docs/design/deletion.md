@@ -13,7 +13,7 @@
 
 "Last imported from" means the upload that was uploaded last, of those that contain the stored version and were imported. A later export with the same content is counted as `unchanged` and takes the conversation over. So:
 
-- Deleting an old export keeps the conversations that a newer upload has in the stored version. If the upload that came later has an older version, for example because the exports were uploaded in the wrong order, the later version goes with its file, and a reindex brings back the older one. If that one is still being imported, its conversations are there when it is done. If its import failed, it has to be uploaded again.
+- Deleting an old export keeps the conversations that a newer upload has in the stored version. If the upload that came later has an older version, for example because the exports were uploaded in the wrong order, the later version goes with its file, and a reindex brings back the older one. If the newer upload is still being imported, its conversations are there when it is done. If its import failed, it has to be uploaded again.
 - Deleting the newest full export hides nearly everything, although older exports have most of it too. `POST /api/admin/reindex` imports their versions again.
 
 Before 2026-12-23, conversations deleted with an upload stayed deleted, and unchanged ones stayed with the first upload that had them. So deleting an old export, or deleting it too early, lost conversations that a newer one had, and uploading that again did not help. The maintainer approved both changes.
