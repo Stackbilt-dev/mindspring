@@ -1,24 +1,27 @@
 import type { Env } from './types'
+import { AiModelError, toAiModelError } from './ai-error'
 
 /**
  * Text generation via Cloudflare Workers AI.
  *
- * Uses DeepSeek R1 (32B distill) for RAG chat — a reasoning model
- * that excels at cross-conversation analysis and pattern discovery.
- * Truncates context to fit within model limits.
+ * The model comes from the CHAT_MODEL variable, because Cloudflare retires
+ * models. Truncates context to a fixed budget.
  */
 
-const CHAT_MODEL = '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
+/** Used when CHAT_MODEL is not set. Keep in step with wrangler.toml. */
+export const DEFAULT_CHAT_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 const MAX_CONTEXT_CHARS = 16000 // ~4K tokens of context
-const MAX_RESPONSE_TOKENS = 2048
+const MAX_RESPONSE_TOKENS = 4096 // Includes reasoning tokens on reasoning models
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
 }
 
+/** Workers AI models reply in one of two shapes. */
 interface GenerateResult {
-  response: string
+  response?: unknown
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>
 }
 
 interface ConversationContext {
@@ -26,6 +29,28 @@ interface ConversationContext {
   title: string
   text: string
   score: number
+}
+
+/** Shown in place of a generated answer: the reason, then the retrieved text. */
+export function excerptsInstead(
+  reason: string,
+  contexts: ConversationContext[],
+  count: number
+): string {
+  const excerpts = contexts
+    .slice(0, count)
+    .map((ctx, i) => `${i + 1}. ${ctx.title}: ${ctx.text.slice(0, 300).replace(/\s+/g, ' ')}`)
+  return [reason, '', 'Excerpts from the sources:', '', ...excerpts].join('\n')
+}
+
+function readReply(result: GenerateResult | null | undefined): string {
+  const text = result?.choices?.[0]?.message?.content ?? result?.response
+  return typeof text === 'string' ? text : ''
+}
+
+/** True when nothing is left after removing reasoning, closed or cut off. */
+function isEmptyAnswer(text: string): boolean {
+  return text.replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').trim() === ''
 }
 
 /**
@@ -68,6 +93,8 @@ ${contextBlock}`
  * 1. Takes retrieved conversation contexts from semantic search
  * 2. Builds a system prompt with the context
  * 3. Sends the user's question + optional chat history to the model
+ *
+ * Throws AiModelError when the call fails or the model returns no answer.
  */
 export async function generateChatResponse(
   question: string,
@@ -88,11 +115,28 @@ export async function generateChatResponse(
   // Add the current question
   messages.push({ role: 'user', content: question })
 
-  const result = (await env.AI.run(CHAT_MODEL, {
-    messages,
-    max_tokens: MAX_RESPONSE_TOKENS,
-    temperature: 0.7,
-  })) as GenerateResult
+  const model = env.CHAT_MODEL || DEFAULT_CHAT_MODEL
+  let result: GenerateResult
+  try {
+    result = (await env.AI.run(model as keyof AiModels, {
+      messages,
+      max_tokens: MAX_RESPONSE_TOKENS,
+      temperature: 0.7,
+    })) as GenerateResult
+  } catch (err) {
+    throw toAiModelError(err, 'chat', model)
+  }
 
-  return result.response ?? ''
+  const answer = readReply(result)
+  const cutOff = result?.choices?.[0]?.finish_reason === 'length'
+  if (isEmptyAnswer(answer)) {
+    console.error(`Chat model ${model} returned no answer`)
+    throw new AiModelError(
+      'empty_response',
+      cutOff
+        ? `The chat model ${model} reached its response limit before it answered. Ask something narrower.`
+        : `The chat model ${model} returned no answer. Try again or rephrase the question.`
+    )
+  }
+  return cutOff ? `${answer}\n\n(This answer reached the response limit and is cut off.)` : answer
 }

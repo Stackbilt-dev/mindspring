@@ -13,7 +13,8 @@ import {
 } from '../lib/v2-artifacts-store'
 import { generateQueryEmbedding } from '../lib/embeddings'
 import { VectorStore } from '../lib/vectorize'
-import { generateChatResponse } from '../lib/generate'
+import { aiFailure } from '../lib/ai-error'
+import { excerptsInstead, generateChatResponse } from '../lib/generate'
 
 const notebooksV2 = new Hono<{ Bindings: Env }>()
 function requireParam(value: string | undefined, name: string): string {
@@ -250,28 +251,19 @@ notebooksV2.post('/:notebookId/chat', async (c) => {
     return c.json({ response: 'No matching notebook sources found.', citations: [] })
   }
 
-  let response: string
   try {
-    response = await generateChatResponse(
+    const response = await generateChatResponse(
       body.message,
       contexts,
       body.history ?? [],
       c.env
     )
-  } catch {
-    response = [
-      'Model generation is temporarily unavailable. Returning source-grounded excerpts instead.',
-      '',
-      ...contexts
-        .slice(0, 3)
-        .map(
-          (ctx, idx) =>
-            `${idx + 1}. ${ctx.title}: ${ctx.text.slice(0, 280).replace(/\\s+/g, ' ')}`
-        ),
-    ].join('\\n')
+    return c.json({ response, citations })
+  } catch (err) {
+    const error = aiFailure(err)
+    const response = excerptsInstead(error.message, contexts, 3)
+    return c.json({ response, citations, error })
   }
-
-  return c.json({ response, citations })
 })
 
 notebooksV2.post('/:notebookId/artifacts', async (c) => {
@@ -312,15 +304,10 @@ notebooksV2.post('/:notebookId/artifacts', async (c) => {
   let content: string
   try {
     content = await generateChatResponse(templatePrompt, contexts, [], c.env)
-  } catch {
-    content = [
-      `# ${body.template}`,
-      '',
-      'Model generation unavailable. Source-grounded excerpts:',
-      ...contexts
-        .slice(0, 5)
-        .map((ctx, i) => `${i + 1}. ${ctx.title}: ${ctx.text.slice(0, 320)}`),
-    ].join('\n')
+  } catch (err) {
+    // Nothing is saved: a stored artifact must not be an error message.
+    const { code, message } = aiFailure(err)
+    return c.json({ error: message, code }, 502)
   }
 
   const snapshotHashes = await getNotebookSourceHashes(c.env, workspaceId, notebookId)

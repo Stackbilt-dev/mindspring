@@ -122,8 +122,9 @@ async function main() {
         }
       )
 
-      if (Array.isArray(chat.citations) && chat.citations.length > 0) break
-      lastError = `attempt ${i + 1}: no citations yet`
+      const found = Array.isArray(chat.citations) && chat.citations.length > 0
+      if (found && chat.error?.code !== 'ai_busy') break
+      lastError = `attempt ${i + 1}: ${found ? 'Workers AI is busy' : 'no citations yet'}`
     } catch (err) {
       lastError = `attempt ${i + 1}: ${err?.message || String(err)}`
       // keep retrying while ingestion catches up
@@ -134,6 +135,9 @@ async function main() {
     throw new Error(
       `Notebook chat did not return citations within retry window. Last status: ${lastError}. Last chat: ${JSON.stringify(chat)}`
     )
+  }
+  if (chat.error) {
+    throw new Error(`Notebook chat found sources but the model failed: ${JSON.stringify(chat.error)}`)
   }
 
   console.log(

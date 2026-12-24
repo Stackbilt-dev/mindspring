@@ -55,7 +55,7 @@ binding = "KV"
 id = "19e32e801eef421e8df4ddf70e6c6a73"        # MINDSPRING_KV
 preview_id = "ee3aef76295445ccb69757a6b5ef72dd"  # MINDSPRING_KV_preview
 
-# --- Workers AI: embedding generation ---
+# --- Workers AI: embeddings and chat ---
 [ai]
 binding = "AI"
 
@@ -69,4 +69,6 @@ database_id = "f6be6c43-d314-41be-a7a6-72e947f3688f"
 [vars]
 EMBEDDING_MODEL = "@cf/baai/bge-large-en-v1.5"
 EMBEDDING_DIMENSION = "1024"
+# Any text generation model from https://developers.cloudflare.com/workers-ai/models/
+CHAT_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 BATCH_SIZE = "100"

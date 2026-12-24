@@ -105,7 +105,7 @@ curl -sS -X POST "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/noteb
   -d '{"message":"Summarize this notebook and cite sources."}'
 ```
 
-Response includes `response` + `citations[]`.
+Response includes `response` + `citations[]`. If the chat model fails, the status is still 200, `response` holds the reason and source excerpts, and `error` holds a `code` and `message`.
 
 ### 7) Create artifact
 
@@ -115,6 +115,8 @@ curl -sS -X POST "${MINDSPRING_BASE_URL}/api/v2/workspaces/${WORKSPACE_ID}/noteb
   -H "Content-Type: application/json" \
   -d '{"template":"briefing_doc"}'
 ```
+
+When the model fails, this returns 502 with `error` and `code`, and saves nothing. Try again if `code` is `ai_busy`.
 
 ### 8) List and fetch artifacts
 

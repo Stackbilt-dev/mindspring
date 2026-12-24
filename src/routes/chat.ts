@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import { VectorStore } from '../lib/vectorize'
 import { generateQueryEmbedding } from '../lib/embeddings'
+import { aiFailure } from '../lib/ai-error'
 import { generateChatResponse } from '../lib/generate'
 
 const chat = new Hono<{ Bindings: Env }>()
@@ -27,6 +28,9 @@ const chat = new Hono<{ Bindings: Env }>()
  *     "answer": "...",
  *     "sources": [{ "id": "...", "title": "...", "score": 0.87 }]
  *   }
+ *
+ * If the model fails: 502 with { error, code, sources }, so the search
+ * results are still usable.
  */
 chat.post('/', async (c) => {
   const body = await c.req.json<{
@@ -45,7 +49,13 @@ chat.post('/', async (c) => {
   }
 
   // 1. Embed the question
-  const queryVector = await generateQueryEmbedding(question, c.env)
+  let queryVector: number[]
+  try {
+    queryVector = await generateQueryEmbedding(question, c.env)
+  } catch (err) {
+    const { code, message } = aiFailure(err)
+    return c.json({ error: message, code, sources: [] }, 502)
+  }
 
   // 2. Retrieve relevant conversations
   const store = new VectorStore(c.env)
@@ -67,16 +77,20 @@ chat.post('/', async (c) => {
     score: r.score,
   }))
 
-  const answer = await generateChatResponse(question, contexts, history, c.env)
-
-  // 4. Return answer with source citations
   const sources = results.map((r) => ({
     id: r.id,
     title: r.title,
     score: r.score,
   }))
 
-  return c.json({ answer, sources })
+  // 4. Return the answer with source citations, or the reason there is none
+  try {
+    const answer = await generateChatResponse(question, contexts, history, c.env)
+    return c.json({ answer, sources })
+  } catch (err) {
+    const { code, message } = aiFailure(err)
+    return c.json({ error: message, code, sources }, 502)
+  }
 })
 
 export { chat }
