@@ -27,6 +27,39 @@ describe('API keys', () => {
     expect(await statusWith(app, apiKey)).toBe(401)
   })
 
+  describe('the ADMIN_KEY secret', () => {
+    const secret = 'ms_' + 'a1'.repeat(32)
+
+    it('works from the first deploy on, and creates other keys', async () => {
+      const app = deployment()
+      app.kv.clear()
+      app.env.ADMIN_KEY = secret + '\n' // As a pasted or piped secret can end
+      expect((await app.call('/api/auth/keys', { name: 'laptop', scope: 'read' }, secret)).status).toBe(201)
+      app.env.ADMIN_KEY = 'another-key-that-is-long-enough-to-be-used'
+      expect(await statusWith(app, secret)).toBe(401)
+    })
+
+    it('lets nobody in without it: not set, empty, or too short', async () => {
+      for (const value of [undefined, '', '  ', 'short', 'x'.repeat(31)]) {
+        const app = deployment()
+        app.env.ADMIN_KEY = value
+        for (const key of ['', ' ', 'undefined', 'ADMIN_KEY', value ?? 'null']) expect(await statusWith(app, key), `${value} / ${key}`).toBe(401)
+      }
+    })
+
+    it('says that a short one is ignored', async () => {
+      const app = deployment()
+      app.env.ADMIN_KEY = 'short'
+      expect((await app.call('/api/conversations', undefined, 'short')).body.hint).toContain('shorter than 32')
+      app.env.ADMIN_KEY = secret
+      expect((await app.call('/api/conversations', undefined, 'short')).body.hint).toBeUndefined()
+    })
+
+    it('shares its name with no other key', async () => {
+      expect((await create(deployment(), 'ADMIN_KEY')).status).toBe(400)
+    })
+  })
+
   it('lists and revokes a key that was written by hand', async () => {
     const app = deployment()
     app.kv.set('apikey:ms_by-hand', JSON.stringify({ name: 'bootstrap', scope: 'admin', createdAt: '2025-01-01T00:00:00Z', lastUsedAt: null, revoked: false }))

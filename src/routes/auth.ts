@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
-import { KEY_PREFIX, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
+import { ADMIN_KEY_NAME, KEY_PREFIX, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
 
 /**
  * Auth management routes — admin-only.
@@ -9,9 +9,8 @@ import { KEY_PREFIX, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, ty
  * GET  /api/auth/keys          — List all keys (names + scopes, not raw keys)
  * DELETE /api/auth/keys/:name  — Revoke a key
  *
- * Bootstrap: the first key must be created via wrangler CLI:
- *   wrangler kv key put --binding KV "apikey:your-bootstrap-key" \
- *     '{"name":"bootstrap","scope":"admin","createdAt":"2025-01-01T00:00:00Z","lastUsedAt":null,"revoked":false}'
+ * The first admin key is the ADMIN_KEY secret of the Worker. It is not in this list,
+ * and is changed with `wrangler secret put ADMIN_KEY`.
  */
 
 const GENERATED_KEY = /^ms_[0-9a-f]{64}$/
@@ -38,6 +37,7 @@ auth.post('/keys', async (c) => {
   }
 
   // Keys are revoked by name, so two that work cannot share one.
+  if (name === ADMIN_KEY_NAME) return c.json({ error: `${ADMIN_KEY_NAME} is the name of the key set at deploy time` }, 400)
   if ((await listApiKeys(c.env.KV)).some(({ record }) => record?.name === name && !record.revoked)) {
     return c.json({ error: 'A key with this name exists. Revoke it first, or choose another name.' }, 409)
   }

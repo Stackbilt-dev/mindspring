@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto'
 
-const BASE_URL = process.env.MINDSPRING_BASE_URL || 'https://mindspring.blue-pine-edf6.workers.dev'
+const BASE_URL = process.env.MINDSPRING_BASE_URL
 const API_KEY = process.env.MINDSPRING_API_KEY
 
-if (!API_KEY) {
-  console.error('Missing MINDSPRING_API_KEY')
+if (!BASE_URL || !API_KEY) {
+  console.error('Set MINDSPRING_BASE_URL and MINDSPRING_API_KEY')
   process.exit(1)
 }
 

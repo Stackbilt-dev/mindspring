@@ -1,29 +1,10 @@
 # MindSpring — Cloudflare Workers Configuration
 #
-# Setup steps:
-#   1. Create KV namespace:
-#        wrangler kv namespace create MINDSPRING_KV
-#        wrangler kv namespace create MINDSPRING_KV --preview
+# "npm run setup" creates everything this file names, and deploys. See README.md.
 #
-#   2. Create R2 bucket:
-#        wrangler r2 bucket create mindspring-uploads
-#
-#   3. Create Vectorize index:
-#        wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
-#        wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
-#
-#        wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
-#
-#   4. Create Queues:
-#        wrangler queues create mindspring-ingestion
-#        wrangler queues create mindspring-ingestion-dlq
-#
-#   5. Create the D1 database, put its ID below, and create the tables:
-#        wrangler d1 create mindspring-db
-#        wrangler d1 migrations apply mindspring-db --remote
-#
-#   6. Deploy:
-#        wrangler deploy
+# There are no resource IDs here on purpose. Without them, Wrangler keeps using the
+# KV namespace of the Worker that is deployed, and its database if that has the name
+# below. Do not commit yours.
 
 name = "mindspring"
 main = "src/index.ts"
@@ -65,8 +46,6 @@ dead_letter_queue = "mindspring-ingestion-dlq"
 # --- KV: auth keys, upload progress, telemetry, notebook chunk text, conversations from before v0.5 ---
 [[kv_namespaces]]
 binding = "KV"
-id = "19e32e801eef421e8df4ddf70e6c6a73"        # MINDSPRING_KV
-preview_id = "ee3aef76295445ccb69757a6b5ef72dd"  # MINDSPRING_KV_preview
 
 # --- Workers AI: embeddings and chat ---
 [ai]
@@ -76,12 +55,8 @@ binding = "AI"
 [[d1_databases]]
 binding = "DB"
 database_name = "mindspring-db"
-database_id = "f6be6c43-d314-41be-a7a6-72e947f3688f"
 
 # --- Environment variables ---
 [vars]
-EMBEDDING_MODEL = "@cf/baai/bge-large-en-v1.5"
-EMBEDDING_DIMENSION = "1024"
 # Any text generation model from https://developers.cloudflare.com/workers-ai/models/
 CHAT_MODEL = "@cf/google/gemma-4-26b-a4b-it"
-BATCH_SIZE = "100"

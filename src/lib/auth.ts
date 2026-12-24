@@ -7,10 +7,8 @@ export type { ApiKeyRecord, ApiKeyScope }
 /**
  * API key authentication middleware.
  *
- * Validates requests against keys stored in KV under the `apikey:{key}` prefix.
- * Compatible with EdgeStack's AUTH_SERVICE boundary — API keys are the
- * machine-to-machine auth primitive used by the Architect Worker to
- * trigger programmatic ingestion.
+ * Validates requests against the ADMIN_KEY secret, which is set at deploy time, and
+ * against keys stored in KV under the `apikey:{key}` prefix.
  *
  * Key format in KV:
  *   Key:   apikey:{the-api-key}
@@ -62,6 +60,22 @@ function extractApiKey(c: Context<{ Bindings: Env; Variables: AppVariables }>): 
   }
 
   return null
+}
+
+/** The name under which the ADMIN_KEY secret appears in telemetry. No other key can have it. */
+export const ADMIN_KEY_NAME = 'ADMIN_KEY'
+const MIN_ADMIN_KEY = 32
+const isTooShort = (key?: string) => !!key && key.trim().length < MIN_ADMIN_KEY
+
+/** The ADMIN_KEY secret of the Worker, or a key in KV. */
+async function findKey(apiKey: string, env: Env): Promise<ApiKeyRecord | null> {
+  const adminKey = env.ADMIN_KEY?.trim()
+  // Comparing hashes tells nothing about the key by how long it takes.
+  if (adminKey && !isTooShort(adminKey) && (await sha256Hex(apiKey)) === (await sha256Hex(adminKey))) {
+    return { name: ADMIN_KEY_NAME, scope: 'admin', createdAt: '', lastUsedAt: null, revoked: false }
+  }
+  const raw = await env.KV.get(KEY_PREFIX + apiKey)
+  return raw === null ? null : parseRecord(raw)
 }
 
 const LAST_USED_EVERY_MS = 60 * 60 * 1000
@@ -141,15 +155,11 @@ export function requireAuth(requiredScope: ApiKeyScope) {
       )
     }
 
-    // Look up key in KV
-    const recordRaw = await c.env.KV.get(KEY_PREFIX + apiKey)
-    if (!recordRaw) {
-      return c.json({ error: 'Invalid API key' }, 401)
-    }
-
-    const record = parseRecord(recordRaw)
+    const record = await findKey(apiKey, c.env)
     if (!record) {
-      return c.json({ error: 'Invalid API key' }, 401)
+      // Said to everyone, because it tells only that the short key does not work.
+      const hint = isTooShort(c.env.ADMIN_KEY) ? `ADMIN_KEY is ignored, because it is shorter than ${MIN_ADMIN_KEY} characters` : undefined
+      return c.json({ error: 'Invalid API key', hint }, 401)
     }
 
     if (record.revoked) {
