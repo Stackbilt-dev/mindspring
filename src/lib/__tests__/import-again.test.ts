@@ -80,13 +80,35 @@ describe('importing deleted conversations again', () => {
     expect(ids(app)).toEqual(['a', 'b', 'c'])
   })
 
+  it.each([{ all: true }, { id: 'old' }])('needs a file, also while the record from before v0.5 cannot be deleted yet: %j', async (body) => {
+    const app = deployment()
+    const record = () => app.kv.set('conv:old', JSON.stringify({ id: 'old', title: 'Old', text: 'human: private', create_time: 1, update_time: 1, source: 'claude', upload_id: 'gone' }))
+    record()
+    const { delete: deleteFromKv } = app.env.KV
+    app.env.KV.delete = async () => { throw new Error('KV DELETE failed: daily limit') }
+    await remove(app, '/api/conversations/old')
+    await app.deliver(1)
+    expect((await forget(app, body)).body.forgotten).toBe(1)
+    app.env.KV.delete = deleteFromKv
+    await app.call('/api/admin/reindex', {}, ADMIN_KEY)
+    app.sent.reverse() // The reindex comes first
+    await app.deliver()
+    expect([ids(app), app.kv.has('conv:old')]).toEqual([[], false])
+    record() // KV can still show it for a while
+    await app.call('/api/admin/reindex', {}, ADMIN_KEY)
+    await app.deliver()
+    expect(ids(app)).toEqual([])
+    await app.upload([chat('old', turns(2))])
+    expect(ids(app)).toEqual(['old'])
+  })
+
   it('does nothing without an admin key or a clear request', async () => {
     const app = deployment()
     await app.upload(file)
     await remove(app, '/api/conversations/a')
     await app.deliver()
     for (const key of [READ_KEY, INGEST_KEY]) expect((await forget(app, { all: true }, key)).status).toBe(403)
-    for (const body of [{}, [], { all: false }, { all: 'true' }, { id: '' }, { id: 1 }, { id: 'a', all: true }]) expect((await forget(app, body)).status, JSON.stringify(body)).toBe(400)
+    for (const body of [{}, [], { all: false }, { all: 'true' }, { id: '' }, { id: 1 }, { id: 'a', all: true }, { id: '', all: true }, { id: null, all: true }]) expect((await forget(app, body)).status, JSON.stringify(body)).toBe(400)
     expect((await forget(app, { id: 'b' })).status).toBe(404)
     expect(app.all('SELECT * FROM deleted_conversations')).toHaveLength(1)
   })
