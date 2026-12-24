@@ -34,15 +34,34 @@ describe('the request log', () => {
     expect([...app.kv]).toEqual(before)
   })
 
+  it('stores nothing when looking up the key fails, whatever is thrown', async () => {
+    for (const problem of [new Error('KV is down'), 'KV is down']) {
+      const app = deployment()
+      const before = [...app.kv]
+      app.env.KV.get = (async () => { throw problem }) as typeof app.env.KV.get
+      await send(app, 'stats', 'GET', { 'X-API-Key': 'wrong' }).catch(() => undefined)
+      expect([...app.kv]).toEqual(before)
+    }
+  })
+
+  it('leaves out what is refused before the key is looked at, as docs/API.md says', async () => {
+    const app = deployment()
+    expect((await send(app, 'chat', 'POST', { 'X-API-Key': READ_KEY, 'Content-Length': '11000000' })).status).toBe(413)
+    expect((await send(app, 'nothing', 'GET', { 'X-API-Key': READ_KEY })).status).toBe(404)
+    expect(logged(app)).toEqual([])
+  })
+
   it('has every request with a working key, also when it is refused or fails', async () => {
     const app = deployment()
     await app.call('/api/stats', undefined, READ_KEY)
     expect((await app.call('/api/conversations/a', {}, INGEST_KEY, 'DELETE')).status).toBe(403)
+    expect((await app.call('/api/auth/keys', undefined, READ_KEY)).status).toBe(403) // Here only one check sees the key
     app.env.DB!.prepare = () => { throw new Error('D1 is down') }
     expect((await app.call('/api/admin/deletions', undefined, ADMIN_KEY)).status).toBe(500)
     expect(logged(app).map(({ method, path, status, authKeyName }) => [method, path, status, typeof authKeyName])).toEqual([
       ['GET', '/api/stats', 200, 'string'],
       ['DELETE', '/api/conversations/a', 403, 'string'],
+      ['GET', '/api/auth/keys', 403, 'string'],
       ['GET', '/api/admin/deletions', 500, 'string'],
     ])
   })

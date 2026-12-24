@@ -86,5 +86,5 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Security
 
-- Requests without a working key no longer write to the request log. Anybody who knew the address could use up the daily KV writes of the free plan, or cause costs on the paid one. So the log does not show failed attempts any more.
+- Requests without a working key no longer write to the request log. Anybody who knew the address could use up the daily KV writes of the free plan, or cause costs on the paid one. So the log does not show failed attempts any more, nor requests that are refused before the key is looked at.
 - Updated Hono, Wrangler and Vitest within their existing version ranges to clear the advisories `npm audit` reported for them.

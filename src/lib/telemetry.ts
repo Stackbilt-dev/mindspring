@@ -54,9 +54,9 @@ export async function logEvent(
 }
 
 /**
- * Hono middleware: capture request telemetry for every API call with a working key.
+ * Hono middleware: capture request telemetry for API calls whose key was accepted.
  *
- * Without one, nothing is stored: anybody can send such requests, and KV writes are
+ * For others nothing is stored: anybody can send such requests, and KV writes are
  * limited or cost money.
  *
  * Logs method, path, status, duration, and auth identity.
