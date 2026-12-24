@@ -191,7 +191,7 @@ Deleting needs an `admin` key and has no undo. The conversations are hidden as s
 - **One upload:** the file goes, and every conversation last imported from it. Conversations that a newer upload has too stay, unless it has only an older version of them. If only another upload has them, `POST /api/admin/reindex` imports them from there. Any file that has them brings them back when it is imported, also the same one if you upload it again.
 - **Everything:** notebooks and the files they use stay.
 
-A conversation that you deleted by itself stays deleted when you upload an export that contains it. So delete a private conversation that way, and before you delete the upload. To make that possible, MindSpring keeps part of a hash of its ID. Only "delete everything" clears that list.
+A conversation that you deleted by itself stays deleted when you upload an export that contains it. So delete a private conversation that way, and before you delete the upload. To make that possible, MindSpring keeps part of a hash of its ID, and also of the IDs of conversations that you deleted with an upload. Only "delete everything" clears that.
 
 ```bash
 curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
@@ -285,7 +285,7 @@ MindSpring is designed for large conversation archives (hundreds of MB to 1GB+):
 3. **Batches**: Conversations are stored 100 at a time, and a long import continues in a new queue message. If the Worker crashes, the queue redelivers the message. What was already stored is recognized as unchanged, so nothing is lost or duplicated.
 4. **Embeddings**: Each exchange (a message of yours and the replies to it) becomes one vector, or several if it is longer than 1,500 characters. The model is `@cf/google/embeddinggemma-2` on Workers AI, with 512 dimensions.
 5. **Storage**: Conversations and messages are stored in D1, with a full-text index. Vectorize holds the vectors.
-6. **Re-import**: Importing a newer export updates the conversations that changed and writes nothing for the others. An older export does not replace a newer conversation, judged by update time and then by upload time.
+6. **Re-import**: Importing a newer export updates the conversations that changed. For the others it only notes that they belong to that export now. An older export does not replace a newer conversation, judged by update time and then by upload time.
 
 ## RAG Chat
 
