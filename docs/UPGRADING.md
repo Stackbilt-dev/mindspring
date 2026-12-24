@@ -44,7 +44,7 @@ Conversations are now stored in D1 and in a new Vectorize index. Those from earl
 
    It runs in the background, one file at a time, oldest first. Until it has finished, search does not cover everything, and the search page says so. New uploads wait their turn in between.
 
-3. Check progress with a `GET` to the same address. `problem` says why it is waiting, and `last_error` has the error itself. If `problem` says that nothing has happened for two hours, send the `POST` again: it continues where it was. When `phase` is `finished`, look at `incomplete_files`. It lists files that failed or were imported in part, and old records (`conv:…`) that could not be copied. A new `POST` then goes through all files again and tries failed ones again, without storing or embedding unchanged conversations a second time.
+3. Check progress with a `GET` to the same address. `problem` says why it is waiting, and `last_error` has the error itself. If `problem` says that nothing has happened for two hours, send the `POST` again: it continues where it was. When `phase` is `finished`, look at `incomplete_files`. It lists files that failed or were imported in part, and old records (`conv:…`) that could not be copied. A new `POST` then goes through all files again and tries failed ones again, without storing or embedding unchanged conversations a second time. Do not delete older uploads while a newer file is on that list: conversations that only the two of them have would be gone until the newer one is imported.
 
 4. When you are satisfied, delete the old vectors. Each call handles 50 records. Repeat it with the returned `next_cursor` as `cursor` until `next_cursor` is null:
 

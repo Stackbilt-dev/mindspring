@@ -538,10 +538,11 @@ paths:
     delete:
       summary: Delete an upload and its conversations
       description: |
-        Deletes the file and every conversation last imported from it, even if
-        an older upload contains it too. Conversations that a newer upload
-        contains, in this version or a newer one, stay. The deleted ones stay
-        deleted. Repeating the call is harmless.
+        Deletes the file and every conversation last imported from it.
+        Conversations that a newer upload has stay, once that is imported. Any
+        file that has the deleted ones brings them back when it is imported.
+        `POST /api/admin/reindex` does that for older uploads. Repeating the call
+        is harmless.
       operationId: deleteUpload
       tags: [uploads]
       x-auth-scope: admin
@@ -933,7 +934,7 @@ paths:
     post:
       summary: Delete every conversation and upload
       description: |
-        Also forgets which conversations were deleted before. Notebooks, the files
+        Also clears the list of conversations that stay deleted. Notebooks, the files
         they use and API keys stay.
       operationId: deleteEverything
       tags: [admin]

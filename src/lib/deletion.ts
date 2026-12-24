@@ -211,8 +211,7 @@ const WORK: Record<DeletionPhase, Work> = {
   },
 
   /** Conversations as versions before v0.5 stored them. Notebook chunks have the same prefix. */
-  async records(job, deletions, atOnce, env) {
-    const { target, cursor } = job
+  async records({ target, cursor }, deletions, atOnce, env) {
     const { items, next } = await readKeys(OLD_RECORD_PREFIX, cursor, atOnce, env, (name, value): OldRecordRef | null => {
       const record = parseOldRecord(name, value)
       return record && { id: record.id, upload_id: record.upload_id } // Without the text, which can be large
@@ -223,9 +222,8 @@ const WORK: Record<DeletionPhase, Work> = {
       return next
     }
     const keys = await Promise.all(records.map((record) => conversationKey(record.id)))
-    await deletions.rememberMissing(keys.filter((_, i) => records[i].upload_id === target), job)
-    const stored = await new ConversationStore(env.DB!).find(keys)
-    await deleteOldRecords(records.filter((record, i) => record.upload_id === target || stored.get(keys[i])?.deleted), env)
+    const deleted = await deletions.deletedRecords(records.map((record, i) => ({ key: keys[i], upload_id: record.upload_id })))
+    await deleteOldRecords(records.filter((_, i) => deleted.has(keys[i])), env)
     return next
   },
 
