@@ -2,6 +2,7 @@ import type { Env, ConversationRecord } from './types'
 import { generateEmbeddings } from './embeddings'
 import { VectorStore } from './vectorize'
 import { conversationText, extractConversation } from './extract'
+import { sha256Hex } from './hash'
 import { describeSkipped, ImportReport } from './import-report'
 
 export interface V2IngestionPayload {
@@ -211,7 +212,7 @@ function normalizeSourceText(
       throw new Error('chat_export payload contained no valid conversations')
     }
 
-    return { text: extracted.join('\n\n---\n\n'), leftOut: describeSkipped(report.final().skipped) }
+    return { text: extracted.join('\n\n---\n\n'), leftOut: describeSkipped(report.counts.skipped) }
   }
 
   throw new Error(`Parser type '${parserType}' not yet implemented in v2 ingestion`)
@@ -265,13 +266,4 @@ async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string>
   out += decoder.decode()
   reader.releaseLock()
   return out
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const data = new TextEncoder().encode(text)
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  const bytes = new Uint8Array(digest)
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
 }

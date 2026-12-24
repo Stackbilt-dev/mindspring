@@ -6,57 +6,34 @@ const MAX_EXAMPLES = 50
 /** The file will never import, so trying again is pointless. The message is shown to the user. */
 export class UnusableFileError extends Error {}
 
-/**
- * Counts what an import indexed and what it left out, and why.
- *
- * `state` is saved with each checkpoint and passed back in when a retry
- * resumes. Unreadable items are counted apart from it, because a retry reads
- * the file from the start and meets them all again.
- */
+/** Counts what an import indexed and what it left out, and why. */
 export class ImportReport {
-  private unreadable = 0
+  readonly counts: { indexed: number; skipped: ImportSkipped }
 
-  constructor(
-    private readonly state: { indexed: number; skipped: ImportSkipped } = {
-      indexed: 0,
-      skipped: { conversations: {}, messages: {}, examples: [] },
-    }
-  ) {}
-
-  indexed(): void {
-    this.state.indexed++
+  /** Pass the counts of the run that this one continues. */
+  constructor(earlier?: { indexed: number; skipped: ImportSkipped }) {
+    this.counts = earlier
+      ? structuredClone({ indexed: earlier.indexed, skipped: earlier.skipped })
+      : { indexed: 0, skipped: { conversations: {}, messages: {}, examples: [] } }
   }
 
-  unreadableItem(): void {
-    this.unreadable++
+  indexed(): void {
+    this.counts.indexed++
   }
 
   skipConversation(id: string | null, reason: ConversationSkipReason): void {
-    const { conversations, examples } = this.state.skipped
+    const { conversations, examples } = this.counts.skipped
     conversations[reason] = (conversations[reason] ?? 0) + 1
     if (examples.length < MAX_EXAMPLES) examples.push({ id, reason })
   }
 
   skipMessages(skipped: ExtractedConversation['skipped']): void {
-    addCounts(this.state.skipped.messages, skipped)
+    addCounts(this.counts.skipped.messages, skipped)
   }
 
   get foundConversation(): boolean {
-    const { no_messages = 0, already_imported = 0 } = this.state.skipped.conversations
-    return this.state.indexed + no_messages + already_imported > 0
-  }
-
-  /** What to save at a checkpoint. */
-  checkpoint(): { indexedConversations: number; skipped: ImportSkipped } {
-    return { indexedConversations: this.state.indexed, skipped: this.state.skipped }
-  }
-
-  /** What to save at the end of the file. */
-  final(): { indexedConversations: number; skipped: ImportSkipped } {
-    const { skipped } = this.state
-    const conversations = { ...skipped.conversations }
-    if (this.unreadable > 0) conversations.unreadable_json = this.unreadable
-    return { indexedConversations: this.state.indexed, skipped: { ...skipped, conversations } }
+    const { unrecognized_format, unreadable_json, ...conversations } = this.counts.skipped.conversations
+    return this.counts.indexed > 0 || Object.keys(conversations).length > 0
   }
 }
 

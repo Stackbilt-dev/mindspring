@@ -1,342 +1,205 @@
 import { UnusableFileError } from './import-report'
 
 /**
- * Streaming JSON parser for large conversation files.
+ * Streaming parsers for large conversation files.
  *
- * Extracts top-level items from JSON arrays or objects without
- * loading the entire file into memory. Designed for Cloudflare
- * Workers' 128MB memory ceiling.
- *
- * Supports two formats:
- *   - Array:  [{conv1}, {conv2}, ...]
- *   - Object: {"key1": {conv1}, "key2": {conv2}, ...}
- *
- * Strategy: read chunks from a ReadableStream, track bracket depth
- * to isolate complete top-level JSON objects, parse each individually.
- * Peak memory is ~2x the largest single conversation object, not the
- * full file.
+ * They yield the top-level items of a JSON array, a JSON object (its values) or
+ * an NDJSON file one at a time, so memory holds about one item and not the file.
+ * They work on bytes: every character that matters here is ASCII, and in UTF-8
+ * the bytes of other characters are never in the ASCII range. That makes each
+ * position a byte offset, where a later run can start reading.
  */
 
-export interface StreamParserCallbacks {
-  /** Called for each complete top-level item parsed from the stream. */
-  onItem: (item: Record<string, unknown>, index: number) => Promise<void>
-  /** Called when parsing is complete. */
-  onEnd: (totalItems: number) => Promise<void>
-  /** Called on recoverable parse errors (skipped items). */
-  onError?: (error: Error, rawChunk: string, index: number) => void
+/** Where to continue: pass it back with a stream that starts at `offset`. */
+export interface ParsePosition {
+  offset: number
+  index: number
+  root: 'array' | 'object' | null
 }
 
-type RootType = 'array' | 'object' | null
+export interface ParsedItem {
+  index: number
+  /** The item, or the reason it could not be read. */
+  value: { item: unknown } | { error: Error }
+  next: ParsePosition
+}
 
-/**
- * Stream-parse a ReadableStream of JSON bytes, yielding top-level items.
- *
- * This is the edge-native equivalent of Python's ijson. No dependencies.
- */
-export async function streamParseJSON(
+const START: ParsePosition = { offset: 0, index: 0, root: null }
+
+const QUOTE = 0x22
+const BACKSLASH = 0x5c
+const COMMA = 0x2c
+const COLON = 0x3a
+const OPEN_BRACKET = 0x5b
+const CLOSE_BRACKET = 0x5d
+const OPEN_BRACE = 0x7b
+const CLOSE_BRACE = 0x7d
+const NEWLINE = 0x0a
+
+const isSpace = (byte: number) => byte === 0x20 || byte === NEWLINE || byte === 0x0d || byte === 0x09
+const isByteOrderMark = (byte: number) => byte === 0xef || byte === 0xbb || byte === 0xbf
+
+export async function* parseJsonItems(
   stream: ReadableStream<Uint8Array>,
-  callbacks: StreamParserCallbacks
-): Promise<void> {
-  const reader = stream.getReader()
-  const decoder = new TextDecoder()
-
-  let rootType: RootType = null
+  from: ParsePosition = START
+): AsyncGenerator<ParsedItem> {
+  let { index, root } = from
   let depth = 0
   let inString = false
   let escaped = false
-  let itemBuffer = ''
-  let itemIndex = 0
-  let closed = false // true once the root container has ended
-  let extra = false // true once something follows it
+  let inKey = root === 'object' // Between an item and the next key's colon
+  let closed = false // The root has ended
+  const pending = new PendingItem()
 
-  // Characters we need to skip between items at the root level of an object:
-  // the "key": portion before each value
-  let skipUntilValue = false
+  for await (const { chunk, base } of readChunks(stream, from.offset)) {
+    pending.nextChunk(chunk)
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i]
 
-  /** Parse and hand over the buffered item, if there is one. */
-  async function flushItem(): Promise<void> {
-    const raw = itemBuffer.trim()
-    itemBuffer = ''
-    if (!raw) return
-    const index = itemIndex++
-    let item: Record<string, unknown>
+      if (root === null) {
+        if (isSpace(byte) || (base + i < 3 && isByteOrderMark(byte))) continue
+        if (byte !== OPEN_BRACKET && byte !== OPEN_BRACE) {
+          throw new UnusableFileError('This file is not a JSON array or object.')
+        }
+        root = byte === OPEN_BRACKET ? 'array' : 'object'
+        inKey = root === 'object'
+        continue
+      }
+
+      if (closed) {
+        if (isSpace(byte)) continue
+        const error = new Error('There is more after the end of the JSON')
+        yield { index, value: { error }, next: { offset: from.offset, index: index + 1, root } }
+        return
+      }
+
+      if (inString) {
+        if (escaped) escaped = false
+        else if (byte === BACKSLASH) escaped = true
+        else if (byte === QUOTE) inString = false
+        continue
+      }
+      if (byte === QUOTE) {
+        inString = true
+        if (!inKey) pending.start(i)
+        continue
+      }
+      if (inKey) {
+        if (byte === COLON) inKey = false
+        else if (byte === CLOSE_BRACE) closed = true
+        continue
+      }
+
+      const opens = byte === OPEN_BRACE || byte === OPEN_BRACKET
+      const closes = byte === CLOSE_BRACE || byte === CLOSE_BRACKET
+      if (opens) depth++
+      const endsRoot = closes && depth === 0
+      if (closes && !endsRoot) depth--
+
+      const endsItem = depth === 0 && closes && !endsRoot
+      if (endsItem || endsRoot || (byte === COMMA && depth === 0)) {
+        const value = pending.take(endsItem ? i + 1 : i)
+        inKey = root === 'object'
+        // After an item's own bracket, the comma or the root's end takes nothing.
+        if (value) {
+          yield { index, value, next: { offset: base + i + (endsRoot ? 0 : 1), index: index + 1, root } }
+          index++
+        }
+        if (endsRoot) closed = true
+      } else if (depth > 0 || !isSpace(byte)) {
+        pending.start(i)
+      }
+    }
+    pending.endChunk()
+  }
+
+  if (root !== null && !closed) {
+    const error = new Error('The file ends early, so its last item may be missing')
+    yield { index, value: { error }, next: { offset: from.offset, index: index + (pending.empty ? 0 : 1), root } }
+  }
+}
+
+export async function* parseNdjsonItems(
+  stream: ReadableStream<Uint8Array>,
+  from: ParsePosition = START
+): AsyncGenerator<ParsedItem> {
+  let { index } = from
+  let end = from.offset
+  const pending = new PendingItem()
+
+  for await (const { chunk, base } of readChunks(stream, from.offset)) {
+    pending.nextChunk(chunk)
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk[i] !== NEWLINE) {
+        if (!isSpace(chunk[i])) pending.start(i)
+        continue
+      }
+      const value = pending.take(i)
+      if (value) yield { index, value, next: { offset: base + i + 1, index: ++index, root: null } }
+    }
+    pending.endChunk()
+    end = base + chunk.length
+  }
+  const value = pending.take(0)
+  if (value) yield { index, value, next: { offset: end, index: index + 1, root: null } }
+}
+
+/** The bytes of the item being read, which can span chunks. */
+class PendingItem {
+  private parts: Uint8Array[] = []
+  private chunk: Uint8Array = new Uint8Array()
+  private from = -1
+
+  get empty(): boolean {
+    return this.from < 0 && this.parts.length === 0
+  }
+
+  nextChunk(chunk: Uint8Array): void {
+    this.chunk = chunk
+    if (this.parts.length > 0) this.from = 0
+  }
+
+  start(at: number): void {
+    if (this.from < 0) this.from = at
+  }
+
+  endChunk(): void {
+    if (this.from >= 0) this.parts.push(this.chunk.subarray(this.from))
+    this.from = -1
+  }
+
+  /** Parse what was read up to `end` of the current chunk, or null if there is nothing. */
+  take(end: number): ParsedItem['value'] | null {
+    if (this.empty) return null
+    const decoder = new TextDecoder()
+    let text = ''
+    for (const part of this.parts) text += decoder.decode(part, { stream: true })
+    if (this.from >= 0) text += decoder.decode(this.chunk.subarray(this.from, end), { stream: true })
+    text += decoder.decode()
+    this.parts = []
+    this.from = -1
     try {
-      item = JSON.parse(raw)
+      return { item: JSON.parse(text) }
     } catch (err) {
-      callbacks.onError?.(toError(err), raw.slice(0, 200), index)
-      return
+      return { error: err instanceof Error ? err : new Error(String(err)) }
     }
-    // Outside the try: a failure to store an item is not a parse error, and
-    // has to stop the import so that it is retried.
-    await callbacks.onItem(item, index)
-  }
-
-  try {
-    while (!extra) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      const chunk = decoder.decode(value, { stream: true })
-
-      for (let i = 0; i < chunk.length; i++) {
-        const char = chunk[i]
-
-        if (closed) {
-          if (isWhitespace(char)) continue
-          extra = true
-          break
-        }
-
-        // Detect root container type from the first structural char
-        if (rootType === null) {
-          if (char === '[') {
-            rootType = 'array'
-            continue
-          } else if (char === '{') {
-            rootType = 'object'
-            skipUntilValue = true
-            continue
-          } else if (isWhitespace(char)) {
-            continue
-          } else {
-            throw new UnusableFileError('This file is not a JSON array or object.')
-          }
-        }
-
-        // Root-level object: skip "key": to get to the value
-        if (rootType === 'object' && skipUntilValue && depth === 0) {
-          // A key can itself contain ':' or '}', so track its quotes.
-          if (inString) {
-            if (escaped) escaped = false
-            else if (char === '\\') escaped = true
-            else if (char === '"') inString = false
-          } else if (char === '"') {
-            inString = true
-          } else if (char === ':') {
-            skipUntilValue = false
-          } else if (char === '}') {
-            closed = true
-          }
-          continue
-        }
-
-        // Handle string state (track whether we're inside a JSON string)
-        if (inString) {
-          itemBuffer += char
-          if (escaped) {
-            escaped = false
-          } else if (char === '\\') {
-            escaped = true
-          } else if (char === '"') {
-            inString = false
-          }
-          continue
-        }
-
-        // Outside of strings: structural characters
-        if (char === '"') {
-          inString = true
-          itemBuffer += char
-          continue
-        }
-
-        if (char === '{' || char === '[') {
-          depth++
-          itemBuffer += char
-          continue
-        }
-
-        if (char === '}' || char === ']') {
-          // Closing the root container
-          if (depth === 0) {
-            // We're done — this is the final ] or }
-            closed = true
-            await flushItem() // A bare value before the closing bracket
-            continue
-          }
-
-          depth--
-          itemBuffer += char
-
-          // A complete top-level item
-          if (depth === 0) {
-            await flushItem()
-
-            // In object mode, next comes another "key": value pair
-            if (rootType === 'object') {
-              skipUntilValue = true
-            }
-            continue
-          }
-
-          continue
-        }
-
-        // Comma between items at depth 0 — separator, skip it
-        if (char === ',' && depth === 0) {
-          // Flush any buffered primitive value (shouldn't happen for
-          // conversation objects, but handle gracefully)
-          await flushItem()
-
-          if (rootType === 'object') {
-            skipUntilValue = true
-          }
-          continue
-        }
-
-        // Whitespace at depth 0: skip (between items)
-        if (depth === 0 && isWhitespace(char)) {
-          continue
-        }
-
-        // Accumulate into item buffer.
-        // At depth > 0 we're inside a structured item.
-        // At depth 0, bare tokens (numbers, booleans, or invalid literals)
-        // also accumulate so they can be flushed at the next comma or end.
-        itemBuffer += char
-      }
-    }
-
-    if (extra) {
-      callbacks.onError?.(new Error('There is more after the end of the JSON'), '', itemIndex++)
-    } else if (!closed && rootType !== null) {
-      callbacks.onError?.(
-        new Error('The file ends early, so its last item may be missing'),
-        itemBuffer.trim().slice(0, 200),
-        itemIndex
-      )
-      if (itemBuffer.trim()) itemIndex++
-    }
-
-    await callbacks.onEnd(itemIndex)
-  } finally {
-    reader.releaseLock()
   }
 }
 
-function toError(err: unknown): Error {
-  return err instanceof Error ? err : new Error(String(err))
-}
-
-function isWhitespace(char: string): boolean {
-  return char === ' ' || char === '\n' || char === '\r' || char === '\t'
-}
-
-/**
- * Convenience: collect items in batches, calling a handler for each batch.
- * This is the primary interface used by the ingestion queue consumer.
- */
-export async function streamParseBatched(
+async function* readChunks(
   stream: ReadableStream<Uint8Array>,
-  batchSize: number,
-  onBatch: (
-    items: Array<Record<string, unknown>>,
-    batchIndex: number,
-    startItemIndex: number
-  ) => Promise<void>,
-  onError?: (error: Error, rawChunk: string, index: number) => void
-): Promise<{ totalItems: number; batchCount: number }> {
-  let batch: Array<Record<string, unknown>> = []
-  let batchIndex = 0
-  let batchStartIndex = 0
-  let totalItems = 0
-
-  await streamParseJSON(stream, {
-    async onItem(item, index) {
-      batch.push(item)
-
-      if (batch.length >= batchSize) {
-        await onBatch(batch, batchIndex, batchStartIndex)
-        batchIndex++
-        batchStartIndex = index + 1
-        batch = []
-      }
-    },
-    async onEnd(total) {
-      totalItems = total
-      // Flush remaining items
-      if (batch.length > 0) {
-        await onBatch(batch, batchIndex, batchStartIndex)
-        batchIndex++
-      }
-    },
-    onError,
-  })
-
-  return { totalItems, batchCount: batchIndex }
-}
-
-/**
- * Stream-parse newline-delimited JSON (NDJSON), yielding parsed objects in batches.
- */
-export async function streamParseNdjsonBatched(
-  stream: ReadableStream<Uint8Array>,
-  batchSize: number,
-  onBatch: (
-    items: Array<Record<string, unknown>>,
-    batchIndex: number,
-    startItemIndex: number
-  ) => Promise<void>,
-  onError?: (error: Error, rawLine: string, index: number) => void
-): Promise<{ totalItems: number; batchCount: number }> {
+  offset: number
+): AsyncGenerator<{ chunk: Uint8Array; base: number }> {
   const reader = stream.getReader()
-  const decoder = new TextDecoder()
-
-  let buffer = ''
-  let batch: Array<Record<string, unknown>> = []
-  let batchIndex = 0
-  let batchStartIndex = 0
-  let totalItems = 0
-
-  async function flushLine(line: string): Promise<void> {
-    const trimmed = line.trim()
-    if (!trimmed) return
-
-    const index = totalItems++
-    try {
-      batch.push(JSON.parse(trimmed) as Record<string, unknown>)
-    } catch (err) {
-      onError?.(toError(err), trimmed.slice(0, 200), index)
-      return
-    }
-
-    // Outside the try, for the same reason as in streamParseJSON.
-    if (batch.length >= batchSize) {
-      await onBatch(batch, batchIndex, batchStartIndex)
-      batchIndex++
-      batchStartIndex = totalItems
-      batch = []
-    }
-  }
-
+  let base = offset
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-
-      let newlineIndex = buffer.indexOf('\n')
-      while (newlineIndex !== -1) {
-        const line = buffer.slice(0, newlineIndex)
-        await flushLine(line)
-        buffer = buffer.slice(newlineIndex + 1)
-        newlineIndex = buffer.indexOf('\n')
-      }
-    }
-
-    buffer += decoder.decode()
-    if (buffer.trim()) {
-      await flushLine(buffer)
-    }
-
-    if (batch.length > 0) {
-      await onBatch(batch, batchIndex, batchStartIndex)
-      batchIndex++
+      if (done) return
+      yield { chunk: value, base }
+      base += value.length
     }
   } finally {
-    reader.releaseLock()
+    await reader.cancel()
   }
-
-  return { totalItems, batchCount: batchIndex }
 }

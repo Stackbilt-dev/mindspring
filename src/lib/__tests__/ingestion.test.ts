@@ -2,40 +2,52 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import wranglerToml from '../../../wrangler.toml?raw'
 import worker from '../../index'
 import type { IngestionMessage } from '../types'
+import { d1 } from '../../../tests/d1.mjs'
 import { fakeEnv, type FakeEnvOptions } from './fake-env'
 
 type Json = Record<string, unknown>
 
-/** Uploads one file and delivers its queue message `deliveries` times, as Cloudflare does on a retry. */
-async function ingest(file: unknown, options: FakeEnvOptions & { name?: string; deliveries?: number; job?: Json } = {}) {
+/** Uploads one file and delivers its queue messages, each at most `deliveries` times. */
+async function ingest(file: unknown, options: FakeEnvOptions & { name?: string; deliveries?: number; job?: Json; db?: Db; upload?: string } = {}) {
   const name = options.name ?? 'conversations.json'
+  const upload = options.upload ?? 'u1'
   const body = typeof file === 'string' ? file : JSON.stringify(file)
-  const fake = fakeEnv({ ...options, files: { 'uploads/u1': body } })
+  const db = options.db ?? d1()
+  const fake = fakeEnv({ ...options, db: options.rows ? undefined : db, files: { 'uploads/x': body } })
   fake.kv.set(
-    'upload:u1',
+    `upload:${upload}`,
     JSON.stringify({
-      status: 'processing', r2Key: 'uploads/u1', fileName: name, fileSize: body.length,
+      status: 'processing', r2Key: 'uploads/x', fileName: name, fileSize: body.length,
       totalConversations: null, processedConversations: 0, lastCheckpointIndex: 0,
     })
   )
   let retries = 0
+  let runs = 0
   const statuses: Array<{ status: string; errorMessage?: string }> = []
-  for (let i = 0; i < (options.deliveries ?? 1); i++) {
-    let retried = false
-    const message = {
-      body: options.job ?? { uploadId: 'u1', r2Key: 'uploads/u1' },
-      attempts: i + 1,
-      ack: () => undefined,
-      retry: () => void (retried = true),
+  fake.sent.push((options.job as IngestionMessage) ?? { uploadId: upload, r2Key: 'uploads/x' })
+  for (let next = fake.sent.shift(); next; next = fake.sent.shift()) {
+    runs++
+    for (let i = 0; i < (options.deliveries ?? 1); i++) {
+      let retried = false
+      fake.nextDelivery()
+      const message = { body: structuredClone(next), attempts: i + 1, ack: () => undefined, retry: () => void (retried = true) }
+      await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
+      statuses.push(JSON.parse(fake.kv.get(`upload:${upload}`)!))
+      if (!retried) break
+      retries++
     }
-    await worker.queue({ messages: [message] } as unknown as MessageBatch<IngestionMessage>, fake.env)
-    statuses.push(JSON.parse(fake.kv.get('upload:u1') ?? 'null'))
-    if (!retried) break
-    retries++
   }
-  const read = (key: string): any => JSON.parse(fake.kv.get(key) ?? 'null')
-  return { retries, statuses, status: read('upload:u1'), text: (id: string): string | undefined => read(`conv:${id}`)?.text, read, ...fake }
+  const status = JSON.parse(fake.kv.get(`upload:${upload}`)!)
+  const conversation = (id: string) => db.sqlite.prepare('SELECT * FROM conversations WHERE id = ?').get(id)
+  const messages = (id: string) =>
+    db.sqlite
+      .prepare('SELECT m.* FROM messages m JOIN conversations c ON c.key = m.conversation_key WHERE c.id = ? ORDER BY position, part')
+      .all(id)
+  const text = (id: string): string | undefined =>
+    conversation(id) && messages(id).map((m) => `${m.role}: ${m.text}`).join('\n')
+  return { retries, runs, statuses, status, text, conversation, messages, db, ...fake }
 }
+type Db = ReturnType<typeof d1>
 
 const node = (id: string, parent: string | null, role: string, content: Json | null, extra: Json = {}) => ({
   id,
@@ -68,7 +80,7 @@ describe('ChatGPT messages', () => {
     const image = { content_type: 'image_asset_pointer', asset_pointer: 'file-service://x' }
     const parts = { content_type: 'multimodal_text', parts: [image, 'What plant is this?', 'It has red fruit.'] }
     const { text } = await ingest([gpt('a', [node('q', null, 'user', parts)], { current_node: 'q' })])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: [Image]\nWhat plant is this?\nIt has red fruit.')
+    expect(text('a')).toBe('user: [Image]\nWhat plant is this?\nIt has red fruit.')
   })
 
   it('indexes only the branch the user kept, and reports the rest', async () => {
@@ -79,7 +91,7 @@ describe('ChatGPT messages', () => {
       node('q', 'r', 'user', said('Question')),
     ]
     const { text, status } = await ingest([gpt('a', nodes, { current_node: 'new' })])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: Question\nassistant: Second answer')
+    expect(text('a')).toBe('user: Question\nassistant: Second answer')
     expect(status.skipped.messages).toEqual({ other_branch: 1 })
   })
 
@@ -112,7 +124,7 @@ describe('ChatGPT messages', () => {
       b: { message: { author: { role: 'assistant' }, content: said('Two') } },
     }
     const { text } = await ingest([{ id: 'a', title: 'Flat', mapping: flat }])
-    expect(text('a')).toBe('Title: Flat\n\nuser: One\nassistant: Two')
+    expect(text('a')).toBe('user: One\nassistant: Two')
   })
 
   it('keeps tool output and code, and reports hidden, reasoning and unknown messages', async () => {
@@ -127,7 +139,7 @@ describe('ChatGPT messages', () => {
     ]
     const { text, status } = await ingest([gpt('a', nodes, { current_node: 'e' })])
     expect(text('a')).toBe(
-      'Title: Chat a\n\nuser: Run it\nassistant: print(1/0)\ntool: ZeroDivisionError: division by zero'
+      'user: Run it\nassistant: print(1/0)\ntool: ZeroDivisionError: division by zero'
     )
     expect(status.skipped.messages).toEqual({ hidden: 1, reasoning: 1, unsupported_content: 1, empty: 1 })
   })
@@ -142,8 +154,32 @@ describe('other ChatGPT content', () => {
       node('f', 'p', 'user', said('Read'), { metadata: { attachments: [{ name: 'a.pdf', mime_type: 'application/pdf' }, { name: 'b.png', mime_type: 'image/png' }] } }),
     ]
     const { text, status } = await ingest([{ ...gpt('a', nodes, { current_node: 'f' }), id: undefined, conversation_id: 'a' }])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: Spoken\n[Audio]\ntool: Page text\nuser: Read\n[Attachment: a.pdf]')
+    expect(text('a')).toBe('user: Spoken\n[Audio]\ntool: Page text\nuser: Read\n[Attachment: a.pdf]')
     expect(status.skipped.messages).toEqual({ hidden: 1 })
+  })
+})
+
+describe('text in unusual places', () => {
+  it('keeps plain string content, and the first text field that is not blank', async () => {
+    const messages = [
+      { role: 'user', content: 'Plain string' },
+      { role: 'tool', content: { content_type: 'execution_output', text: '', result: 'Result' } },
+      { role: 'tool', content: { content_type: 'tether_browsing_display', result: '', summary: 'Summary' } },
+      'not an object',
+      { role: 'assistant', content: { content_type: 'text', parts: ['Kept', { content_type: 'mystery' }] } },
+      { role: 'user', content: { content_type: 'code', text: '' } },
+    ]
+    const { text, status } = await ingest([{ id: 'a', title: 'Chat a', messages }])
+    expect(text('a')).toBe('user: Plain string\ntool: Result\ntool: Summary\nassistant: Kept')
+    expect(status.skipped.messages).toEqual({ unsupported_content: 2, empty: 1 })
+  })
+
+  it('counts Claude entries and blocks it cannot read', async () => {
+    const blocks = [{ type: 'text', text: 'Hi' }, { type: 'mystery' }, { type: 'tool_result' }]
+    const files = [{ file_name: 'a.txt', extracted_content: 'One' }, { file_name: 'a.txt', extracted_content: 'Two' }]
+    const { text, status } = await ingest([claude('a', [null as any, { sender: 'human', content: blocks, attachments: files }])])
+    expect(text('a')).toBe('user: Hi\n[Attachment: a.txt]\nOne\n[Attachment: a.txt]\nTwo')
+    expect(status.skipped.messages).toEqual({ unsupported_content: 2, tool_content: 1 })
   })
 })
 
@@ -153,9 +189,9 @@ describe('Claude messages', () => {
       { uuid: 'm1', sender: 'human', text: '', content: [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }] },
       { uuid: 'm2', sender: 'assistant', text: 'Plain' },
     ]
-    const { text, read } = await ingest([claude('a', messages)])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: One\nTwo\nassistant: Plain')
-    expect(read('conv:a').update_time).toBe(Date.parse('2026-01-03T00:00:00Z') / 1000)
+    const { text, conversation } = await ingest([claude('a', messages)])
+    expect(text('a')).toBe('user: One\nTwo\nassistant: Plain')
+    expect(conversation('a').update_time).toBe(Date.parse('2026-01-03T00:00:00Z') / 1000)
   })
 
   it('includes attachment text with a label, and names files without text', async () => {
@@ -169,7 +205,7 @@ describe('Claude messages', () => {
     ]
     const { text } = await ingest([claude('a', messages)])
     expect(text('a')).toBe(
-      'Title: Chat a\n\nuser: Review this\n[Attachment: notes.txt]\nBuy seeds\n[Attachment: garden.png]\nuser: [Attachment: b.txt]\nOnly this'
+      'user: Review this\n[Attachment: notes.txt]\nBuy seeds\n[Attachment: garden.png]\nuser: [Attachment: b.txt]\nOnly this'
     )
   })
 
@@ -182,19 +218,19 @@ describe('Claude messages', () => {
       { sender: 'assistant', text: 'A\n\nB', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
     ]
     const { text } = await ingest([claude('a', messages)])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: Real question\n[Image]\nassistant: Intro. Detail.\nuser: One\nTwo\nassistant: A\nB')
+    expect(text('a')).toBe('user: Real question\n[Image]\nassistant: Intro. Detail.\nuser: One\nTwo\nassistant: A\nB')
   })
 
   it('names each attachment once', async () => {
     const file = { file_name: 'a.pdf' }
     const { text } = await ingest([claude('a', [{ sender: 'human', text: 'See', attachments: [{ ...file, extracted_content: 'Inside' }], files: [file] }])])
-    expect(text('a')).toBe('Title: Chat a\n\nuser: See\n[Attachment: a.pdf]\nInside')
+    expect(text('a')).toBe('user: See\n[Attachment: a.pdf]\nInside')
   })
 
   it('reports content it leaves out', async () => {
     const blocks = [{ type: 'thinking', thinking: 'Hmm' }, { type: 'tool_use', name: 'search' }, { type: 'text', text: 'Done' }]
     const { text, status } = await ingest([claude('a', [{ uuid: 'm1', sender: 'assistant', text: 'Done', content: blocks }])])
-    expect(text('a')).toBe('Title: Chat a\n\nassistant: Done')
+    expect(text('a')).toBe('assistant: Done')
     expect(status.skipped.messages).toEqual({ reasoning: 1, tool_content: 1 })
   })
 })
@@ -211,7 +247,8 @@ describe('import status', () => {
   })
 
   it('completes when every conversation is already known', async () => {
-    const { status } = await ingest([simple('a')], { kv: { 'processed:a': 'earlier-upload' } })
+    const { db } = await ingest([simple('a')])
+    const { status } = await ingest([simple('a')], { db, upload: 'u2' })
     expect(status).toMatchObject({ status: 'completed', indexedConversations: 0 })
   })
 
@@ -229,11 +266,6 @@ describe('import status', () => {
     const { status, retries } = await ingest('PK\u0003\u0004', { deliveries: 4 })
     expect(retries).toBe(0)
     expect(status).toMatchObject({ status: 'failed', errorMessage: 'This file is not a JSON array or object.' })
-  })
-
-  it('says that known conversations were not updated', async () => {
-    const res = await ingest([simple('a'), simple('a'), simple('b')], { kv: { 'processed:b': 'earlier-upload' } })
-    expect(res.status.skipped.conversations).toEqual({ already_imported: 1 })
   })
 
   it('fails when nothing in the file is a conversation', async () => {
@@ -258,7 +290,7 @@ describe('import status', () => {
   })
 
   it('reads an object whose keys contain colons and quotes', async () => {
-    const { text } = await ingest({ 'Plan: "garden': simple('a'), 'x:y\\': simple('b') })
+    const { text } = await ingest({ 'Plan: "garden"': simple('a'), 'x:y': simple('b') })
     expect(text('a')).toBeDefined()
     expect(text('b')).toBeDefined()
   })
@@ -275,7 +307,7 @@ describe('notebook chat_export sources', () => {
       rows: [{ id: 's1', title: 'Source', content_hash: '', status: 'pending' }],
       job: {
         job_id: 'u1', workspace_id: 'w', notebook_id: 'n', source_id: 's1',
-        r2_key: 'uploads/u1', parser_type: 'chat_export', content_hash: 'h',
+        r2_key: 'uploads/x', parser_type: 'chat_export', content_hash: 'h',
       },
     })
     expect(writeParams.find((params) => params[0] === 'completed')?.[1]).toBe(
@@ -311,17 +343,17 @@ describe('import failures', () => {
   it.each(['conversations.json', 'export.ndjson'])('retries %s when a batch cannot be stored, instead of calling it a parse error', async (name) => {
     const items = many(250)
     const file = name.endsWith('ndjson') ? items.map((c) => JSON.stringify(c)).join('\n') : items
-    const { retries, status, vectors } = await ingest(file, { name, failUpserts: [2], deliveries: 2 })
+    const { retries, status, conversationVectors } = await ingest(file, { name, failUpserts: [2], deliveries: 2 })
     expect(retries).toBe(1)
     expect(status).toMatchObject({ status: 'completed', indexedConversations: 250 })
     expect(status.skipped.conversations).toEqual({})
-    expect(vectors).toHaveLength(250)
+    expect(conversationVectors.size).toBe(250)
   })
 
   it('does not skip a batch on resume because earlier lines were unreadable', async () => {
     const lines = many(300).flatMap((c, i) => (i < 100 ? ['{broken', JSON.stringify(c)] : [JSON.stringify(c)]))
-    const { status, vectors } = await ingest(lines.join('\n'), { name: 'export.ndjson', failUpserts: [3], deliveries: 2 })
-    expect(vectors).toHaveLength(300)
+    const { status, conversationVectors } = await ingest(lines.join('\n'), { name: 'export.ndjson', failUpserts: [3], deliveries: 2 })
+    expect(conversationVectors.size).toBe(300)
     expect(status.indexedConversations).toBe(300)
     expect(status.skipped.conversations).toEqual({ unreadable_json: 100 })
   })

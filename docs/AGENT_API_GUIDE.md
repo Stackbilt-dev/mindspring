@@ -149,7 +149,7 @@ Agent policy:
 
 ### Idempotency guidance
 
-- Re-uploading already ingested conversations is safe for v1 dedupe semantics via `processed:<id>`.
+- Uploading a newer export updates conversations that changed and writes nothing for the others. An older export does not replace a newer conversation, judged by update time and then by upload time.
 - For v2 source registration, treat each `sourceUploadId` + `notebookId` pair as a single source intent.
 
 ### Failure handling

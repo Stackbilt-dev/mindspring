@@ -1,4 +1,5 @@
 import type { MessageSkipReason } from './message-content'
+import type { ParsePosition } from './stream-parser'
 
 // API key types — defined here to avoid circular imports between auth.ts and types.ts
 export interface ApiKeyRecord {
@@ -24,7 +25,10 @@ export interface Env {
   INGESTION_QUEUE: Queue<IngestionMessage>
   KV: KVNamespace
   AI: Ai
+  /** Notebook chunks, and conversation vectors from before v0.5. */
   VECTORIZE: VectorizeIndex
+  /** One vector per conversation chunk. */
+  CONVERSATION_INDEX: Vectorize
   ASSETS: Fetcher
   DB?: D1Database
 
@@ -47,6 +51,8 @@ export interface IngestionMessage {
   parser_type?: 'markdown' | 'txt' | 'pdf' | 'url' | 'chat_export'
   content_hash?: string
   userId?: string
+  /** Where an import that needs more than one run continues. */
+  resume?: ImportCheckpoint
 }
 
 // Upload progress stored in KV
@@ -58,7 +64,6 @@ export interface UploadProgress {
   totalConversations: number | null
   processedConversations: number
   lastCheckpointIndex: number
-  completedBatches?: number
   indexedConversations?: number
   skipped?: ImportSkipped
   errorMessage?: string
@@ -67,10 +72,18 @@ export interface UploadProgress {
 }
 
 export type ConversationSkipReason =
-  | 'already_imported'
+  | 'unchanged'
+  | 'older_version'
+  | 'duplicate'
   | 'no_messages'
   | 'unrecognized_format'
   | 'unreadable_json'
+
+export interface ImportCheckpoint {
+  position: ParsePosition
+  indexed: number
+  skipped: ImportSkipped
+}
 
 // What an import left out, as counts by reason
 export interface ImportSkipped {

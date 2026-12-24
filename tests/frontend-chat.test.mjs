@@ -118,14 +118,14 @@ describe('upload page', () => {
   const accepted = { status: 200, body: { status: 'processing', uploadId: 'u1' } }
 
   it('shows how many conversations were indexed and what was left out', async () => {
-    const skipped = { conversations: { already_imported: 3 }, messages: { other_branch: 2, '<b>': 1 }, examples: [] }
+    const skipped = { conversations: { unchanged: 3 }, messages: { other_branch: 2, '<b>': 1 }, examples: [] }
     const page = openChat([
       accepted,
       { status: 200, body: { status: 'completed', totalConversations: 5, indexedConversations: 2, skipped } },
     ])
     await page.upload()
     expect(page.html()).toContain('Indexed 2 of 5 conversations')
-    expect(page.html()).toContain('3 already imported, so not updated')
+    expect(page.html()).toContain('3 already stored and unchanged')
     expect(page.html()).toContain('2 on a branch you did not keep')
     expect(page.html()).not.toContain('<b>')
   })

@@ -12,11 +12,17 @@
 #        wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
 #        wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
 #
+#        wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
+#
 #   4. Create Queues:
 #        wrangler queues create mindspring-ingestion
 #        wrangler queues create mindspring-ingestion-dlq
 #
-#   5. Deploy:
+#   5. Create the D1 database, put its ID below, and create the tables:
+#        wrangler d1 create mindspring-db
+#        wrangler d1 migrations apply mindspring-db --remote
+#
+#   6. Deploy:
 #        wrangler deploy
 
 name = "mindspring"
@@ -34,10 +40,15 @@ binding = "ASSETS"
 binding = "UPLOADS_BUCKET"
 bucket_name = "mindspring-uploads"
 
-# --- Vectorize: vector search index ---
+# --- Vectorize: notebook chunks, and conversations from before v0.5 ---
 [[vectorize]]
 binding = "VECTORIZE"
 index_name = "mindspring-conversations"
+
+# --- Vectorize: conversation chunks ---
+[[vectorize]]
+binding = "CONVERSATION_INDEX"
+index_name = "mindspring-messages"
 
 # --- Queue: async ingestion pipeline ---
 [[queues.producers]]
@@ -47,10 +58,11 @@ queue = "mindspring-ingestion"
 [[queues.consumers]]
 queue = "mindspring-ingestion"
 max_batch_size = 1
+max_concurrency = 1   # Two imports at once could overwrite a newer conversation with an older one
 max_retries = 3
 dead_letter_queue = "mindspring-ingestion-dlq"
 
-# --- KV: auth keys, upload progress, conversation text, processed IDs, telemetry ---
+# --- KV: auth keys, upload progress, telemetry, notebook chunk text, conversations from before v0.5 ---
 [[kv_namespaces]]
 binding = "KV"
 id = "19e32e801eef421e8df4ddf70e6c6a73"        # MINDSPRING_KV
@@ -60,7 +72,7 @@ preview_id = "ee3aef76295445ccb69757a6b5ef72dd"  # MINDSPRING_KV_preview
 [ai]
 binding = "AI"
 
-# --- D1: notebooks/sources/chunks/artifacts relational layer ---
+# --- D1: conversations and messages, notebooks ---
 [[d1_databases]]
 binding = "DB"
 database_name = "mindspring-db"

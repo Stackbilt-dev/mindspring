@@ -51,7 +51,8 @@ Browser (SPA) → Hono API (Cloudflare Worker)
                     ├── R2 (raw file storage)
                     ├── Workers AI (embeddings + text generation)
                     ├── Queue (async ingestion pipeline)
-                    └── KV (state, auth, conversation text, telemetry)
+                    ├── D1 (conversations, messages, full-text index, notebooks)
+                    └── KV (state, auth, notebook text, telemetry)
 ```
 
 **Key design constraints:**
@@ -95,24 +96,29 @@ npm install
 ### 2. Create Cloudflare resources
 
 ```bash
-# KV namespace for state, auth keys, conversation text, and telemetry
+# KV namespace for state, auth keys, and telemetry
 wrangler kv namespace create MINDSPRING_KV
 wrangler kv namespace create MINDSPRING_KV --preview
 
 # R2 bucket for uploaded conversation files
 wrangler r2 bucket create mindspring-uploads
 
-# Vectorize index for semantic search
+# Vectorize index for notebooks
 wrangler vectorize create mindspring-conversations --dimensions=1024 --metric=cosine
 # Lets notebook search look inside one notebook. Create it before adding notebook content.
 wrangler vectorize create-metadata-index mindspring-conversations --property-name=notebook_id --type=string
+# Vectorize index for conversations
+wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
+
+# D1 database for conversations, messages and notebooks
+wrangler d1 create mindspring-db
 
 # Queue for async ingestion
 wrangler queues create mindspring-ingestion
 wrangler queues create mindspring-ingestion-dlq
 ```
 
-Paste the KV namespace IDs into `wrangler.toml`:
+Paste the KV namespace IDs into `wrangler.toml`, and the D1 `database_id` under `[[d1_databases]]`:
 
 ```toml
 [[kv_namespaces]]
@@ -131,6 +137,7 @@ cp .env.example .env
 ### 4. Deploy
 
 ```bash
+wrangler d1 migrations apply mindspring-db --remote
 wrangler deploy
 ```
 
@@ -257,9 +264,10 @@ MindSpring is designed for large conversation archives (hundreds of MB to 1GB+):
 
 1. **Upload**: Files under 5MB use the simple upload path. Larger files use R2 multipart upload — the frontend automatically chunks at 50MB boundaries and uploads parts sequentially with progress tracking. Chunks are sent directly to R2, never buffered in Worker memory.
 2. **Ingestion**: A streaming JSON parser reads the file from R2 chunk by chunk, extracting conversations without loading the entire file into memory. Peak memory usage is ~2x the largest single conversation object.
-3. **Checkpointing**: Progress is saved to KV after every batch of 100 conversations. If the Worker hits CPU limits or crashes, the Queue redelivers the message and ingestion resumes from the last checkpoint.
-4. **Embeddings**: Text is embedded via Cloudflare Workers AI (`@cf/baai/bge-large-en-v1.5`, 1024 dimensions) in sub-batches of 96.
-5. **Storage**: Vectors and metadata previews are stored in Vectorize (10KB metadata limit). Full conversation text is stored in KV under `conv:{id}` keys, hydrated on read.
+3. **Batches**: Conversations are stored 100 at a time, and a long import continues in a new queue message. If the Worker crashes, the queue redelivers the message. What was already stored is recognized as unchanged, so nothing is lost or duplicated.
+4. **Embeddings**: Each exchange (a message of yours and the replies to it) becomes one vector, or several if it is longer than 1,500 characters. The model is `@cf/google/embeddinggemma-2` on Workers AI, with 512 dimensions.
+5. **Storage**: Conversations and messages are stored in D1, with a full-text index. Vectorize holds the vectors.
+6. **Re-import**: Importing a newer export updates the conversations that changed and writes nothing for the others. An older export does not replace a newer conversation, judged by update time and then by upload time.
 
 ## RAG Chat
 
@@ -355,6 +363,10 @@ src/
 │   ├── embeddings.ts         — Workers AI embedding generation
 │   ├── generate.ts           — Workers AI text generation for RAG chat
 │   ├── extract.ts            — Conversation text extraction (GPT + Claude)
+│   ├── conversation-import.ts — Compare with what is stored, write changes, sync vectors
+│   ├── conversation-store.ts — Conversations, messages and chunks in D1
+│   ├── conversation-embeddings.ts — Embeddings for conversation chunks
+│   ├── chunk.ts              — One chunk per exchange
 │   └── __tests__/            — Unit tests
 ├── routes/
 │   ├── auth.ts               — API key CRUD (admin)
@@ -378,9 +390,9 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EMBEDDING_MODEL` | `@cf/baai/bge-large-en-v1.5` | Workers AI embedding model |
-| `EMBEDDING_DIMENSION` | `1024` | Vector dimension (must match model) |
-| `BATCH_SIZE` | `100` | Conversations per ingestion batch |
+| `EMBEDDING_MODEL` | `@cf/baai/bge-large-en-v1.5` | Not read by the code. Notebooks use this model; conversations use `@cf/google/embeddinggemma-2` |
+| `EMBEDDING_DIMENSION` | `1024` | Not read by the code |
+| `BATCH_SIZE` | `100` | Not read by the code |
 | `CHAT_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI text generation model used by chat. Cloudflare retires models, so check the [catalog](https://developers.cloudflare.com/workers-ai/models/) if chat reports that yours is gone |
 
 ### Cloudflare Bindings
@@ -389,9 +401,11 @@ wrangler.toml                 — Cloudflare Workers configuration + bindings
 |---------|------|---------|
 | `UPLOADS_BUCKET` | R2 | Raw conversation file storage |
 | `INGESTION_QUEUE` | Queue | Async ingestion job dispatch |
-| `KV` | KV Namespace | Auth keys, upload progress, conversation text, telemetry |
+| `KV` | KV Namespace | Auth keys, upload progress, notebook text, telemetry |
+| `DB` | D1 | Conversations, messages, their full-text index, and notebooks |
 | `AI` | Workers AI | Embedding generation + RAG text generation |
-| `VECTORIZE` | Vectorize | Vector search index (1024-dim, cosine similarity) |
+| `VECTORIZE` | Vectorize | Notebook vectors (1024-dim, cosine similarity) |
+| `CONVERSATION_INDEX` | Vectorize | Conversation vectors (512-dim, cosine similarity) |
 | `ASSETS` | Assets | Static frontend files |
 
 ## License

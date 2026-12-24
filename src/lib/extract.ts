@@ -19,7 +19,8 @@ export interface ExtractedMessage {
 }
 
 export interface ExtractedConversation {
-  id: string
+  /** Null when the export has none. */
+  id: string | null
   title: string
   source: 'gpt' | 'claude'
   create_time: number
@@ -51,15 +52,21 @@ export function extractConversation(item: unknown): ExtractedConversation | null
     skipped[reason] = (skipped[reason] ?? 0) + 1
   }
 
+  const objects = (entries: unknown[]) =>
+    entries.filter((entry): entry is Json => {
+      if (!isObject(entry)) skip('unsupported_content')
+      return isObject(entry)
+    })
+
   let source: ExtractedConversation['source'] = 'gpt'
   let raw: RawMessage[]
   if (isObject(item.mapping)) {
     raw = keptBranch(item.mapping, item.current_node, () => skip('other_branch')).map(readGptMessage)
   } else if (Array.isArray(item.chat_messages)) {
     source = 'claude'
-    raw = item.chat_messages.filter(isObject).map(readClaudeMessage)
+    raw = objects(item.chat_messages).map(readClaudeMessage)
   } else if (Array.isArray(item.messages)) {
-    raw = item.messages.filter(isObject).map(readGptMessage)
+    raw = objects(item.messages).map(readGptMessage)
   } else {
     return null
   }
@@ -81,13 +88,16 @@ export function extractConversation(item: unknown): ExtractedConversation | null
     })
   }
 
-  const created = readTime(item.create_time ?? item.created_at) ?? Date.now() / 1000
+  const created = readTime(item.create_time ?? item.created_at)
+  const times = messages.map((message) => message.create_time).filter((time) => time !== null)
   return {
-    id: firstText(item.id, item.uuid, item.conversation_id) ?? crypto.randomUUID(),
+    id: firstText(item.id, item.uuid, item.conversation_id) ?? null,
     title: firstText(item.title, item.name) ?? 'Untitled Conversation',
     source,
-    create_time: created,
-    update_time: readTime(item.update_time ?? item.updated_at) ?? created,
+    create_time: created ?? (times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : Date.now() / 1000),
+    // Not "now": an old export without times must not look like the newest version.
+    update_time:
+      readTime(item.update_time ?? item.updated_at) ?? times.reduce((a, b) => Math.max(a, b), created ?? 0),
     messages,
     skipped,
   }
@@ -154,7 +164,7 @@ function newestLeaf(
 function readGptMessage(message: Json): RawMessage {
   return {
     id: message.id,
-    role: isObject(message.author) ? message.author.role : undefined,
+    role: isObject(message.author) ? message.author.role : message.role,
     time: readTime(message.create_time),
     content: readGptContent(message),
   }

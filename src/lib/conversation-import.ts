@@ -1,0 +1,122 @@
+import { chunkMessages } from './chunk'
+import { documentInput, embedDocuments } from './conversation-embeddings'
+import { ConversationStore, conversationKey, vectorId, type PreparedConversation, type Upload } from './conversation-store'
+import { extractConversation, type ExtractedConversation } from './extract'
+import { sha256Hex } from './hash'
+import type { ImportReport } from './import-report'
+import type { Env } from './types'
+
+/**
+ * Part of every content hash. Raise it when extraction or chunking changes, so
+ * that the next import of an unchanged conversation indexes it again.
+ */
+const INDEX_VERSION = 1
+
+/** Vectorize accepts 1,000 vectors per upsert. It states no limit for deletes. */
+const VECTORS_PER_UPSERT = 500
+const VECTORS_PER_DELETE = 100
+
+/**
+ * Store a batch of exported items, writing nothing for unchanged conversations.
+ *
+ * Safe to repeat after a crash at any point: a conversation is `ready` only when
+ * its rows and vectors are complete, and vector IDs are the same every time.
+ */
+export async function importItems(items: unknown[], upload: Upload, env: Env, report: ImportReport): Promise<void> {
+  if (!env.DB) throw new Error('The D1 binding DB is required to import conversations')
+  const store = new ConversationStore(env.DB)
+
+  const incoming = new Map<string, PreparedConversation>()
+  for (const item of items) {
+    const extracted = extractConversation(item)
+    if (!extracted) {
+      report.skipConversation(readId(item), 'unrecognized_format')
+      continue
+    }
+    report.skipMessages(extracted.skipped)
+    if (extracted.messages.length === 0) {
+      report.skipConversation(extracted.id, 'no_messages')
+      continue
+    }
+    const conversation = await prepare(extracted)
+    const earlier = incoming.get(conversation.key)
+    if (earlier) report.skipConversation(conversation.id, 'duplicate')
+    if (!earlier || earlier.update_time <= conversation.update_time) incoming.set(conversation.key, conversation)
+  }
+
+  const stored = await store.find([...incoming.keys()])
+  const changed: PreparedConversation[] = []
+  const unfinished: PreparedConversation[] = []
+  const newerTime: PreparedConversation[] = []
+  for (const conversation of incoming.values()) {
+    const known = stored.get(conversation.key)
+    if (!known) changed.push(conversation)
+    else if (known.content_hash === conversation.content_hash) {
+      if (known.update_time < conversation.update_time) newerTime.push(conversation)
+      if (!known.ready) unfinished.push(conversation)
+      else if (known.upload_id === upload.id) report.indexed() // Stored before this upload was retried
+      else report.skipConversation(conversation.id, 'unchanged')
+    } else if (
+      known.update_time > conversation.update_time ||
+      (known.update_time === conversation.update_time && known.uploaded_at > upload.uploaded_at)
+    ) {
+      report.skipConversation(conversation.id, 'older_version')
+    } else changed.push(conversation)
+  }
+
+  await store.touch(newerTime, upload)
+  await store.replace(changed, upload)
+  const written = [...changed, ...unfinished]
+  if (written.length === 0) return
+  await syncVectors(written, store, env)
+  written.forEach(() => report.indexed())
+}
+
+async function syncVectors(conversations: PreparedConversation[], store: ConversationStore, env: Env): Promise<void> {
+  const byKey = new Map(conversations.map((c) => [c.key, c]))
+  const keys = [...byKey.keys()]
+
+  const missing = await store.chunksToEmbed(keys)
+  for (let i = 0; i < missing.length; i += VECTORS_PER_UPSERT) {
+    const refs = missing.slice(i, i + VECTORS_PER_UPSERT)
+    const inputs = refs.map(({ conversation_key, n }) => {
+      const conversation = byKey.get(conversation_key)!
+      return documentInput(conversation.title, conversation.chunks[n].text)
+    })
+    const vectors = await embedDocuments(inputs, env)
+    await env.CONVERSATION_INDEX.upsert(
+      refs.map((ref, j) => ({
+        id: vectorId(ref),
+        values: vectors[j],
+        metadata: { create_time: byKey.get(ref.conversation_key)!.create_time },
+      }))
+    )
+  }
+
+  const stale = (await store.staleVectors(keys)).map(vectorId)
+  for (let i = 0; i < stale.length; i += VECTORS_PER_DELETE) {
+    await env.CONVERSATION_INDEX.deleteByIds(stale.slice(i, i + VECTORS_PER_DELETE))
+  }
+  await store.markReady(keys)
+}
+
+async function prepare(conversation: ExtractedConversation): Promise<PreparedConversation> {
+  const { title, messages } = conversation
+  const content_hash = await sha256Hex(
+    JSON.stringify([INDEX_VERSION, title, messages.map((m) => [m.id, m.role, m.text, m.create_time])])
+  )
+  // Without an ID, the same content still has to map to the same conversation.
+  const id = conversation.id ?? `content-${content_hash.slice(0, 32)}`
+  const chunks = await Promise.all(
+    chunkMessages(messages).map(async (chunk) => ({
+      ...chunk,
+      text_hash: await sha256Hex(documentInput(title, chunk.text)),
+    }))
+  )
+  return { ...conversation, id, key: await conversationKey(id), content_hash, chunks }
+}
+
+function readId(item: unknown): string | null {
+  const { id, uuid } = (item ?? {}) as { id?: unknown; uuid?: unknown }
+  return [id, uuid].find((value): value is string => typeof value === 'string') ?? null
+}

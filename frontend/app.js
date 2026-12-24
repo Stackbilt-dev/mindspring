@@ -460,7 +460,9 @@
   }
 
   const SKIPPED_CONVERSATIONS = {
-    already_imported: 'already imported, so not updated',
+    unchanged: 'already stored and unchanged',
+    older_version: 'older than the stored version, so not used',
+    duplicate: 'more than once in the file',
     no_messages: 'without any text',
     unrecognized_format: 'not in a format MindSpring knows',
     unreadable_json: 'unreadable or cut off',

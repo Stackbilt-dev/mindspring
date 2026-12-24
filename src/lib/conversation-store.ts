@@ -1,0 +1,189 @@
+import { avoidSplitPair, type Chunk } from './chunk'
+import type { ExtractedConversation } from './extract'
+import { sha256Hex } from './hash'
+
+/** A conversation ready to be written: keyed, hashed and chunked. */
+export interface PreparedConversation extends ExtractedConversation {
+  id: string
+  key: string
+  content_hash: string
+  chunks: Array<Chunk & { text_hash: string }>
+}
+
+export interface StoredConversation {
+  key: string
+  content_hash: string
+  update_time: number
+  upload_id: string
+  uploaded_at: number
+  ready: number
+}
+
+export interface Upload {
+  id: string
+  /** Seconds since 1970. */
+  uploaded_at: number
+}
+
+export interface ChunkRef {
+  conversation_key: string
+  n: number
+}
+
+/**
+ * D1 allows 2,000,000 bytes per row and per bound string. JSON needs at most
+ * 6 bytes for a character, so a part of a message stays under that by itself.
+ */
+const MAX_PART_CHARS = 250_000
+const MAX_JSON_CHARS = 500_000
+const PREVIEW_CHARS = 300
+
+/** Vector IDs may be 64 bytes long: 32 characters, a colon and a number. */
+export const vectorId = ({ conversation_key, n }: ChunkRef) => `${conversation_key}:${n}`
+export const conversationKey = async (id: string) => (await sha256Hex(id)).slice(0, 32)
+
+const KEYS = 'IN (SELECT value FROM json_each(?))'
+
+export class ConversationStore {
+  constructor(private readonly db: D1Database) {}
+
+  async find(keys: string[]): Promise<Map<string, StoredConversation>> {
+    const { results } = await this.db
+      .prepare(`SELECT key, content_hash, update_time, upload_id, uploaded_at, ready FROM conversations WHERE key ${KEYS}`)
+      .bind(JSON.stringify(keys))
+      .all<StoredConversation>()
+    return new Map(results.map((row) => [row.key, row]))
+  }
+
+  /**
+   * Replace conversations in one transaction and mark them not ready.
+   *
+   * A chunk whose text did not change keeps its `embedded` flag. Chunks past the
+   * new end are listed as stale vectors.
+   */
+  async replace(conversations: PreparedConversation[], upload: Upload): Promise<void> {
+    if (conversations.length === 0) return
+    const keys = JSON.stringify(conversations.map((c) => c.key))
+    const sizes = JSON.stringify(conversations.map((c) => [c.key, c.chunks.length]))
+    const beyondEnd = `EXISTS (
+      SELECT 1 FROM json_each(?) AS size
+      WHERE size.value ->> 0 = conversation_key AND n >= size.value ->> 1)`
+
+    await this.db.batch([
+      this.db
+        .prepare(`INSERT OR IGNORE INTO stale_vectors SELECT conversation_key, n FROM conversation_chunks WHERE conversation_key ${KEYS} AND ${beyondEnd}`)
+        .bind(keys, sizes),
+      this.db
+        .prepare(`DELETE FROM conversation_chunks WHERE conversation_key ${KEYS} AND ${beyondEnd}`)
+        .bind(keys, sizes),
+      this.db.prepare(`DELETE FROM messages WHERE conversation_key ${KEYS}`).bind(keys),
+      ...this.insertAll(
+        `INSERT INTO conversations (key, id, title, source, create_time, update_time, content_hash, upload_id, uploaded_at)`,
+        conversations.map((c) => [c.key, c.id, c.title, c.source, c.create_time, c.update_time, c.content_hash, upload.id, upload.uploaded_at]),
+        `ON CONFLICT (key) DO UPDATE SET title = excluded.title, source = excluded.source,
+           create_time = excluded.create_time, update_time = excluded.update_time,
+           content_hash = excluded.content_hash, upload_id = excluded.upload_id,
+           uploaded_at = excluded.uploaded_at, ready = 0`
+      ),
+      ...this.insertAll(
+        `INSERT INTO messages (conversation_key, position, part, id, role, text, create_time)`,
+        conversations.flatMap(messageRows)
+      ),
+      ...this.insertAll(
+        `INSERT INTO conversation_chunks (conversation_key, n, first_position, last_position, preview, text_hash)`,
+        conversations.flatMap((c) =>
+          c.chunks.map((chunk, n) => [
+            c.key, n, chunk.first_position, chunk.last_position,
+            chunk.text.slice(0, avoidSplitPair(chunk.text, PREVIEW_CHARS)), chunk.text_hash,
+          ])
+        ),
+        `ON CONFLICT (conversation_key, n) DO UPDATE SET
+           first_position = excluded.first_position, last_position = excluded.last_position, preview = excluded.preview,
+           embedded = embedded AND text_hash = excluded.text_hash, text_hash = excluded.text_hash`
+      ),
+      // A conversation that grew back uses these IDs again.
+      this.db
+        .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
+        .bind(keys, sizes),
+    ])
+  }
+
+  /**
+   * Take the times of a newer export in which the content is the same. Both come
+   * from the same file, or the pair could beat a version that is really newer.
+   */
+  async touch(conversations: PreparedConversation[], upload: Upload): Promise<void> {
+    if (conversations.length === 0) return
+    await this.db
+      .prepare(
+        `UPDATE conversations SET update_time = newer.value ->> 1, uploaded_at = ?
+         FROM json_each(?) AS newer WHERE conversations.key = newer.value ->> 0`
+      )
+      .bind(upload.uploaded_at, JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
+      .run()
+  }
+
+  chunksToEmbed(keys: string[]): Promise<ChunkRef[]> {
+    return this.refs(`SELECT conversation_key, n FROM conversation_chunks WHERE embedded = 0 AND conversation_key ${KEYS}`, keys)
+  }
+
+  staleVectors(keys: string[]): Promise<ChunkRef[]> {
+    return this.refs(`SELECT conversation_key, n FROM stale_vectors WHERE conversation_key ${KEYS}`, keys)
+  }
+
+  /** Call once Vectorize has every vector and has been told to delete the stale ones. */
+  async markReady(keys: string[]): Promise<void> {
+    const json = JSON.stringify(keys)
+    await this.db.batch(
+      [
+        `UPDATE conversation_chunks SET embedded = 1 WHERE embedded = 0 AND conversation_key ${KEYS}`,
+        `DELETE FROM stale_vectors WHERE conversation_key ${KEYS}`,
+        `UPDATE conversations SET ready = 1 WHERE key ${KEYS}`,
+      ].map((sql) => this.db.prepare(sql).bind(json))
+    )
+  }
+
+  private async refs(sql: string, keys: string[]): Promise<ChunkRef[]> {
+    return (await this.db.prepare(sql).bind(JSON.stringify(keys)).all<ChunkRef>()).results
+  }
+
+  /** Insert rows of plain values, as many per statement as fit in one bound string. */
+  private insertAll(insert: string, rows: unknown[][], onConflict = ''): D1PreparedStatement[] {
+    if (rows.length === 0) return []
+    const columns = rows[0].map((_, i) => `value ->> ${i}`).join(', ')
+    // SQLite needs a WHERE between a SELECT and ON CONFLICT to tell them apart.
+    const sql = `${insert} SELECT ${columns} FROM json_each(?) WHERE true ${onConflict}`
+
+    const statements: D1PreparedStatement[] = []
+    let group: string[] = []
+    let size = 0
+    const flush = () => {
+      if (group.length > 0) statements.push(this.db.prepare(sql).bind(`[${group.join(',')}]`))
+      group = []
+      size = 0
+    }
+    for (const row of rows) {
+      const json = JSON.stringify(row)
+      if (size + json.length > MAX_JSON_CHARS) flush()
+      group.push(json)
+      size += json.length + 1
+    }
+    flush()
+    return statements
+  }
+}
+
+function messageRows({ key, messages }: PreparedConversation): unknown[][] {
+  return messages.flatMap((message) => {
+    // SQLite's text functions stop at a NUL character.
+    const text = message.text.replaceAll('\0', '')
+    const rows: unknown[][] = []
+    let start = 0
+    do {
+      const end = text.length - start > MAX_PART_CHARS ? avoidSplitPair(text, start + MAX_PART_CHARS) : text.length
+      rows.push([key, message.position, rows.length, message.id, message.role, text.slice(start, end), message.create_time])
+      start = end
+    } while (start < text.length)
+    return rows
+  })
+}

@@ -1,4 +1,4 @@
-import type { ApiKeyScope, Env } from '../types'
+import type { ApiKeyScope, Env, IngestionMessage } from '../types'
 
 /**
  * In-memory stand-ins for the Cloudflare bindings. They enforce the documented
@@ -16,6 +16,8 @@ const EMBEDDING_MODEL = '@cf/baai/bge-large-en-v1.5'
 
 export const MODEL_WITH_CHOICES = '@cf/google/gemma-4-26b-a4b-it'
 export const MODEL_WITH_RESPONSE = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+
+const CONVERSATION_MODEL = '@cf/google/embeddinggemma-2'
 
 export interface FakeVector {
   id: string
@@ -41,8 +43,10 @@ export interface FakeEnvOptions {
   /** Objects in the upload bucket. */
   files?: Record<string, string>
   kv?: Record<string, string>
-  /** Vectorize upsert calls that fail, counted from 1. */
+  /** Upsert calls to the conversation index that fail, counted from 1. */
   failUpserts?: number[]
+  /** Replaces the D1 fake that only returns `rows`. */
+  db?: D1Database
   vars?: Partial<Env>
 }
 
@@ -55,6 +59,12 @@ export interface FakeEnv {
   /** The values bound to each of `writes`. */
   writeParams: unknown[][]
   vectors: FakeVector[]
+  /** IDs in the conversation index. */
+  conversationVectors: Set<string>
+  /** Texts embedded for the conversation index. */
+  embedded: string[]
+  sent: IngestionMessage[]
+  nextDelivery: () => void
 }
 
 export const READ_KEY = 'ms_test_read'
@@ -81,14 +91,25 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...Object.entries(options.kv ?? {}),
   ])
   let upserts = 0
+  const conversationVectors = new Set<string>()
+  const embedded: string[] = []
+  const sent: IngestionMessage[] = []
   const textCalls: FakeEnv['textCalls'] = []
   const writes: string[] = []
+  const lastPut = new Map<string, number>()
   const writeParams: unknown[][] = []
 
   const env = {
     KV: {
       get: async (key: string) => kv.get(key) ?? null,
-      put: async (key: string, value: string) => void kv.set(key, value),
+      // One write per second to a key. Only checked where the import writes.
+      put: async (key: string, value: string) => {
+        if (key.startsWith('upload:')) {
+          if (Date.now() - (lastPut.get(key) ?? -Infinity) < 1000) throw new Error('KV PUT failed: 429 Too Many Requests')
+          lastPut.set(key, Date.now())
+        }
+        kv.set(key, value)
+      },
       delete: async (key: string) => void kv.delete(key),
       list: async ({ prefix }: KVNamespaceListOptions) => ({
         keys: [...kv.keys()].filter((name) => name.startsWith(prefix ?? '')).map((name) => ({ name })),
@@ -96,9 +117,13 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       }),
     },
     UPLOADS_BUCKET: {
-      get: async (key: string) => {
+      get: async (key: string, { range }: { range?: { offset: number } } = {}) => {
         const file = options.files?.[key]
-        return file === undefined ? null : { body: new Response(file).body }
+        if (file === undefined) return null
+        const bytes = new TextEncoder().encode(file)
+        const offset = range?.offset ?? 0
+        if (offset > 0 && offset >= bytes.length) throw new Error('get: The requested range is not satisfiable (10039)')
+        return { size: bytes.length, body: new Response(bytes.slice(offset)).body }
       },
     },
     AI: {
@@ -106,6 +131,11 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         if (options.aiError) throw new Error(options.aiError)
         if (model === EMBEDDING_MODEL) {
           return { data: (input.text as string[]).map(() => new Array(1024).fill(0.1)) }
+        }
+        if (model === CONVERSATION_MODEL) {
+          const texts = input.input as string[]
+          embedded.push(...texts)
+          return { data: texts.map((_, index) => ({ index, embedding: new Array(input.dimensions as number).fill(0.1) })) }
         }
         textCalls.push({ model, input })
         if (RETIRED_MODELS.has(model)) {
@@ -138,7 +168,6 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       },
       // A rewritten vector enters the metadata indexes that exist by then.
       upsert: async (items: Array<{ id: string; metadata: Record<string, unknown> }>) => {
-        if (options.failUpserts?.includes(++upserts)) throw new Error('VECTOR_UPSERT_ERROR')
         for (const { id, metadata } of items) {
           const known = vectors.find((v) => v.id === id)
           if (known) Object.assign(known, { metadata, notInMetadataIndex: false })
@@ -146,7 +175,25 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         }
       },
     },
-    DB: {
+    CONVERSATION_INDEX: {
+      upsert: async (items: VectorizeVector[]) => {
+        if (options.failUpserts?.includes(++upserts)) throw new Error('VECTOR_UPSERT_ERROR')
+        if (items.length > 1000) throw new Error('VECTOR_UPSERT_ERROR: too many vectors')
+        for (const { id, values } of items) {
+          if (new TextEncoder().encode(id).length > 64) throw new Error('VECTOR_UPSERT_ERROR: id too long')
+          if (values.length !== 512) throw new Error('VECTOR_UPSERT_ERROR: wrong dimensions')
+          conversationVectors.add(id)
+        }
+      },
+      deleteByIds: async (ids: string[]) => ids.forEach((id) => conversationVectors.delete(id)),
+    },
+    INGESTION_QUEUE: {
+      send: async (message: IngestionMessage) => {
+        if (JSON.stringify(message).length > 128_000) throw new Error('Queue message too large')
+        sent.push(structuredClone(message))
+      },
+    },
+    DB: options.db ?? {
       prepare: (sql: string) => {
         let params: unknown[] = []
         const rows = () =>
@@ -170,7 +217,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...options.vars,
   } as unknown as Env
 
-  return { env, kv, textCalls, writes, writeParams, vectors }
+  /** The queue delivers a message again later, not within the same second. */
+  const nextDelivery = () => lastPut.clear()
+
+  return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, embedded, sent, nextDelivery }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */
