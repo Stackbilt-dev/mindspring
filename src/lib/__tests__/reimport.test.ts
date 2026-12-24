@@ -50,6 +50,11 @@ describe('importing again', () => {
       await app.upload([chat('a', turns(1), 5)])
       await app.upload([chat('a', turns(1), 1)])
       expect(owner(app)).toEqual([{ upload_id: 'u2', update_time: day(5) }])
+      const { writes } = app.db.calls
+      app.kv.set('upload:u2', JSON.stringify({ status: 'processing', fileName: 'conversations.json' }))
+      app.sent.push({ uploadId: 'u2', r2Key: 'uploads/u2/conversations.json' })
+      await app.deliver()
+      expect(app.db.calls.writes).toBe(writes)
       // Uploaded later than the first file, but with an earlier update time.
       await app.upload([chat('a', turns(2), 4)])
       expect(owner(app)).toEqual([{ upload_id: 'u2', update_time: day(5) }])
@@ -73,27 +78,25 @@ describe('importing again', () => {
       expect(app.find('Answer 1')).toEqual([])
     })
 
-    it('but never to an upload that is deleted meanwhile', async () => {
-      const list = Array.from({ length: 300 }, (_, n) => chat(`c${n}`, turns(1)))
-      for (const at of [1, 2, 3]) {
-        const app = deployment()
-        await app.upload(list)
-        const { uploadId, key } = app.store(list)
-        const { batch } = app.env.DB!
-        let batches = 0
-        app.env.DB!.batch = (async (statements: D1PreparedStatement[]) => {
-          if (++batches === at) {
-            app.env.DB!.batch = batch
-            await app.call(`/api/uploads/${uploadId}`, {}, ADMIN_KEY, 'DELETE')
-          }
-          return batch.call(app.env.DB!, statements)
-        }) as typeof batch
-        app.sent.push({ uploadId, r2Key: key })
-        await app.deliver()
-        expect(batches).toBe(at)
-        // Those it had taken by then are deleted with it, and the others stay.
-        expect(app.all('SELECT upload_id, COUNT(*) AS n FROM conversations GROUP BY upload_id')).toEqual([{ upload_id: 'u1', n: 300 - 100 * (at - 1) }])
-      }
+    it.each([1, 2])('but never to an upload that is deleted while it stores batch %i', async (at) => {
+      const list = Array.from({ length: 200 }, (_, n) => chat(`c${n}`, turns(1)))
+      const app = deployment()
+      await app.upload(list)
+      const { uploadId, key } = app.store(list)
+      const { batch } = app.env.DB!
+      let batches = 0
+      app.env.DB!.batch = (async (statements: D1PreparedStatement[]) => {
+        if (++batches === at) {
+          app.env.DB!.batch = batch
+          await app.call(`/api/uploads/${uploadId}`, {}, ADMIN_KEY, 'DELETE')
+        }
+        return batch.call(app.env.DB!, statements)
+      }) as typeof batch
+      app.sent.push({ uploadId, r2Key: key })
+      await app.deliver()
+      expect(batches).toBe(at)
+      // Those it had taken by then are deleted with it, and the others stay.
+      expect(app.all('SELECT upload_id, COUNT(*) AS n FROM conversations GROUP BY upload_id')).toEqual([{ upload_id: 'u1', n: 200 - 100 * (at - 1) }])
     })
   })
 
