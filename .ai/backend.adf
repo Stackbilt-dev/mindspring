@@ -9,5 +9,5 @@ ADF: 0.1
   - Vectorize topK is at most 50 when returning metadata or values
   - Never embed text longer than the embedding model's input limit; chunk it first
   - Read routes need read scope, and anything that creates, changes or deletes data needs ingest or admin
-  - Re-importing unchanged data writes nothing, and changed data replaces the old version
+  - Re-importing unchanged data writes only which upload it belongs to, and changed data replaces the old version
   - Schema changes are new numbered files in migrations/; never edit one that has shipped
