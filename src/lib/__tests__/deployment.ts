@@ -40,7 +40,7 @@ export function deployment(options: FakeEnvOptions = {}) {
     const { uploadId } = store(conversations, name, order)
     fake.sent.push({ uploadId, r2Key: `uploads/${uploadId}/${name}` })
     const counts = await deliver()
-    return { ...counts, status: JSON.parse(fake.kv.get(`upload:${uploadId}`)!) }
+    return { ...counts, uploadId, status: JSON.parse(fake.kv.get(`upload:${uploadId}`)!) }
   }
   /** Put a file in the bucket without importing it. */
   const store = (conversations: unknown, name = 'conversations.json', order?: number) => {

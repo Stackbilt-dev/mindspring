@@ -5,12 +5,15 @@
 ## Rules
 
 - **One conversation** (`DELETE /api/conversations/:id`): its text, keyword index, vectors and old records go. The uploaded file stays, and the reply names it, because it still contains the text.
-- **One upload** (`DELETE /api/uploads/:id`): the file goes, and every conversation last imported from it, even if another upload has it too.
+- **One upload** (`DELETE /api/uploads/:id`): the file goes, and every conversation last imported from it, even if an older upload has it too.
 - **Deleted conversations stay deleted.** An import that finds one again skips it and counts it as `deleted`. For this, MindSpring keeps 32 hex characters of a SHA-256 hash of its ID, and nothing else about it.
 - **Everything** (`POST /api/admin/delete-everything`): all conversations and uploads go, and the list of deleted conversations too, so they can be imported again. Notebooks stay, with the files they use and their searchable copies.
 - All three need an `admin` key. Deleting is final: there is no undo.
 
-"Last imported from" means the upload whose version is stored. A later export with the same content is counted as `unchanged` and does not take over.
+"Last imported from" means the newest upload that contains the stored version. A later export with the same content is counted as `unchanged` and takes the conversation over. The maintainer approved that on 2026-12-23: before, deleting the first of several exports deleted most of the history, although a newer one had it too. So:
+
+- Deleting an old export deletes only conversations that no newer upload has in the same version. That includes one that a newer upload has only in an older version.
+- Deleting the newest full export deletes nearly everything, although older exports have most of it too.
 
 ## How it works
 
