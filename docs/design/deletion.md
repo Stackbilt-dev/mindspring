@@ -12,7 +12,7 @@
 
 "Last imported from" means the newest upload that contains the stored version. A later export with the same content is counted as `unchanged` and takes the conversation over. The maintainer approved that on 2026-12-23: before, deleting the first of several exports deleted most of the history, although a newer one had it too. So:
 
-- Deleting an old export deletes only conversations that no newer upload has in the same version. That includes one that a newer upload has only in an older version.
+- Deleting an old export deletes only conversations that no newer upload has in this version or a newer one.
 - Deleting the newest full export deletes nearly everything, although older exports have most of it too.
 
 ## How it works
