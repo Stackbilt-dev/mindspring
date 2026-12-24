@@ -47,7 +47,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
-- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Deleted conversations stay deleted when an export contains them again, and the upload status counts them as `deleted`. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
+- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Conversations that were deleted by themselves stay deleted when an export contains them again, and the upload status counts them as `deleted`. Those deleted with an upload come back when another file that has them is imported. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
 - `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
 
 ### Changed
