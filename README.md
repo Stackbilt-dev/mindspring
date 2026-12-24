@@ -85,7 +85,7 @@ The reasons are in [conversation-storage.md](docs/design/conversation-storage.md
 - **Where your conversations are:** in your own Cloudflare account. R2 keeps the files you upload, D1 (a database) the messages, and Vectorize the search index. KV has keys, logs and progress, and conversations from before v0.5. Text in notebooks is in D1, KV and Vectorize. The Worker's code calls no service outside Cloudflare, and sends nothing to the makers of MindSpring.
 - **What Cloudflare processes:** all of it. Text goes to Workers AI to make embeddings, and for chat. See [what Cloudflare says about that data](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
 - **Who can read it:** anyone with a key, and anyone with access to your Cloudflare account. The address itself is public. One deployment is for one person: every `read` key can read everything.
-- **In your browser:** the web page keeps your key in the browser's local storage, and loads its fonts from Google, which sees your IP address and the address of your deployment.
+- **In your browser:** the web page keeps your key in the browser's local storage. It loads nothing from other servers, unless you set another API endpoint in **Settings**.
 - **Logs:** MindSpring keeps the time, path, status and key name of each request, and the errors of imports, for 7 days. The last error of an import is also kept with its upload. A path can hold the ID of a conversation, but not what you searched for. Cloudflare's [own log](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) would hold that, so `wrangler.toml` limits it to error messages, for up to 7 days. An error message can quote a few words of your text.
 - **Deleting:** one conversation, one upload or everything, through the [API](docs/API.md#deleting). **Read the rules there first.** Deleting an upload also deletes the conversations in it that no newer upload has, or has only in an older version. For your newest export, or your only one, that can be your whole history. Importing another file that has them brings them back. So delete a private conversation by itself, and before its upload. Deleting one conversation leaves the export files you uploaded, and they still contain it. Some copies are [out of reach](docs/design/deletion.md#what-deleting-does-not-reach), such as D1's own history of up to 30 days.
 
@@ -116,4 +116,4 @@ To run it locally, and for the conventions, see [CONTRIBUTING.md](CONTRIBUTING.m
 |---|---|
 | `CHAT_MODEL` | Workers AI model for chat. Cloudflare retires models, so look in the [catalog](https://developers.cloudflare.com/workers-ai/models/) if chat says that yours is gone |
 
-Built by [Stackbilt](https://stackbilt.dev). [MIT License](LICENSE).
+Built by [Stackbilt](https://stackbilt.dev). [MIT License](LICENSE), except the fonts in `frontend/fonts`, which have the SIL Open Font License.
