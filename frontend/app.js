@@ -21,7 +21,7 @@
 
     const res = await fetch(url, { ...opts, headers });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
     return data;
   }
 
@@ -44,7 +44,10 @@
   let searchResults = [];
   let currentConversation = null;
   const INCOMPLETE_HINT = '<p class="hint">Some matching conversations may be missing. Try a more specific search.</p>';
-  let uploadStatus = null;
+  /** The files of the last upload, each with its progress. */
+  let uploads = [];
+  let uploading = false;
+  let importing = []; // Uploads whose progress is asked for, the next one first
   let chatHistory = [];
   let chatLoading = false;
 
@@ -103,6 +106,11 @@
   // ── Rendering ───────────────────────────────
 
   let lastRenderedPage = null;
+
+  /** Shows what changed on a page, unless another one is open: rendering that would lose what the user typed there. */
+  function refresh(page) {
+    if (currentPage === page) render();
+  }
 
   function render() {
     const main = document.getElementById('app-main');
@@ -248,7 +256,7 @@
     if (!query.trim()) {
       searchResults = [];
       searchResults._query = '';
-      render();
+      refresh('search');
       return;
     }
 
@@ -266,7 +274,7 @@
       searchResults._error = err.message;
     }
     searchResults._query = query;
-    render();
+    refresh('search');
   }
 
   async function openConversation(id, position) {
@@ -393,8 +401,7 @@
     const asked = { role: 'user', content: question };
     chatHistory.push(asked);
     chatLoading = true;
-    lastRenderedPage = null; // Force full re-render
-    render();
+    refresh('chat');
 
     let sources = [];
     let incomplete = false;
@@ -431,8 +438,7 @@
     }
 
     chatLoading = false;
-    lastRenderedPage = null;
-    render();
+    refresh('chat');
   }
 
   // ── Detail Page ─────────────────────────────
@@ -501,7 +507,7 @@
   // ── Upload Page ─────────────────────────────
 
   function renderUploadPage() {
-    const progressHTML = uploadStatus ? renderUploadProgress() : '';
+    const progressHTML = uploads.map(renderUploadProgress).join('');
     const hasKey = !!getApiKey();
     const keyWarning = hasKey ? '' : `
       <div style="background: var(--danger-dim); border: 1px solid var(--danger); border-radius: var(--radius-md); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-lg); color: var(--danger); font-size: 0.9rem;">
@@ -511,16 +517,17 @@
     return `
       <div class="upload-page">
         <h2>Upload Conversations</h2>
-        <p>Import your ChatGPT or Claude conversation export. Supports JSON arrays and objects up to 1GB.</p>
+        <p>Import your ChatGPT or Claude export: the .zip as you downloaded it, or its conversations files. From a .zip, only the conversations files are uploaded, not images or other files. Claude puts the text of documents you attached into the conversations, so that text is uploaded and searchable too.</p>
         ${keyWarning}
         <div class="upload-zone ${hasKey ? '' : 'disabled'}" id="upload-zone">
-          <input type="file" accept=".json" class="upload-file-input" id="upload-input" />
+          <input type="file" accept=".zip,.json" multiple class="upload-file-input" id="upload-input" />
           <div class="upload-zone-icon">${icons.cloud}</div>
           <div class="upload-zone-text">
-            <strong>Drop your file here</strong> or click to browse
+            <strong>Drop your export here</strong> or click to browse
           </div>
-          <div class="upload-zone-hint">conversations.json / claude_export.json</div>
+          <div class="upload-zone-hint">.zip, conversations.json, conversations-000.json, …</div>
         </div>
+        ${uploading ? '<p class="hint">Keep this page open until all files are uploaded. The import goes on without it.</p>' : ''}
         ${progressHTML}
       </div>`;
   }
@@ -559,8 +566,7 @@
       + line('Message content left out', skipped?.messages, SKIPPED_MESSAGES);
   }
 
-  function renderUploadProgress() {
-    const s = uploadStatus;
+  function renderUploadProgress(s) {
     const uploadPct = s.uploadProgress || 0;
     const pct = s.status === 'uploading' ? uploadPct
       : s.totalConversations
@@ -569,10 +575,16 @@
     const indeterminate = s.status === 'processing' && !s.totalConversations;
 
     const statusColor = s.status === 'completed' ? 'completed'
-      : s.status === 'failed' ? 'failed'
+      : s.status === 'failed' || s.status === 'unknown' ? 'failed'
       : s.status === 'uploading' ? 'processing' : 'processing';
 
-    const statusText = s.status === 'uploading'
+    const statusText = s.status === 'waiting'
+      ? 'Waiting for the files before it'
+      : s.paused
+      ? `Paused for ${s.paused} seconds, because of the limit on requests per minute`
+      : s.status === 'unknown'
+      ? `Progress unknown: ${s.errorMessage}`
+      : s.status === 'uploading'
       ? `Uploading ${s.fileName}... ${uploadPct}%`
       : s.status === 'completed'
         ? indexedText(s)
@@ -612,165 +624,169 @@
       e.preventDefault();
       e.stopPropagation();
       zone.classList.remove('dragover');
-      if (e.dataTransfer.files[0]) handleUpload(e.dataTransfer.files[0]);
+      handleUpload([...e.dataTransfer.files]);
     });
 
     input.addEventListener('change', () => {
-      if (input.files[0]) handleUpload(input.files[0]);
+      handleUpload([...input.files]);
     });
   }
 
   const SIMPLE_MAX = 5 * 1024 * 1024;       // 5MB — simple upload limit
   const CHUNK_SIZE  = 50 * 1024 * 1024;      // 50MB per part (well under CF 100MB body limit)
 
-  async function handleUpload(file) {
+  async function handleUpload(files) {
+    if (files.length === 0) return;
     if (!getApiKey()) { toast('Configure your API key in Settings first', 'error'); return; }
-    if (!file.name.endsWith('.json')) { toast('Please upload a .json file', 'error'); return; }
+    if (uploading) { toast('Wait until the current upload has finished', 'error'); return; }
+    uploading = true;
+    try {
+      await uploadAll(files);
+    } finally {
+      uploading = false;
+      refresh('upload');
+    }
+  }
 
-    // Show immediate uploading state
-    uploadStatus = {
-      uploadId: null,
-      fileName: file.name,
-      fileSize: file.size,
-      status: 'uploading',
+  async function uploadAll(files) {
+    uploads = (await Promise.all(files.map(findUploads))).flat();
+    refresh('upload');
+
+    // One at a time. A file that fails does not keep the others from being uploaded.
+    for (const upload of uploads) {
+      if (upload.status !== 'waiting') continue;
+      try {
+        upload.status = 'uploading';
+        refresh('upload');
+        await (upload.fileSize <= SIMPLE_MAX ? uploadSimple(upload) : uploadInParts(upload));
+        upload.status = 'processing';
+        upload.uploadProgress = 100;
+        toast(`${upload.fileName}: uploaded, import started`, 'success');
+        pollIngestion(upload);
+      } catch (err) {
+        failUpload(upload, err);
+      }
+      refresh('upload');
+    }
+  }
+
+  function failUpload(upload, err) {
+    upload.status = 'failed';
+    upload.errorMessage = err.message;
+    toast(`${upload.fileName}: ${err.message}`, 'error');
+  }
+
+  /** What to upload for a file the user chose. A .zip can hold several files with conversations. */
+  async function findUploads(file) {
+    const waiting = (source, fileName) => ({
+      source,
+      fileName,
+      fileSize: source.size,
+      status: 'waiting',
       processedConversations: 0,
       totalConversations: null,
       uploadProgress: 0,
-    };
-    render();
-
+    });
+    const upload = waiting(file, file.name);
     try {
-      if (file.size <= SIMPLE_MAX) {
-        await handleSimpleUpload(file);
-      } else {
-        await handleMultipartUpload(file);
-      }
+      if (/^manifest.*\.json$/i.test(file.name)) throw new Error('This file only has links to your export. Open it, download each file it links to, and choose those');
+      if (/\.json$/i.test(file.name)) return [upload];
+      if (!/\.zip$/i.test(file.name)) throw new Error('Not a .zip or .json file');
+      const found = await window.MindSpringExport.openExport(file);
+      if (found.length === 0) throw new Error('There is no conversations.json in this .zip, so nothing was uploaded from it');
+      return found.map((source) => waiting(source, `${file.name}: ${source.name}`));
     } catch (err) {
-      uploadStatus = { ...uploadStatus, status: 'failed', errorMessage: err.message };
-      render();
-      toast(err.message, 'error');
+      failUpload(upload, err);
+      return [upload];
     }
   }
 
-  async function handleSimpleUpload(file) {
-    const key = getApiKey();
-    toast(`Uploading ${file.name} (${formatBytes(file.size)})...`, 'info');
-
-    const res = await fetch(API_BASE + '/api/uploads/simple', {
+  /** Calls the upload API, and throws the reason if it refuses. Waits when it takes no more requests for now. */
+  async function uploadApi(upload, path, init) {
+    const res = await fetch(API_BASE + path, {
+      ...init,
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${key}`,
-        'Content-Type': 'application/octet-stream',
-        'X-File-Name': file.name,
-      },
-      body: file,
+      headers: { 'Authorization': `Bearer ${getApiKey()}`, ...init.headers },
     });
-
     const data = await res.json();
+    if (res.status === 429) {
+      upload.paused = Math.max(1, Number(data.retryAfter) || 60);
+      refresh('upload');
+      await new Promise((resolve) => setTimeout(resolve, upload.paused * 1000));
+      upload.paused = 0;
+      refresh('upload');
+      return uploadApi(upload, path, init);
+    }
     if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
-
-    toast('Upload complete — ingestion started', 'success');
-    uploadStatus = {
-      ...uploadStatus,
-      uploadId: data.uploadId,
-      status: 'processing',
-      uploadProgress: 100,
-    };
-    render();
-    pollIngestion(data.uploadId);
+    return data;
   }
 
-  async function handleMultipartUpload(file) {
-    const key = getApiKey();
-    const totalParts = Math.ceil(file.size / CHUNK_SIZE);
-    toast(`Uploading ${file.name} (${formatBytes(file.size)}) in ${totalParts} parts...`, 'info');
-
-    // 1. Initiate multipart upload
-    const initRes = await fetch(API_BASE + '/api/uploads', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ fileName: file.name, fileSize: file.size }),
+  async function uploadSimple(upload) {
+    const { source } = upload;
+    const parts = [];
+    for await (const part of window.MindSpringExport.readParts(source, SIMPLE_MAX)) parts.push(part);
+    const { uploadId } = await uploadApi(upload, '/api/uploads/simple', {
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': source.name.replace(/[^ -~]/g, '_') }, // A header takes no other characters
+      body: new Blob(parts),
     });
+    upload.uploadId = uploadId;
+  }
 
-    const initData = await initRes.json();
-    if (!initRes.ok) throw new Error(initData.error || 'Failed to initiate upload');
+  async function uploadInParts(upload) {
+    const { source } = upload;
+    const json = { 'Content-Type': 'application/json' };
+    const { uploadId, multipartUploadId } = await uploadApi(upload, '/api/uploads', {
+      headers: json,
+      body: JSON.stringify({ fileName: source.name, fileSize: source.size }),
+    });
+    upload.uploadId = uploadId;
 
-    const { uploadId, multipartUploadId } = initData;
-    uploadStatus.uploadId = uploadId;
-
-    // 2. Upload parts sequentially
     const uploadedParts = [];
-    for (let i = 0; i < totalParts; i++) {
-      const start = i * CHUNK_SIZE;
-      const end = Math.min(start + CHUNK_SIZE, file.size);
-      const chunk = file.slice(start, end);
-      const partNumber = i + 1;
-
-      const partRes = await fetch(
-        API_BASE + `/api/uploads/${uploadId}/part?partNumber=${partNumber}&multipartUploadId=${encodeURIComponent(multipartUploadId)}`,
-        {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${key}` },
-          body: chunk,
-        }
+    for await (const part of window.MindSpringExport.readParts(source, CHUNK_SIZE)) {
+      const partNumber = uploadedParts.length + 1;
+      const { etag } = await uploadApi(
+        upload,
+        `/api/uploads/${uploadId}/part?partNumber=${partNumber}&multipartUploadId=${encodeURIComponent(multipartUploadId)}`,
+        { body: part }
       );
-
-      const partData = await partRes.json();
-      if (!partRes.ok) throw new Error(partData.error || `Part ${partNumber} failed`);
-
-      uploadedParts.push({ partNumber, etag: partData.etag });
-
-      // Update progress
-      uploadStatus.uploadProgress = Math.round((partNumber / totalParts) * 100);
-      render();
+      uploadedParts.push({ partNumber, etag });
+      upload.uploadProgress = Math.min(Math.round((partNumber * CHUNK_SIZE / source.size) * 100), 100);
+      refresh('upload');
     }
 
-    // 3. Complete multipart upload
-    const completeRes = await fetch(API_BASE + `/api/uploads/${uploadId}/complete`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ multipartUploadId, parts: uploadedParts }),
-    });
-
-    const completeData = await completeRes.json();
-    if (!completeRes.ok) throw new Error(completeData.error || 'Failed to finalize upload');
-
-    toast('Upload complete — ingestion started', 'success');
-    uploadStatus = {
-      ...uploadStatus,
-      status: 'processing',
-      uploadProgress: 100,
-    };
-    render();
-    pollIngestion(uploadId);
+    await uploadApi(upload, `/api/uploads/${uploadId}/complete`, { headers: json, body: JSON.stringify({ multipartUploadId, parts: uploadedParts }) });
   }
 
-  async function pollIngestion(uploadId) {
-    const poll = async () => {
-      try {
-        const data = await api(`/api/uploads/${uploadId}/status`);
-        uploadStatus = { ...uploadStatus, ...data };
-        render();
+  /** Asks for the progress of one file at a time, so that many files do not use up the limit on requests. */
+  function pollIngestion(upload) {
+    importing.push(upload);
+    if (importing.length === 1) setTimeout(pollNext, 3000);
+  }
 
-        if (data.status === 'processing' || data.status === 'uploading') {
-          setTimeout(poll, 5000);
-        } else if (data.status === 'completed') {
-          toast(indexedText(data), 'success');
-        } else if (data.status === 'failed') {
-          toast(`Ingestion failed: ${data.errorMessage || 'Unknown error'}`, 'error');
-        }
-      } catch {
-        setTimeout(poll, 10000);
-      }
-    };
-
-    setTimeout(poll, 3000);
+  async function pollNext() {
+    const upload = importing[0];
+    let wait = 10000;
+    let finished = false;
+    try {
+      const data = await api(`/api/uploads/${upload.uploadId}/status`);
+      // The name on the page also says which .zip it is from
+      Object.assign(upload, data, { fileName: upload.fileName });
+      refresh('upload');
+      finished = data.status !== 'processing' && data.status !== 'uploading';
+      if (data.status === 'completed') toast(`${upload.fileName}: ${indexedText(data)}`, 'success');
+      if (data.status === 'failed') toast(`${upload.fileName}: import failed: ${data.errorMessage || 'Unknown error'}`, 'error');
+      wait = importing.length > 1 ? 2000 : 5000;
+    } catch (err) {
+      // The key or the upload is gone, so asking again does not help
+      finished = [401, 403, 404].includes(err.status);
+      if (finished) {
+        Object.assign(upload, { status: 'unknown', errorMessage: err.message });
+        refresh('upload');
+      } else console.warn('Could not get the progress of an import, trying again', err);
+    }
+    importing.shift();
+    if (!finished) importing.push(upload);
+    if (importing.length > 0) setTimeout(pollNext, wait);
   }
 
   // ── Settings Page ───────────────────────────
@@ -992,7 +1008,7 @@
 
     // Keyboard shortcut: / focuses search
     document.addEventListener('keydown', (e) => {
-      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
         e.preventDefault();
         navigate('search');
         setTimeout(() => document.getElementById('search-input')?.focus(), 50);

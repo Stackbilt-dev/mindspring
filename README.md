@@ -265,10 +265,14 @@ Agent-first integration docs are in [`docs/AGENT_API_GUIDE.md`](docs/AGENT_API_G
 
 ## Supported Formats
 
-MindSpring accepts conversation exports from:
+The upload page takes the export as you downloaded it, one or several files at a time:
 
-- **ChatGPT** — `conversations.json` from [Settings > Data Controls > Export](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)
-- **Claude** — JSON exports with `chat_messages` arrays
+- **ChatGPT:** the .zip, or `conversations.json`, or the numbered files that [larger exports](https://help.openai.com/en/articles/9106926-how-to-export-your-chatgpt-data) can have instead
+- **Claude:** the .zip, or `conversations.json`. If you get [several .zip files](https://privacy.claude.com/en/articles/9450526-how-can-i-export-my-claude-data), choose them all: the page says which ones have no conversations. If you only get a `manifest.json`, open it and download the files it links to
+
+In a .zip, the page looks for `conversations.json` and for names such as `conversations-000.json`, in any folder. If it finds none, it says so: unpack the .zip and choose the .json files yourself.
+
+Your browser opens the .zip and uploads only the conversations. Images and other files in it are not uploaded. The conversations themselves can hold more than what you typed: Claude puts the text of attached documents in them, and ChatGPT the output of tools. That text is uploaded and searchable. The upload API takes only the JSON files.
 
 Both array (`[{...}, ...]`) and object (`{"key": {...}, ...}`) JSON root formats are supported.
 
@@ -276,7 +280,7 @@ Both array (`[{...}, ...]`) and object (`{"key": {...}, ...}`) JSON root formats
 
 MindSpring is designed for large conversation archives (hundreds of MB to 1GB+):
 
-1. **Upload**: Files under 5MB use the simple upload path. Larger files use R2 multipart upload — the frontend automatically chunks at 50MB boundaries and uploads parts sequentially with progress tracking. Chunks are sent directly to R2, never buffered in Worker memory.
+1. **Upload**: Files under 5MB use the simple upload path. Larger files use R2 multipart upload: the frontend sends parts of 50MB, one after the other. The Worker holds one part in memory while it passes it on to R2.
 2. **Ingestion**: A streaming JSON parser reads the file from R2 chunk by chunk, extracting conversations without loading the entire file into memory. Peak memory usage is ~2x the largest single conversation object.
 3. **Batches**: Conversations are stored 100 at a time, and a long import continues in a new queue message. If the Worker crashes, the queue redelivers the message. What was already stored is recognized as unchanged, so nothing is lost or duplicated.
 4. **Embeddings**: Each exchange (a message of yours and the replies to it) becomes one vector, or several if it is longer than 1,500 characters. The model is `@cf/google/embeddinggemma-2` on Workers AI, with 512 dimensions.
@@ -337,16 +341,17 @@ Query telemetry via `GET /api/telemetry` (admin scope required).
 
 ## Rate Limiting
 
-KV-backed sliding window rate limiting protects all endpoints:
+KV-backed rate limits protect these endpoints. Each group has its own count, for each minute of the clock. KV can be up to a minute behind, so the limits are approximate:
 
 | Endpoint Group | Limit |
 |---------------|-------|
 | Search / Browse / Conversations | 60 requests/minute per key |
 | Chat (RAG) | 20 requests/minute per key |
 | Upload status polling | 60 requests/minute per key |
-| Upload mutations | 20 requests/minute per key |
+| Uploads | 20 requests/minute per key |
+| Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Rate limit headers are included in every response:
+Responses to accepted keys have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets
@@ -382,7 +387,7 @@ src/
 │   ├── types.ts              — Env bindings, shared interfaces
 │   ├── auth.ts               — API key middleware, scope hierarchy
 │   ├── telemetry.ts          — Structured event logging to KV
-│   ├── rate-limit.ts         — KV-backed sliding window rate limiter
+│   ├── rate-limit.ts         — Rate limiter, counts per minute in KV
 │   ├── validate.ts           — Request validation (body size, params, uploads)
 │   ├── stream-parser.ts      — Zero-dep streaming JSON parser for large files
 │   ├── vectorize.ts          — Notebook chunks (Vectorize + KV text)
@@ -409,7 +414,8 @@ src/
 frontend/
 ├── index.html                — App shell (header, nav, main container)
 ├── styles.css                — Infrastructure Noir design system
-└── app.js                    — Vanilla JS SPA (router, API client, pages)
+├── app.js                    — Vanilla JS SPA (router, API client, pages)
+└── export-zip.js             — Finds the conversations in an export .zip
 openapi.yaml                  — OpenAPI 3.1 specification (source of truth)
 wrangler.toml                 — Cloudflare Workers configuration + bindings
 ```

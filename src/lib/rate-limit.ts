@@ -4,10 +4,10 @@ import type { Env, AppVariables } from './types'
 /**
  * Lightweight rate limiter backed by KV.
  *
- * Uses a sliding window approximation with per-key counters.
+ * Counts requests per key in fixed windows, such as each minute of the clock.
  * Each window is a KV entry with TTL equal to the window duration.
  *
- * KV key format: ratelimit:{identifier}:{windowKey}
+ * KV key format: ratelimit:{group}:{identifier}:{windowKey}
  *
  * This is intentionally simple — no external dependencies, no Durable
  * Objects. For high-traffic production use, upgrade to Cloudflare's
@@ -15,6 +15,8 @@ import type { Env, AppVariables } from './types'
  */
 
 export interface RateLimitConfig {
+  /** What is counted together. Each group has its own count. */
+  group: string
   /** Maximum requests per window */
   maxRequests: number
   /** Window duration in seconds */
@@ -23,7 +25,7 @@ export interface RateLimitConfig {
   keyFn: (c: Context<{ Bindings: Env; Variables: AppVariables }>) => string
 }
 
-const DEFAULT_CONFIG: RateLimitConfig = {
+const DEFAULT_CONFIG: Omit<RateLimitConfig, 'group'> = {
   maxRequests: 60,
   windowSeconds: 60,
   keyFn: (c) => {
@@ -38,11 +40,12 @@ const DEFAULT_CONFIG: RateLimitConfig = {
  * Rate limiting middleware factory.
  *
  * Usage:
- *   app.use('/api/search', rateLimit({ maxRequests: 30, windowSeconds: 60 }))
- *   app.use('/api/uploads/*', rateLimit({ maxRequests: 10, windowSeconds: 60 }))
+ *   app.use('/api/search/*', rateLimit({ group: 'search', maxRequests: 30 }))
+ *
+ * '/api/search/*' also matches '/api/search'. With both, a request counts twice.
  */
-export function rateLimit(config: Partial<RateLimitConfig> = {}) {
-  const { maxRequests, windowSeconds, keyFn } = {
+export function rateLimit(config: Partial<RateLimitConfig> & Pick<RateLimitConfig, 'group'>) {
+  const { group, maxRequests, windowSeconds, keyFn } = {
     ...DEFAULT_CONFIG,
     ...config,
   }
@@ -53,7 +56,7 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
   ) => {
     const identifier = keyFn(c)
     const windowKey = Math.floor(Date.now() / 1000 / windowSeconds)
-    const kvKey = `ratelimit:${identifier}:${windowKey}`
+    const kvKey = `ratelimit:${group}:${identifier}:${windowKey}`
 
     // Read current count
     const currentRaw = await c.env.KV.get(kvKey)
