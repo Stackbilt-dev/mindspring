@@ -7,5 +7,9 @@ ADF: 0.1
   - state.adf
 
 📂 ON_DEMAND:
-  - backend.adf (Triggers on: backend, api, hono, worker, queue, vectorize, kv, r2, upload, ingestion, telemetry)
+  - backend.adf (Triggers on: backend, api, hono, worker, queue, vectorize, kv, d1, r2, upload, ingestion, ingest, import, search, chat, embedding, chunk, auth, scope, route, migration, telemetry, mcp)
   - frontend.adf (Triggers on: frontend, ui, css, vanilla js, app.js, styles, spa)
+
+🏷 VENDORS:
+  - CLAUDE.md: compiled
+  - AGENTS.md: compiled

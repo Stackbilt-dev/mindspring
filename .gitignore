@@ -2,17 +2,31 @@ node_modules/
 dist/
 .wrangler/
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
 .env
+.env.*
+!.env.example
 .pnpm-store/
 __pycache__/
 
-# Agent/editor local instruction overlays (do not commit to OSS)
+# Agent instructions: only the root CLAUDE.md and AGENTS.md are tracked, and only
+# as Charter output compiled from .ai/. Personal notes go in CLAUDE.local.md.
 AGENTS.md
 CLAUDE.md
+!/AGENTS.md
+!/CLAUDE.md
+CLAUDE.local.md
 GEMINI.md
 .cursorrules
 copilot-instructions.md
 *.pre-adf-migrate.bak
+
+# Charter local output
+.ai/context.adf
+.ai/context.snapshot.json
+.ai/.backup/
+.charter/.backup/
 
 # Local telemetry artifacts
 .charter/telemetry/

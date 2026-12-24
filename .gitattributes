@@ -1,0 +1,4 @@
+# Charter's compile check compares bytes, so a CRLF checkout would read as stale.
+*.adf text eol=lf
+CLAUDE.md text eol=lf
+AGENTS.md text eol=lf

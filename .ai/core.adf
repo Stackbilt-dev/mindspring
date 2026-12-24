@@ -1,22 +1,19 @@
 ADF: 0.1
 
-📋 CONTEXT [advisory]:
-  - project: mindspring — Semantic search and topic exploration for AI conversation exports, deployed on Cloudflare Workers
-  - <div align="center"> <img src="assets/banner.png" alt="MindSpring — semantic conversation search" width="100%" />
-  - runtime: edge-worker, node
-  - stack: hono
+🎯 ROLE: Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT and Claude history searchable, deployed in their own Cloudflare account
 
-⚠ CONSTRAINTS [advisory]:
-  - **Runtime**: Cloudflare Workers with Hono framework. Single Worker serves both API and static frontend.
-  - **Language**: TypeScript (strict mode, ESNext target, bundler module resolution).
-  - **Only runtime dependency**: Hono. Everything else is Cloudflare platform bindings.
-  - **Module size limit**: Every module stays under 400 lines.
-  - **Storage**: Vectorize (vectors + metadata), KV (auth keys, conversation text, telemetry, rate limits), R2 (raw file uploads).
-  - **Auth**: API key via `Authorization: Bearer <key>` or `X-API-Key` header. Three scopes: `read` < `ingest` < `admin` (hierarchical).
-  - **Rate limiting**: KV-backed sliding window, configured per route group.
-  - **Telemetry**: Structured `TelemetryEnvelope` objects in KV under `flowlog:` prefix with 7-day TTL.
-  - **Ingestion pipeline**: Upload → R2 → Queue → streaming JSON parse → embed (Workers AI, bge-large-en-v1.5, 1024d) → upsert to Vectorize. Checkpoints to KV every 100 conversations for crash recovery.
-  - **Frontend**: Vanilla HTML/CSS/JS SPA with no build step. Served as static assets via Workers Assets binding.
-  - **Testing**: Vitest.
-  - Use .js extensions for all ESM imports (never .ts in import paths)
-  - No Node.js-specific APIs in Worker handlers; use CF-native APIs (fetch, KV, D1, R2)
+📋 CONTEXT:
+  - One Cloudflare Worker (Hono, TypeScript strict) serves the API, the queue consumer and the static frontend in frontend/
+  - Conversation history is the product. Notebooks (/api/v2) are experimental: keep them working, add no features to them
+  - Commands: npm run type-check, npm test, npm run verify:adf, npm run dev
+
+⚠️ CONSTRAINTS [load-bearing]:
+  - Files in src/ stay under 400 lines, and test files under 800; split a module before it reaches the limit
+  - Hono is the only runtime dependency; adding another needs maintainer approval first
+  - Relative imports have no file extension, matching the existing code and bundler resolution
+  - Use Cloudflare bindings and Web APIs in Worker code, not Node-only APIs
+  - User-visible failures are never swallowed: no empty catch, and no fallback that presents unrelated results as matches
+  - Every new or changed test is shown to fail without the fix it covers
+  - Docs state only what the code, a test run or a cited Cloudflare page proves
+  - Never commit secrets, resource IDs, real conversation exports or personal data; fixtures are synthetic
+  - Edit .ai/ and run npm run adf:compile, not the "--target all" command in the file header, which breaks CI; never edit CLAUDE.md or AGENTS.md by hand

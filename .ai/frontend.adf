@@ -1,4 +1,8 @@
 ADF: 0.1
 
 📋 CONTEXT:
-  - Frontend module — add framework-specific constraints and rules
+  - frontend/ is plain HTML, CSS and JavaScript with no build step and no npm dependencies
+
+⚠️ CONSTRAINTS [load-bearing]:
+  - Escape all conversation text and titles before inserting them as HTML; imported content is untrusted
+  - Use the CSS custom properties in styles.css for color and type

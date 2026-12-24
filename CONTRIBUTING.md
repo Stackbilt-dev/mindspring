@@ -22,6 +22,7 @@ Thanks for your interest in contributing. This document covers the conventions a
    ```bash
    npm run type-check   # TypeScript compilation
    npm test             # Vitest test suite
+   npm run verify:adf   # Repo rules and compiled agent files
    ```
 
 ## Code Conventions
@@ -87,7 +88,7 @@ All observable events should write a `TelemetryEnvelope` to KV via `logEvent()` 
 ## Pull Request Process
 
 1. **Branch**: Create a feature branch from `main`.
-2. **Checks**: Ensure `npm run type-check` and `npm test` pass before opening a PR.
+2. **Checks**: Ensure `npm run type-check`, `npm test` and `npm run verify:adf` pass before opening a PR.
 3. **Module discipline**: Verify no file exceeds 400 lines (`wc -l src/**/*.ts`).
 4. **Description**: Include a summary of changes and any architectural decisions.
 5. **Review**: PRs require at least one approval before merging.
@@ -119,7 +120,24 @@ Open an issue on GitHub with:
 This is a public repository. Do not commit local/personal tooling artifacts.
 
 Blocked files and patterns:
-- `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `copilot-instructions.md`
-- `*.pre-adf-migrate.bak`
+- `CLAUDE.local.md`, `AGENTS.override.md`, `GEMINI.md`, `copilot-instructions.md`, `*.instructions.md`
+- `.cursorrules`, `.cursor/rules/*`, `.windsurfrules`, `.clinerules`
+- any `CLAUDE.md` or `AGENTS.md` outside the repository root
+- `*.pre-adf-migrate.bak` and Charter backups
 - `.charter/telemetry/*`
-- `.env`, `.dev.vars`
+- `.env`, `.dev.vars` and variants such as `.env.production`, except `.env.example` and `.dev.vars.example`
+
+## Agent Instructions
+
+The root `CLAUDE.md` and `AGENTS.md` are compiled from `.ai/` by [Charter](https://github.com/Stackbilt-dev/charter). Do not edit them by hand. Edit the `.adf` file, then recompile and check:
+
+```bash
+npm run adf:compile
+npm run verify:adf
+```
+
+Do not use the `--target all` command that the header of the compiled files prints. It also records `GEMINI.md` and `.cursorrules` in `.ai/manifest.adf`. This repository ignores those two files, so CI then fails because they are missing, while the check still passes on your computer.
+
+Keep personal notes in `CLAUDE.local.md`, which is gitignored. Before you pull this for the first time, move a personal `CLAUDE.md` or `AGENTS.md` there: they used to be gitignored, and Git overwrites ignored files without a warning.
+
+`npm run verify:adf` also runs in CI. It fails when the compiled files are stale, a file is over its line limit, or a `.ts`, `.tsx`, `.js` or `.jsx` file contains a one-line empty `catch` or a common Node built-in import such as `from 'node:fs'`. It does not scan `.mjs` files and reads one line at a time. Review still has to catch an empty `catch` that spans lines or holds only a comment, `.catch(() => {})`, and forms like `import('node:fs')`. To run Charter's checks before each commit, you can install its hook: `npx --no-install charter hook install --pre-commit`. This is optional.
