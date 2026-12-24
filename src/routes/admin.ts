@@ -84,7 +84,8 @@ admin.post('/delete-everything', async (c) => {
 admin.get('/deletions', async (c) => c.json(await deletionStatus(c.env)))
 
 /**
- * POST /api/admin/deletions/forget — let deleted conversations be imported again.
+ * POST /api/admin/deletions/forget — let conversations that were deleted by
+ * themselves be imported again.
  * This restores nothing by itself: the next import of a file that has them does.
  */
 admin.post('/deletions/forget', async (c) => {
@@ -94,12 +95,9 @@ admin.post('/deletions/forget', async (c) => {
     return c.json({ error: 'Send {"id": "<conversation ID>"}, or {"all": true} for every deleted conversation.' }, 400)
   }
   const forgotten = await forgetDeleted(id, c.env)
-  if (forgotten === null) {
-    return c.json({ error: 'An upload is still being deleted. Wait until GET /api/admin/deletions says that it has finished.' }, 409)
-  }
   if (id !== null && forgotten === 0) return c.json({ error: 'This conversation is not on the list of deleted ones.' }, 404)
   const how = 'Upload an export that has them again. If the file is still stored, POST /api/admin/reindex imports it again, once no earlier run of it is unfinished.'
-  const all = ' This includes conversations that you deleted on purpose: any import of a file that has them brings them back. Delete those again afterwards.'
+  const all = ' Any import of a file that has them brings them back, also those that you deleted because they are private. Delete those again afterwards.'
   return c.json({ forgotten, note: id === null ? how + all : how })
 })
 

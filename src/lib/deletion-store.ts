@@ -47,7 +47,7 @@ export class DeletionStore {
       this.startJob(uploadId),
       ...[
         'SELECT COUNT(*) AS n FROM conversations WHERE upload_id = ?',
-        'INSERT OR IGNORE INTO deleted_conversations SELECT key FROM conversations WHERE upload_id = ?',
+        'INSERT OR IGNORE INTO deleted_with_upload SELECT key FROM conversations WHERE upload_id = ?',
         'INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations WHERE upload_id = ?',
         'DELETE FROM conversations WHERE upload_id = ?',
         'DELETE FROM reindex_files WHERE upload_id = ?',
@@ -63,7 +63,7 @@ export class DeletionStore {
       this.db.prepare('SELECT COUNT(*) AS n FROM conversations'),
       this.startJob(EVERYTHING),
       this.db.prepare('INSERT OR IGNORE INTO conversations_to_sweep SELECT key FROM conversations'),
-      ...['conversations', 'deleted_conversations', 'reindex', 'reindex_files', 'imported_uploads'].map((table) =>
+      ...['conversations', 'deleted_conversations', 'deleted_with_upload', 'reindex', 'reindex_files', 'imported_uploads'].map((table) =>
         this.db.prepare(`DELETE FROM ${table}`)
       ),
     ])
@@ -71,19 +71,15 @@ export class DeletionStore {
   }
 
   /**
-   * Take conversations off the list of deleted ones, or all with null, so that they can be
-   * imported again. Does nothing and returns null while an upload is being deleted, because
-   * that adds to the list until it is done.
+   * Take conversations that were deleted by themselves off the list, or all with null, so
+   * that they can be imported again. Returns how many.
    */
-  async forget(key: string | null): Promise<number | null> {
-    const chosen = `(?1 IS NULL OR key = ?1)`
-    const adding = `EXISTS (SELECT 1 FROM deletion_jobs WHERE phase <> 'finished' AND target <> '${EVERYTHING}')`
-    const [before] = await this.db.batch<{ busy: number; n: number }>([
-      this.db.prepare(`SELECT ${adding} AS busy, (SELECT COUNT(*) FROM deleted_conversations WHERE ${chosen}) AS n`).bind(key),
-      this.db.prepare(`DELETE FROM deleted_conversations WHERE ${chosen} AND NOT ${adding}`).bind(key),
+  async forget(key: string | null): Promise<number> {
+    const [before] = await this.db.batch<{ n: number }>([
+      this.db.prepare('SELECT COUNT(*) AS n FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+      this.db.prepare('DELETE FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
     ])
-    const { busy, n } = before.results[0]
-    return busy ? null : n
+    return before.results[0].n
   }
 
   /** Whether this upload was deleted, and when everything was, or null. */
@@ -165,13 +161,16 @@ export class DeletionStore {
     return this.db.prepare(`DELETE FROM old_records_to_delete WHERE id ${KEYS}`).bind(JSON.stringify(ids)).run()
   }
 
-  /** Keep conversations of which only an old record existed from being imported again. */
-  rememberMissing(keys: string[], { requested_at }: DeletionJob): Promise<unknown> {
-    // Not if everything was deleted since, because that begins with an empty list.
-    return this.db
-      .prepare(`INSERT OR IGNORE INTO deleted_conversations SELECT value FROM json_each(?) WHERE value ${NOT_STORED} AND ? > ${RESET_AT}`)
-      .bind(JSON.stringify(keys), requested_at)
-      .run()
+  /** Which of these records from before v0.5 were deleted: with their upload, or with their conversation. */
+  async deletedRecords(records: Array<{ key: string; upload_id: string }>): Promise<Set<string>> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT value ->> 0 AS key FROM json_each(?) WHERE value ->> 1 IN (SELECT target FROM deletion_jobs)
+         OR value ->> 0 IN (SELECT key FROM deleted_conversations UNION ALL SELECT key FROM deleted_with_upload)`
+      )
+      .bind(JSON.stringify(records.map((record) => [record.key, record.upload_id])))
+      .all<{ key: string }>()
+    return new Set(results.map((row) => row.key))
   }
 
   /** Notebooks that use a file of this upload. */

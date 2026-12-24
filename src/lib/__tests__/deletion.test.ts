@@ -217,7 +217,7 @@ describe('deleting one conversation', () => {
 })
 
 describe('deleting an upload', () => {
-  it('deletes the file and the conversations last imported from it, and they stay deleted', async () => {
+  it('deletes the file and the conversations last imported from it', async () => {
     const app = deployment()
     await app.upload([secret('a', 'zebra'), secret('b', 'otter')])
     await app.upload([chat('a', turns(4), 5), secret('c', 'heron')])
@@ -228,13 +228,15 @@ describe('deleting an upload', () => {
     expect(Object.keys(app.files)).toEqual(['uploads/u1/conversations.json'])
     expect(app.kv.has('upload:u2')).toBe(false)
     expect((await app.call('/api/uploads/u2/status', undefined, INGEST_KEY)).status).toBe(404)
+    expect(ids(app)).toEqual(['b'])
     // u1 still has an earlier version of a.
     await reindex(app)
-    expect(ids(app)).toEqual(['b'])
+    expect(ids(app)).toEqual(['a', 'b'])
+    expect(app.find('zebra')).not.toEqual([])
     await expectClean(app)
   })
 
-  it('deletes its old records, and remembers those that no other upload has', async () => {
+  it('deletes its old records, and those of its conversations', async () => {
     const app = deployment()
     await app.upload([secret('kept', 'otter')])
     await app.upload([secret('newer', 'heron')])
@@ -249,7 +251,7 @@ describe('deleting an upload', () => {
     expect([...app.kv.keys()].filter((key) => key.startsWith('conv:')).sort()).toEqual(['conv:chunk', 'conv:other'])
     expect(app.vectors.map((v) => v.id)).toEqual(['other', 'chunk'])
     const { status } = await app.upload([secret('made-up', 'zebra')])
-    expect(status.skipped.conversations).toEqual({ deleted: 1 })
+    expect(status).toMatchObject({ indexedConversations: 1, skipped: { conversations: {} } })
     await expectClean(app)
   })
 
@@ -287,7 +289,7 @@ describe('deleting an upload', () => {
       expect(reply).toMatchObject({ status: 202, body: { conversations: hidden } })
       expect(ids(app)).toHaveLength(300 - hidden)
       expect(app.all('SELECT DISTINCT upload_id FROM conversations')).toEqual([{ upload_id: 'u1' }])
-      expect(app.all('SELECT * FROM deleted_conversations')).toHaveLength(hidden)
+      expect(app.all('SELECT * FROM deleted_conversations')).toEqual([])
       expect(app.sent).toEqual([])
       await expectClean(app)
     }
@@ -501,7 +503,7 @@ describe('deleting everything', () => {
       return value
     }) as typeof get
     await app.deliver()
-    expect(app.all('SELECT * FROM deleted_conversations')).toEqual([])
+    for (const table of ['deleted_conversations', 'deleted_with_upload']) expect(app.all(`SELECT * FROM ${table}`), table).toEqual([])
     await expectClean(app)
   })
 
@@ -651,9 +653,9 @@ describe('when something fails, or happens at the same time', () => {
           break
         }
         expect(ids(app), `${name}, call ${at}`).toEqual(rest)
-        // Exactly those that the reply counted stay deleted.
-        const remembered = { 'one conversation': 1, 'an upload': hidden, everything: 0 }[name]
-        expect(app.all('SELECT * FROM deleted_conversations'), `${name}, call ${at}`).toHaveLength(remembered!)
+        // Only one that was deleted by itself stays deleted. Of an upload, exactly those that the reply counted are gone.
+        expect(app.all('SELECT * FROM deleted_conversations'), `${name}, call ${at}`).toHaveLength(name === 'one conversation' ? 1 : 0)
+        expect(app.all('SELECT * FROM deleted_with_upload'), `${name}, call ${at}`).toHaveLength(name === 'an upload' ? hidden : 0)
         expect(JSON.stringify(app.state()), `${name}, call ${at}`).not.toContain('zebra')
         await expectClean(app)
       }

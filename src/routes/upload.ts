@@ -182,7 +182,7 @@ upload.get('/:id/status', async (c) => {
 
 /**
  * DELETE /api/uploads/:id — Delete an uploaded file and the conversations last
- * imported from it. They stay deleted, even if another export contains them.
+ * imported from it. Any other file that has them brings them back when it is imported.
  */
 upload.delete('/:id', requireAuth('admin'), async (c) => {
   const { phase, problem } = await reindexStatus(c.env)
@@ -194,8 +194,11 @@ upload.delete('/:id', requireAuth('admin'), async (c) => {
   const deleted = await deleteUpload(uploadId, c.env)
   if (!deleted) return c.json({ error: 'Upload not found' }, 404)
   const { conversations, notebooks } = deleted
-  const note = notebooks.length > 0 ? 'These notebooks keep their own searchable copy of the text.' : undefined
-  return c.json({ status: 'deleting', uploadId, conversations, notebooks, note }, 202)
+  const notes = [
+    ...(conversations > 0 ? ['Older uploads can still have these conversations. POST /api/admin/reindex imports them from there again.'] : []),
+    ...(notebooks.length > 0 ? ['These notebooks keep their own searchable copy of the text.'] : []),
+  ]
+  return c.json({ status: 'deleting', uploadId, conversations, notebooks, note: notes.join(' ') || undefined }, 202)
 })
 
 export { upload }
