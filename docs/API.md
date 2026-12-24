@@ -66,7 +66,7 @@ Deleting needs an `admin` key and has no undo. The conversations are hidden as s
   Any file that has the deleted conversations brings them back when it is imported: the same one uploaded again, a newer export, or older uploads with `POST /api/admin/reindex`.
 - **Everything:** notebooks and the files they use stay.
 
-A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID. "Delete everything" clears that list. If you upload an export again after that, delete private conversations again too.
+A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID, and also of the IDs of conversations that you deleted with an upload. "Delete everything" clears that list. If you upload an export again after that, delete private conversations again too.
 
 To delete one:
 
