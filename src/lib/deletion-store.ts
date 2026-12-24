@@ -72,11 +72,13 @@ export class DeletionStore {
 
   /**
    * Take conversations that were deleted by themselves off the list, or all with null, so
-   * that they can be imported again. Returns how many.
+   * that they can be imported again. Only from a file: their record from before v0.5 is
+   * still kept out. Returns how many.
    */
   async forget(key: string | null): Promise<number> {
     const [before] = await this.db.batch<{ n: number }>([
       this.db.prepare('SELECT COUNT(*) AS n FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+      this.db.prepare('INSERT OR IGNORE INTO deleted_with_upload SELECT key FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
       this.db.prepare('DELETE FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
     ])
     return before.results[0].n

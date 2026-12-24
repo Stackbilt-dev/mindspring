@@ -9,7 +9,7 @@
 - **A conversation that was deleted by itself stays deleted.** An import that finds one again skips it and counts it as `deleted`. For this, MindSpring keeps 32 hex characters of a SHA-256 hash of its ID, and nothing else about it.
 - **Everything** (`POST /api/admin/delete-everything`): all conversations and uploads go, and the list of deleted conversations too, so they can be imported again. Notebooks stay, with the files they use and their searchable copies.
 - All three need an `admin` key. There is no undo: only an import can bring something back.
-- **To import a conversation that was deleted by itself again** (`POST /api/admin/deletions/forget`), it is taken off that list first, alone or with all others. Taking all of them off also lets in private ones, and the reply says so.
+- **To import a conversation that was deleted by itself again** (`POST /api/admin/deletions/forget`), it is taken off that list first, alone or with all others. Taking all of them off also lets in private ones, and the reply says so. Their hashes move to `deleted_with_upload`, so that only a file can bring them back, and not a record from before v0.5.
 
 "Last imported from" means the upload that was uploaded last, of those that contain the stored version and were imported. A later export with the same content is counted as `unchanged` and takes the conversation over. So:
 

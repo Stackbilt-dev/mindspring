@@ -6,8 +6,8 @@ CREATE TABLE deleted_conversations (
     key TEXT PRIMARY KEY
 ) WITHOUT ROWID;
 
--- Conversations that were deleted with an upload. A file that contains them brings them
--- back, but their record from before v0.5 does not: it is deleted too.
+-- Conversations that were deleted with an upload, or by themselves and then allowed again.
+-- A file that contains them brings them back, but their record from before v0.5 does not: it is deleted too.
 CREATE TABLE deleted_with_upload (
     key TEXT PRIMARY KEY
 ) WITHOUT ROWID;
