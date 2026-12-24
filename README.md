@@ -228,7 +228,7 @@ All endpoints require an API key via `Authorization: Bearer <key>` or `X-API-Key
 Deleting needs an `admin` key and has no undo. The conversations are hidden as soon as the reply arrives, and the rest is deleted in the background. `GET /api/admin/deletions` says `"finished": true` when nothing is left. If a request fails, send it again.
 
 - **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text.
-- **One upload:** the file goes, and every conversation last imported from it. Conversations that a newer upload has stay. If only an older one has them, `POST /api/admin/reindex` imports them from there. Any file that has them brings them back when it is imported, also the same one if you upload it again.
+- **One upload:** the file goes, and every conversation last imported from it. Conversations that a newer upload has too stay, unless it has only an older version of them. If only another upload has them, `POST /api/admin/reindex` imports them from there. Any file that has them brings them back when it is imported, also the same one if you upload it again.
 - **Everything:** notebooks and the files they use stay.
 
 A conversation that you deleted by itself stays deleted when you upload an export that contains it. So delete a private conversation that way, and before you delete the upload. To make that possible, MindSpring keeps part of a hash of its ID. Only "delete everything" clears that list.
