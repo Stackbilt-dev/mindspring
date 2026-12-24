@@ -1,8 +1,14 @@
 -- Deleting conversations, uploads, or everything.
 
--- Conversations that stay deleted when an export contains them again. The key is
--- part of a SHA-256 hash of the ID. Nothing else about them is kept.
+-- Conversations that were deleted one by one. They stay deleted when an export contains
+-- them again. The key is part of a SHA-256 hash of the ID. Nothing else about them is kept.
 CREATE TABLE deleted_conversations (
+    key TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
+-- Conversations that were deleted with an upload. A file that contains them brings them
+-- back, but their record from before v0.5 does not: it is deleted too.
+CREATE TABLE deleted_with_upload (
     key TEXT PRIMARY KEY
 ) WITHOUT ROWID;
 
