@@ -81,7 +81,11 @@ export async function importConversations(
   const written = [...changed, ...unfinished]
   if (written.length > 0) await syncVectors(written, store, env)
   // Last, because a retry counts what this upload owns as stored by it.
-  await store.touch(same, upload)
+  const gone = await store.touch(same, upload)
+  if (gone.length > 0) {
+    await store.replace(gone, upload)
+    await syncVectors(gone, store, env)
+  }
   written.forEach(() => report.indexed())
 }
 
