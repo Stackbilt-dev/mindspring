@@ -129,7 +129,7 @@ export class ReindexStore {
       .prepare(
         `INSERT OR IGNORE INTO reindex_files (r2_key, upload_id, uploaded_at)
          SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)
-         WHERE value ->> 2 > ${RESET_AT}`
+         WHERE value ->> 2 > ${RESET_AT} AND value ->> 1 NOT IN (SELECT target FROM deletion_jobs)`
       )
       .bind(JSON.stringify(files.map((f) => [f.r2_key, f.upload_id, f.uploaded_at])))
       .run()
