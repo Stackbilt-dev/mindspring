@@ -107,4 +107,50 @@ describe('a retry of a deletion', () => {
     await app.deliver(20)
     expect([app.sent.length, tries]).toEqual([1, 20])
   })
+
+  it('is there until the work is done, whatever the clock says and whichever runs fail', async () => {
+    let seed = 7
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+    let now = 1_800_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let failures = 0
+    for (let history = 0; history < 40; history++) {
+      const app = deployment()
+      const ids = ['a', 'b', 'c', 'd']
+      await app.upload(ids.map((id) => chat(id, turns(2))))
+      const { deleteByIds } = app.index
+      app.index.deleteByIds = async (keys) => {
+        if (random(2)) return deleteByIds(keys)
+        failures++
+        return random(2) ? app.kill() : down('Vectorize')()
+      }
+      for (const id of ids) {
+        await app.call(`/api/conversations/${id}`, {}, ADMIN_KEY, 'DELETE')
+        for (let run = 0; app.sent.length > 0; run++) {
+          expect(run, `history ${history}`).toBeLessThan(200)
+          await app.deliver(1)
+          now += [0, 0, 300_000, -300_000, 86_400_000, -86_400_000][random(6)]
+        }
+        // No message is left, so nothing may be left to do.
+        expect((await app.call('/api/admin/deletions', undefined, ADMIN_KEY)).body, `history ${history}, ${id}`).toMatchObject({ finished: true, problem: null })
+      }
+    }
+    expect(failures).toBeGreaterThan(50)
+  })
+
+  it('counts also when it follows a run that went well and sent a message without a number', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    // Which of two in the same millisecond counts is random, so try more than once.
+    for (let round = 0; round < 8; round++) {
+      const app = deployment()
+      await app.upload(Array.from({ length: 140 }, (_, n) => chat(`c${n}`, turns(1))))
+      const { deleteByIds } = app.index
+      let run = 0
+      app.index.deleteByIds = (keys) => (run === 1 || run === 3 ? down('Vectorize')() : deleteByIds(keys))
+      await app.call('/api/uploads/u1', {}, ADMIN_KEY, 'DELETE')
+      await app.deliver(Infinity, () => void run++)
+      expect(run).toBeGreaterThan(3)
+      expect((await app.call('/api/admin/deletions', undefined, ADMIN_KEY)).body, `round ${round}`).toMatchObject({ finished: true, conversations_left: 0 })
+    }
+  })
 })
