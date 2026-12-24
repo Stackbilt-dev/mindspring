@@ -722,7 +722,10 @@ describe('when something fails, or happens at the same time', () => {
     const { batch, prepare: prepareSql } = app.env.DB!
     app.env.DB!.prepare = (() => { throw new Error('D1 is down') }) as typeof prepareSql
     app.env.DB!.batch = async () => { throw new Error('D1 is down') }
-    await app.deliver(10)
+    for (let round = 0; round < 6; round++) {
+      await app.deliver(app.sent.length)
+      expect(app.sent, `round ${round}`).toHaveLength(1) // Not one more each time
+    }
     expect(app.deadLetters).toEqual([])
     Object.assign(app.env.DB!, { prepare: prepareSql, batch })
     await app.deliver()
