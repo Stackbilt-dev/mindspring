@@ -77,7 +77,7 @@ Cloudflare's published limits already answer this:
 - **5 million stored [vector dimensions](https://developers.cloudflare.com/vectorize/platform/pricing/).** At 512 each, that is about 9,700 passages, or fewer than 9,700 questions with their answers. The paid plan includes 10 million, and 100 million more cost $0.05.
 - **50 [D1 queries](https://developers.cloudflare.com/d1/platform/limits/) per run.** An import run makes about 51, so it would need smaller runs. A database holds 500 MB.
 - **100,000 D1 rows written a day.** Indexes count too, so 100,000 messages take more than two days.
-- **1,000 KV writes a day.** Every API request writes to the request log, and most also a count for the rate limit: about 500 requests a day. **Replace or drop both before v0.6.** That changes the log that `GET /api/telemetry` reads.
+- **1,000 KV writes a day.** Every API request with a working key writes to the request log, and most also a count for the rate limit: about 500 requests a day. **Replace or drop both before v0.6.** That changes the log that `GET /api/telemetry` reads.
 - **CPU time.** 10 ms per request. For imports the documentation contradicts itself: [Queues](https://developers.cloudflare.com/queues/platform/limits/) says 30 seconds on both plans, and also that the limits of Workers apply.
 
 So the README should not suggest "free" for a whole history. A test is worth it only if you want to offer it for small ones, with 1,000 made-up conversations of 5 questions each.

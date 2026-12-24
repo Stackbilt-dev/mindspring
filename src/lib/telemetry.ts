@@ -54,7 +54,10 @@ export async function logEvent(
 }
 
 /**
- * Hono middleware: capture request telemetry for every API call.
+ * Hono middleware: capture request telemetry for every API call with a working key.
+ *
+ * Without one, nothing is stored: anybody can send such requests, and KV writes are
+ * limited or cost money.
  *
  * Logs method, path, status, duration, and auth identity.
  * Errors are captured separately with stack traces.
@@ -71,6 +74,7 @@ export function telemetryMiddleware() {
     try {
       await next()
     } catch (err) {
+      if (!c.get('authRecord')) throw err
       const envelope: TelemetryEnvelope = {
         requestId,
         timestamp: new Date().toISOString(),
@@ -92,7 +96,7 @@ export function telemetryMiddleware() {
       throw err
     }
 
-    // Log successful request
+    if (!c.get('authRecord')) return
     const envelope: TelemetryEnvelope = {
       requestId,
       timestamp: new Date().toISOString(),

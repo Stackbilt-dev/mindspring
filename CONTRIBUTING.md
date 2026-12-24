@@ -80,7 +80,7 @@ frontend/
 
 ### Telemetry
 
-All observable events should write a `TelemetryEnvelope` to KV via `logEvent()` or `logIngestionEvent()`. Include:
+Do not log requests without a working key: anybody can send those, and each KV write counts. All other observable events should write a `TelemetryEnvelope` to KV via `logEvent()` or `logIngestionEvent()`. Include:
 
 - `requestId` for correlation
 - `category` for filtering (`request`, `ingestion`, `error`, `auth`)
