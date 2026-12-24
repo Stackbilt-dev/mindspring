@@ -1,34 +1,58 @@
-import { describe, it, expect } from 'vitest'
-import {
-  validateConversation,
-  extractConversationText,
-  detectFormat,
-} from '../extract'
+import { describe, expect, it } from 'vitest'
+import { conversationText, extractConversation } from '../extract'
 
-describe('extract conversation helpers', () => {
+describe('extractConversation', () => {
+  it('returns messages with id, role, text, time and position', () => {
+    const conversation = extractConversation({
+      uuid: 'c1',
+      name: 'Garden',
+      created_at: '2026-01-01T00:00:00Z',
+      chat_messages: [
+        { uuid: 'm1', sender: 'human', text: 'When?', created_at: '2026-01-01T00:00:01Z' },
+        { uuid: 'm2', sender: 'assistant', text: '' },
+        { sender: 'assistant', text: 'In May.', created_at: 'not a date' },
+      ],
+    })
+    const start = Date.parse('2026-01-01T00:00:00Z') / 1000
+    expect(conversation).toEqual({
+      id: 'c1',
+      title: 'Garden',
+      source: 'claude',
+      create_time: start,
+      update_time: start,
+      messages: [
+        { id: 'm1', role: 'user', text: 'When?', create_time: start + 1, position: 0 },
+        { id: 'message-1', role: 'assistant', text: 'In May.', create_time: null, position: 1 },
+      ],
+      skipped: { empty: 1 },
+    })
+  })
+
   it('supports AEGIS NDJSON thread format with messages[]', () => {
-    const conv = {
+    const conversation = extractConversation({
       id: 'thread-1',
       title: 'Thread One',
       create_time: 1710000000,
       messages: [
-        {
-          author: { role: 'user' },
-          content: { parts: ['How should we structure the ingest path?'] },
-        },
-        {
-          author: { role: 'assistant' },
-          content: { parts: ['Use NDJSON and queue checkpointing.'] },
-        },
+        { author: { role: 'user' }, content: { parts: ['How should we structure', 'the ingest path?'] } },
+        { author: { role: 'assistant' }, content: { parts: ['Use NDJSON and queue checkpointing.'] } },
       ],
-    }
+    })
+    expect(conversation?.source).toBe('gpt')
+    expect(conversationText(conversation!)).toBe(
+      'Title: Thread One\n\nuser: How should we structure\nthe ingest path?\nassistant: Use NDJSON and queue checkpointing.'
+    )
+  })
 
-    expect(validateConversation(conv)).toBe(true)
-    expect(detectFormat(conv)).toBe('gpt')
+  it.each([[null], [7], ['text'], [[]], [{}], [{ mapping: 'x' }], [{ chat_messages: {} }], [{ messages: null }]])(
+    'does not recognize %j',
+    (item) => expect(extractConversation(item)).toBeNull()
+  )
 
-    const text = extractConversationText(conv)
-    expect(text).toContain('Title: Thread One')
-    expect(text).toContain('user: How should we structure the ingest path?')
-    expect(text).toContain('assistant: Use NDJSON and queue checkpointing.')
+  it('survives malformed nodes and messages', () => {
+    const mapping = { a: null, b: { parent: 'a', message: 5 }, c: { parent: 'b', message: { content: 'text' } } }
+    expect(extractConversation({ id: 'x', mapping, current_node: 'c' })?.messages).toEqual([])
+    const odd = [null, 3, { sender: 5, text: 9, content: [null, 'x'], attachments: 'y', files: [null] }]
+    expect(extractConversation({ uuid: 'x', chat_messages: odd })?.messages).toEqual([])
   })
 })

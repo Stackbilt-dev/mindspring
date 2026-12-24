@@ -1,3 +1,5 @@
+import type { MessageSkipReason } from './message-content'
+
 // API key types — defined here to avoid circular imports between auth.ts and types.ts
 export interface ApiKeyRecord {
   name: string
@@ -56,9 +58,26 @@ export interface UploadProgress {
   totalConversations: number | null
   processedConversations: number
   lastCheckpointIndex: number
+  completedBatches?: number
+  indexedConversations?: number
+  skipped?: ImportSkipped
   errorMessage?: string
   createdAt: string
   updatedAt: string
+}
+
+export type ConversationSkipReason =
+  | 'already_imported'
+  | 'no_messages'
+  | 'unrecognized_format'
+  | 'unreadable_json'
+
+// What an import left out, as counts by reason
+export interface ImportSkipped {
+  conversations: Partial<Record<ConversationSkipReason, number>>
+  messages: Partial<Record<MessageSkipReason, number>>
+  /** The first 50 skipped conversations. */
+  examples: Array<{ id: string | null; reason: ConversationSkipReason }>
 }
 
 // Vectorize metadata stored alongside each vector.
@@ -109,33 +128,4 @@ export interface SearchResult {
   text: string
   create_time: number
   score: number
-}
-
-// Raw conversation formats
-export interface GPTConversation {
-  id?: string
-  title?: string
-  create_time?: number
-  update_time?: number
-  mapping?: Record<string, GPTMessageNode>
-}
-
-export interface GPTMessageNode {
-  message?: {
-    author?: { role?: string }
-    content?: {
-      parts?: Array<string | object>
-    }
-  }
-}
-
-export interface ClaudeConversation {
-  uuid?: string
-  name?: string
-  created_at?: string
-  updated_at?: string
-  chat_messages?: Array<{
-    sender?: string
-    text?: string
-  }>
 }

@@ -38,7 +38,11 @@ export interface FakeEnvOptions {
   textModel?: (model: string, input: Record<string, unknown>) => unknown
   /** What D1 returns, for every query or per query. */
   rows?: Row[] | ((sql: string, params: unknown[]) => Row[])
+  /** Objects in the upload bucket. */
+  files?: Record<string, string>
   kv?: Record<string, string>
+  /** Vectorize upsert calls that fail, counted from 1. */
+  failUpserts?: number[]
   vars?: Partial<Env>
 }
 
@@ -48,6 +52,9 @@ export interface FakeEnv {
   textCalls: Array<{ model: string; input: Record<string, unknown> }>
   /** SQL of every D1 `.run()`. */
   writes: string[]
+  /** The values bound to each of `writes`. */
+  writeParams: unknown[][]
+  vectors: FakeVector[]
 }
 
 export const READ_KEY = 'ms_test_read'
@@ -73,8 +80,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     [`apikey:${ADMIN_KEY}`, keyRecord('admin')],
     ...Object.entries(options.kv ?? {}),
   ])
+  let upserts = 0
   const textCalls: FakeEnv['textCalls'] = []
   const writes: string[] = []
+  const writeParams: unknown[][] = []
 
   const env = {
     KV: {
@@ -85,6 +94,12 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         keys: [...kv.keys()].filter((name) => name.startsWith(prefix ?? '')).map((name) => ({ name })),
         list_complete: true,
       }),
+    },
+    UPLOADS_BUCKET: {
+      get: async (key: string) => {
+        const file = options.files?.[key]
+        return file === undefined ? null : { body: new Response(file).body }
+      },
     },
     AI: {
       run: async (model: string, input: Record<string, unknown>) => {
@@ -123,6 +138,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       },
       // A rewritten vector enters the metadata indexes that exist by then.
       upsert: async (items: Array<{ id: string; metadata: Record<string, unknown> }>) => {
+        if (options.failUpserts?.includes(++upserts)) throw new Error('VECTOR_UPSERT_ERROR')
         for (const { id, metadata } of items) {
           const known = vectors.find((v) => v.id === id)
           if (known) Object.assign(known, { metadata, notInMetadataIndex: false })
@@ -144,6 +160,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
           first: async () => rows()[0] ?? null,
           run: async () => {
             writes.push(sql)
+            writeParams.push(params)
             return { success: true }
           },
         }
@@ -153,7 +170,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
     ...options.vars,
   } as unknown as Env
 
-  return { env, kv, textCalls, writes }
+  return { env, kv, textCalls, writes, writeParams, vectors }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */
