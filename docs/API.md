@@ -17,7 +17,7 @@ Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` o
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `POST` | `/api/uploads/simple` | `ingest` | Direct upload for files under 5MB. Send file as body with `X-File-Name` header. |
+| `POST` | `/api/uploads/simple` | `ingest` | Direct upload for files under 5MB. Send file as body with the headers `X-File-Name` and `Content-Type: application/json`. |
 | `POST` | `/api/uploads` | `ingest` | Initiate multipart upload for large files. Body: `{"fileName": "...", "fileSize": N}`. |
 | `POST` | `/api/uploads/:id/part` | `ingest` | Upload a part. Query: `partNumber`, `multipartUploadId`. |
 | `POST` | `/api/uploads/:id/complete` | `ingest` | Finalize upload and start ingestion. Body: `{"multipartUploadId": "...", "parts": [...]}`. |
@@ -56,15 +56,17 @@ The API takes the JSON files, not a .zip: `conversations.json`, or numbered file
 
 Deleting needs an `admin` key and has no undo. The conversations are hidden as soon as the reply arrives, and the rest is deleted in the background. `GET /api/admin/deletions` says `"finished": true` when nothing is left. If a request fails, send it again.
 
-- **One conversation:** the uploaded file stays, and the reply names the one it was last imported from. That file still contains the text, and so does every other upload that has the conversation, older or newer. The reply cannot name those. No endpoint lists the uploads: their files are in the R2 bucket `mindspring-uploads`, as `uploads/<id>/<file name>`.
+- **One conversation:** it has to be imported first, and until then the reply is 404. The uploaded file stays, and the reply names the one it was last imported from. That file still contains the text, and so does every other upload that has the conversation, older or newer. The reply cannot name those. No endpoint lists the uploads: their files are in the R2 bucket `mindspring-uploads`, as `uploads/<id>/<file name>`.
 - **One upload:** the file goes, and every conversation last imported from it. A conversation belongs to the upload that was uploaded last, of those that contain the stored version and were imported. The date of the export itself does not count. If an export has numbered files, each file is its own upload with its own ID. So:
   - Deleting an old export deletes the conversations that no newer upload has, and those that a newer one has only in an older version. The others stay. If the newer one is still being imported, they are there when it is done. If its import failed, upload it again.
   - Deleting your newest export, or your only one, can delete your whole history, even if older uploads contain most of it too.
 
+  While the stored uploads are being imported again, the reply is 409. Wait until `GET /api/reindex` says that it has finished.
+
   Any file that has the deleted conversations brings them back when it is imported: the same one uploaded again, a newer export, or older uploads with `POST /api/admin/reindex`.
 - **Everything:** notebooks and the files they use stay.
 
-A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID. "Delete everything" clears that list.
+A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID. "Delete everything" clears that list. If you upload an export again after that, delete private conversations again too.
 
 To delete one:
 
