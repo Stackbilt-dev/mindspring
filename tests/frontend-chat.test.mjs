@@ -11,7 +11,7 @@ function openChat(replies) {
     innerHTML: '', value: '', style: {}, dataset: {}, listeners: {},
     classList: { toggle() {}, add() {}, remove() {} },
     addEventListener(type, fn) { this.listeners[type] = fn },
-    appendChild() {}, focus() {}, remove() {},
+    appendChild() {}, focus() {}, remove() {}, querySelectorAll: () => [],
   })
   const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id)
   const requests = []
@@ -27,11 +27,12 @@ function openChat(replies) {
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready = fn },
     },
     fetch: async (_url, init) => {
-      requests.push(JSON.parse(init.body))
-      const { status, body } = replies.shift()
+      requests.push(init.body && JSON.parse(init.body))
+      const { status, body } = await replies.shift()
       return { ok: status < 400, status, json: async () => body }
     },
     setTimeout: () => 0,
+    clearTimeout() {},
     console,
   })
   ready()
@@ -40,6 +41,19 @@ function openChat(replies) {
   return {
     requests,
     html: () => byId('app-main').innerHTML,
+    results: () => byId('search-results').innerHTML,
+    /** Opens a conversation and returns its "similar" list. */
+    async similar() {
+      window._msNavigate('detail', { id: 'c1', title: 'T', text: 'x' })
+      await new Promise((resolve) => setImmediate(resolve))
+      return byId('similar-list').innerHTML
+    },
+    async search(query) {
+      window._msNavigate('search')
+      byId('search-input').value = query
+      byId('search-input').listeners.keydown({ key: 'Enter' })
+      await new Promise((resolve) => setImmediate(resolve))
+    },
     async ask(question) {
       byId('chat-input').value = question
       byId('chat-send').listeners.click()
@@ -50,6 +64,44 @@ function openChat(replies) {
 
 const sources = [{ id: 'c1', title: 'Garden plans', score: 0.8 }]
 const ok = (answer) => ({ status: 200, body: { answer, sources } })
+
+describe('search page', () => {
+  const found = (incomplete, results) => ({ status: 200, body: { results, incomplete } })
+  const garden = { id: 'c1', title: 'Garden plans', text: 'Tomatoes', score: 0.8 }
+
+  it('replaces earlier results with the error when a search fails', async () => {
+    const page = openChat([found(false, [garden]), { status: 502, body: { error: 'Search <failed>.' } }])
+    await page.search('garden')
+    expect(page.results()).toContain('Garden plans')
+    await page.search('boats')
+    expect(page.results()).not.toContain('Garden plans')
+    expect(page.results()).toContain('Search &lt;failed&gt;.')
+    expect(page.results()).not.toContain('No conversations matched')
+  })
+
+  it('ignores a slow reply to an earlier search', async () => {
+    let fail
+    const slow = new Promise((resolve) => { fail = () => resolve({ status: 502, body: { error: 'Old failure' } }) })
+    const page = openChat([slow, found(false, [garden])])
+    await page.search('boats')
+    await page.search('garden')
+    fail()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(page.results()).toContain('Garden plans')
+    expect(page.results()).not.toContain('Old failure')
+  })
+
+  it('says when results may be missing', async () => {
+    const page = openChat([found(true, [garden]), found(true, []), found(false, [])])
+    await page.search('garden')
+    expect(page.results()).toContain('may be missing')
+    await page.search('boats')
+    expect(page.results()).toContain('may be missing')
+    expect(page.results()).not.toContain('No conversations matched')
+    await page.search('trains')
+    expect(page.results()).toContain('No conversations matched')
+  })
+})
 
 describe('chat page', () => {
   it('renders an answer that has no reasoning block', async () => {
@@ -85,7 +137,25 @@ describe('chat page', () => {
     ])
   })
 
+  it('says when conversations may be missing from the sources', async () => {
+    const page = openChat([{ status: 200, body: { answer: 'A.', sources, incomplete: true } }, ok('B.')])
+    await page.ask('One?')
+    await page.ask('Two?')
+    expect(page.html().match(/may be missing/g)).toHaveLength(1)
+  })
+
   it('does not name a fixed model', () => {
     expect(openChat([]).html()).not.toMatch(/deepseek/i)
+  })
+})
+
+describe('similar conversations', () => {
+  it('says when the search failed or may be incomplete', async () => {
+    const failed = await openChat([{ status: 502, body: { error: 'Search <failed>.' } }]).similar()
+    expect(failed).toContain('Search &lt;failed&gt;.')
+    const incomplete = await openChat([{ status: 200, body: { results: [], incomplete: true } }]).similar()
+    expect(incomplete).toContain('may be missing')
+    const some = await openChat([{ status: 200, body: { results: [{ id: 'c2', title: 'B', text: '', score: 0.5 }], incomplete: true } }]).similar()
+    expect(some).toContain('may be missing')
   })
 })

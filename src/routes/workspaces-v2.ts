@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import { generateQueryEmbedding } from '../lib/embeddings'
+import { isThreshold } from '../lib/validate'
 import { VectorStore } from '../lib/vectorize'
+import { emptySearchNote } from '../lib/v2-store'
 
 const workspacesV2 = new Hono<{ Bindings: Env }>()
 
@@ -20,6 +22,9 @@ workspacesV2.post('/search', async (c) => {
 
   if (!body.query?.trim()) {
     return c.json({ error: 'query is required' }, 400)
+  }
+  if (!isThreshold(body.threshold ?? 0)) {
+    return c.json({ error: 'threshold must be a number between 0 and 1' }, 400)
   }
   if (!c.env.DB) {
     return c.json({ error: 'D1 DB binding is required for workspace search' }, 501)
@@ -43,18 +48,16 @@ workspacesV2.post('/search', async (c) => {
 
   const queryVector = await generateQueryEmbedding(body.query, c.env)
   const store = new VectorStore(c.env)
-  const limit = Math.min(Math.max(body.limit ?? 10, 1), 50)
-  const threshold = body.threshold ?? 0
-
-  const hits = await store.searchByNotebookIds(
+  const { results: hits, matched } = await store.searchNotebooks(
     queryVector,
     notebookIds,
-    limit,
-    threshold,
-    { hydrateFullText: true }
+    body.limit ?? 10,
+    body.threshold ?? 0
   )
+  const note = matched === 0 ? await emptySearchNote(c.env, workspaceId) : null
 
   return c.json({
+    ...(note ? { note } : {}),
     query: body.query,
     count: hits.length,
     results: hits.map((hit) => ({

@@ -3,7 +3,9 @@ import type { Env } from '../lib/types'
 import {
   createNotebook,
   createSource,
+  emptySearchNote,
   getNotebook,
+  notebookExists,
   type SourceType,
 } from '../lib/v2-store'
 import {
@@ -169,6 +171,7 @@ notebooksV2.post('/:notebookId/sources', async (c) => {
 })
 
 notebooksV2.post('/:notebookId/chat', async (c) => {
+  const workspaceId = requireParam(c.req.param('workspaceId'), 'workspaceId')
   const notebookId = requireParam(c.req.param('notebookId'), 'notebookId')
   const body = await c.req.json<{
     message: string
@@ -179,77 +182,30 @@ notebooksV2.post('/:notebookId/chat', async (c) => {
     return c.json({ error: 'message is required' }, 400)
   }
 
-  let contexts: Array<{ id: string; title: string; text: string; score: number }> = []
-  let citations: Array<{
-    sourceId: string
-    sourceTitle: string
-    chunkId: string
-    score: number
-    textSnippet: string
-  }> = []
-
-  try {
-    const queryVector = await generateQueryEmbedding(body.message, c.env)
-    const store = new VectorStore(c.env)
-    const results = await store.search(queryVector, 20, 0, {
-      hydrateFullText: true,
-      notebookId,
-    })
-    contexts = results.map((r) => ({
-      id: r.id,
-      title: r.title,
-      text: r.text,
-      score: r.score,
-    }))
-    citations = results.map((r) => ({
-      sourceId: r.id,
-      sourceTitle: r.title,
-      chunkId: r.id,
-      score: r.score,
-      textSnippet: r.text.slice(0, 240),
-    }))
-  } catch {
-    // Continue to D1 fallback below.
+  if (!(await notebookExists(c.env, workspaceId, notebookId))) {
+    return c.json({ error: 'notebook not found' }, 404)
   }
 
-  if (contexts.length === 0 && c.env.DB) {
-    const fallbackChunks = await c.env.DB
-      .prepare(
-        `SELECT c.id, c.source_id, c.content, s.title
-         FROM chunks c
-         JOIN sources s ON s.id = c.source_id
-         WHERE c.notebook_id = ?
-         ORDER BY c.created_at DESC
-         LIMIT 8`
-      )
-      .bind(notebookId)
-      .all<{
-        id: string
-        source_id: string
-        content: string
-        title: string
-      }>()
-
-    if (fallbackChunks.results.length > 0) {
-      contexts = fallbackChunks.results.map((row) => ({
-        id: row.id,
-        title: row.title,
-        text: row.content,
-        score: 1,
-      }))
-      citations = fallbackChunks.results.map((row) => ({
-        sourceId: row.source_id,
-        sourceTitle: row.title,
-        chunkId: row.id,
-        score: 1,
-        textSnippet: row.content.slice(0, 240),
-      }))
-    }
-  }
+  const queryVector = await generateQueryEmbedding(body.message, c.env)
+  const { results: contexts, matched } = await new VectorStore(c.env).searchNotebooks(
+    queryVector,
+    [notebookId],
+    20,
+    0
+  )
 
   if (contexts.length === 0) {
-    return c.json({ response: 'No matching notebook sources found.', citations: [] })
+    const note = matched === 0 ? await emptySearchNote(c.env, workspaceId, notebookId) : null
+    return c.json({ response: note ?? 'No matching notebook sources found.', citations: [] })
   }
+
+  const citations = contexts.map((r) => ({
+    sourceId: r.source_id ?? r.id,
+    sourceTitle: r.title,
+    chunkId: r.id,
+    score: r.score,
+    textSnippet: r.text.slice(0, 240),
+  }))
 
   try {
     const response = await generateChatResponse(

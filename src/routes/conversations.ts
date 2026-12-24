@@ -60,10 +60,10 @@ conversations.get('/:id/similar', async (c) => {
   }
 
   const queryVector = await generateQueryEmbedding(conv.text, c.env)
-  const results = await store.search(queryVector, limit + 1, 0.2)
+  const { results, incomplete } = await store.searchConversations(queryVector, limit + 1, 0.2)
   const filtered = results.filter((r) => r.id !== id).slice(0, limit)
 
-  return c.json({ results: filtered })
+  return c.json({ results: filtered, incomplete })
 })
 
 export { conversations }

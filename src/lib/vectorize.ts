@@ -5,6 +5,7 @@ import type {
   ConversationSummaryRecord,
   SearchResult,
 } from './types'
+import { SearchFailedError } from './search-error'
 
 /**
  * Cloudflare Vectorize client — wraps the VECTORIZE binding.
@@ -18,6 +19,25 @@ import type {
  */
 
 const TEXT_PREVIEW_LENGTH = 500
+
+/**
+ * Most matches Vectorize returns when metadata is included.
+ * https://developers.cloudflare.com/vectorize/platform/limits/
+ */
+export const MAX_SEARCH_LIMIT = 50
+
+/** A filter must stay under 2048 bytes of JSON; 50 notebook UUIDs take 1976. */
+const NOTEBOOKS_PER_FILTER = 50
+
+type NotebookSearchResult = SearchResult & { notebook_id?: string; source_id?: string }
+
+function clampLimit(limit: number): number {
+  return Math.min(Math.max(Math.trunc(limit) || 1, 1), MAX_SEARCH_LIMIT)
+}
+
+function metadataOf(match: VectorizeMatch): ConversationMetadata | undefined {
+  return match.metadata as unknown as ConversationMetadata | undefined
+}
 
 export class VectorStore {
   private vectorize: VectorizeIndex
@@ -88,127 +108,120 @@ export class VectorStore {
   }
 
   /**
-   * Semantic search — query Vectorize, hydrate full text from KV.
+   * Semantic search across conversations, leaving out notebook chunks.
+   *
+   * Notebook chunks share the index and are dropped after the query: filtering
+   * inside Vectorize would hide every conversation stored before the filter's
+   * metadata index existed. `incomplete` is true when the dropped chunks took
+   * places that further matching conversations could have had.
    */
-  async search(
+  async searchConversations(
     queryVector: number[],
-    limit: number = 10,
-    scoreThreshold: number = 0.3,
-    options: { hydrateFullText?: boolean; notebookId?: string } = {}
-  ): Promise<SearchResult[]> {
-    const { hydrateFullText = true, notebookId } = options
-    const results = await this.vectorize.query(queryVector, {
-      topK: notebookId ? Math.max(limit * 5, 50) : limit,
-      returnMetadata: 'all',
-    })
+    limit: number,
+    scoreThreshold: number,
+    options: { hydrateFullText?: boolean } = {}
+  ): Promise<{ results: SearchResult[]; incomplete: boolean }> {
+    const wanted = clampLimit(limit)
+    const matches = await this.query(queryVector, MAX_SEARCH_LIMIT)
+    const found = matches
+      .filter((m) => !metadataOf(m)?.notebook_id && m.score >= scoreThreshold)
+      .slice(0, wanted)
+    const lowestScore = matches[matches.length - 1]?.score ?? 0
+    const incomplete =
+      found.length < wanted &&
+      matches.length === MAX_SEARCH_LIMIT &&
+      lowestScore >= scoreThreshold
 
-    if (!results.matches || results.matches.length === 0) return []
-
-    // Filter by notebook scope (if present) and score threshold.
-    const filtered = results.matches
-      .filter((m) => {
-        if (!notebookId) return true
-        const meta = m.metadata as unknown as ConversationMetadata
-        return meta?.notebook_id === notebookId
-      })
-      .filter((m) => (m.score ?? 0) >= scoreThreshold)
-      .slice(0, limit)
-
-    if (!hydrateFullText) {
-      return filtered.map((match) => {
-        const meta = match.metadata as unknown as ConversationMetadata
-        const convId = meta?.id ?? match.id
-        return {
-          id: convId,
-          title: meta?.title ?? 'Untitled',
-          text: meta?.text_preview ?? '',
-          create_time: meta?.create_time ?? 0,
-          score: match.score ?? 0,
-        }
-      })
-    }
-
-    return Promise.all(
-      filtered.map(async (match) => {
-        const meta = match.metadata as unknown as ConversationMetadata
-        const convId = meta?.id ?? match.id
-        const fullRaw = await this.kv.get(`conv:${convId}`)
-        const full: ConversationRecord | null = fullRaw
-          ? JSON.parse(fullRaw)
-          : null
-
-        return {
-          id: convId,
-          title: full?.title ?? meta?.title ?? 'Untitled',
-          text: full?.text ?? meta?.text_preview ?? '',
-          create_time: full?.create_time ?? meta?.create_time ?? 0,
-          score: match.score ?? 0,
-        }
-      })
-    )
+    return { results: await this.toResults(found, options.hydrateFullText ?? true), incomplete }
   }
 
   /**
-   * Workspace-style semantic search across multiple notebook IDs.
-   * Filters results in application layer using Vectorize metadata pointers.
+   * Semantic search inside the given notebooks. Vectorize applies the filter, and
+   * each hit is checked again so that no other notebook's content can get out.
+   *
+   * Needs a metadata index on `notebook_id`. Vectors written before that index
+   * existed never match, so `matched` (hits at any score) lets callers tell
+   * "not searchable yet" from "scored too low".
    */
-  async searchByNotebookIds(
+  async searchNotebooks(
     queryVector: number[],
     notebookIds: string[],
-    limit: number = 10,
-    scoreThreshold: number = 0.3,
-    options: { hydrateFullText?: boolean } = {}
-  ): Promise<Array<SearchResult & { notebook_id?: string }>> {
-    const { hydrateFullText = true } = options
-    if (notebookIds.length === 0) return []
-
-    const notebookIdSet = new Set(notebookIds)
-    const results = await this.vectorize.query(queryVector, {
-      topK: Math.max(limit * 10, 100),
-      returnMetadata: 'all',
-    })
-
-    if (!results.matches || results.matches.length === 0) return []
-
-    const filtered = results.matches
-      .filter((m) => {
-        const meta = m.metadata as unknown as ConversationMetadata
-        return !!meta?.notebook_id && notebookIdSet.has(meta.notebook_id)
-      })
-      .filter((m) => (m.score ?? 0) >= scoreThreshold)
-      .slice(0, limit)
-
-    if (!hydrateFullText) {
-      return filtered.map((match) => {
-        const meta = match.metadata as unknown as ConversationMetadata
-        const convId = meta?.id ?? match.id
-        return {
-          id: convId,
-          title: meta?.title ?? 'Untitled',
-          text: meta?.text_preview ?? '',
-          create_time: meta?.create_time ?? 0,
-          score: match.score ?? 0,
-          notebook_id: meta?.notebook_id,
-        }
-      })
+    limit: number,
+    scoreThreshold: number
+  ): Promise<{ results: NotebookSearchResult[]; matched: number }> {
+    const topK = clampLimit(limit)
+    const allowed = new Set(notebookIds)
+    const batches: string[][] = []
+    for (let i = 0; i < notebookIds.length; i += NOTEBOOKS_PER_FILTER) {
+      batches.push(notebookIds.slice(i, i + NOTEBOOKS_PER_FILTER))
     }
 
-    return Promise.all(
-      filtered.map(async (match) => {
-        const meta = match.metadata as unknown as ConversationMetadata
-        const convId = meta?.id ?? match.id
-        const fullRaw = await this.kv.get(`conv:${convId}`)
-        const full: ConversationRecord | null = fullRaw
-          ? JSON.parse(fullRaw)
-          : null
+    const matches = (
+      await Promise.all(
+        batches.map((ids) => this.query(queryVector, topK, { notebook_id: { $in: ids } }))
+      )
+    )
+      .flat()
+      .filter((m) => allowed.has(metadataOf(m)?.notebook_id ?? ''))
+    const found = matches
+      .filter((m) => m.score >= scoreThreshold)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topK)
 
+    return { results: await this.toResults(found, true), matched: matches.length }
+  }
+
+  /**
+   * Write existing vectors again, unchanged, so that metadata indexes created
+   * since then cover them. Returns the IDs Vectorize does not have.
+   */
+  async rewrite(ids: string[]): Promise<{ rewritten: number; missing: string[] }> {
+    if (ids.length === 0) return { rewritten: 0, missing: [] }
+    let vectors: VectorizeVector[]
+    try {
+      vectors = await this.vectorize.getByIds(ids)
+      if (vectors.length > 0) await this.vectorize.upsert(vectors)
+    } catch (err) {
+      throw new SearchFailedError(err, 'Vectorize failed. Send the same cursor again. The Worker logs have the details.')
+    }
+    const found = new Set(vectors.map((v) => v.id))
+    return { rewritten: vectors.length, missing: ids.filter((id) => !found.has(id)) }
+  }
+
+  private async query(
+    queryVector: number[],
+    topK: number,
+    filter?: VectorizeVectorMetadataFilter
+  ): Promise<VectorizeMatch[]> {
+    try {
+      const { matches } = await this.vectorize.query(queryVector, {
+        topK,
+        returnMetadata: 'all',
+        ...(filter ? { filter } : {}),
+      })
+      return matches
+    } catch (err) {
+      throw new SearchFailedError(err)
+    }
+  }
+
+  private toResults(
+    matches: VectorizeMatch[],
+    hydrateFullText: boolean
+  ): Promise<NotebookSearchResult[]> {
+    return Promise.all(
+      matches.map(async (match) => {
+        const meta = metadataOf(match)
+        const id = meta?.id ?? match.id
+        const full = hydrateFullText ? await this.getById(id) : null
         return {
-          id: convId,
+          id,
           title: full?.title ?? meta?.title ?? 'Untitled',
           text: full?.text ?? meta?.text_preview ?? '',
           create_time: full?.create_time ?? meta?.create_time ?? 0,
-          score: match.score ?? 0,
-          notebook_id: full?.notebook_id ?? meta?.notebook_id,
+          score: match.score,
+          ...(meta?.notebook_id ? { notebook_id: meta.notebook_id } : {}),
+          ...(meta?.source_id ? { source_id: meta.source_id } : {}),
         }
       })
     )
@@ -223,7 +236,8 @@ export class VectorStore {
   }
 
   /**
-   * List conversations from KV (paginated via cursor).
+   * List conversations from KV (paginated via cursor). Notebook chunks share
+   * the prefix and are left out, so a page can hold fewer than `limit` items.
    */
   async list(
     limit: number = 20,
@@ -268,7 +282,8 @@ export class VectorStore {
 
     return {
       conversations: conversations.filter(
-        (value): value is ConversationSummaryRecord => Boolean(value)
+        (value): value is ConversationSummaryRecord =>
+          value !== null && value.source !== 'doc'
       ),
       cursor: list.list_complete ? null : list.cursor,
     }

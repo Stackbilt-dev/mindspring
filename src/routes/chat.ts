@@ -26,10 +26,11 @@ const chat = new Hono<{ Bindings: Env }>()
  * Response:
  *   {
  *     "answer": "...",
- *     "sources": [{ "id": "...", "title": "...", "score": 0.87 }]
+ *     "sources": [{ "id": "...", "title": "...", "score": 0.87 }],
+ *     "incomplete": false
  *   }
  *
- * If the model fails: 502 with { error, code, sources }, so the search
+ * If the model fails: 502 with { error, code, sources, incomplete }, so the search
  * results are still usable.
  */
 chat.post('/', async (c) => {
@@ -59,13 +60,15 @@ chat.post('/', async (c) => {
 
   // 2. Retrieve relevant conversations
   const store = new VectorStore(c.env)
-  const results = await store.search(queryVector, 8, 0.2)
+  const { results, incomplete } = await store.searchConversations(queryVector, 8, 0.2)
 
   if (results.length === 0) {
     return c.json({
-      answer:
-        "I couldn't find any conversations relevant to your question. Try uploading more conversation exports, or rephrase your question.",
+      answer: incomplete
+        ? 'The closest matches to your question were all notebook content, which this chat leaves out. Conversations that match less closely may exist. Try a more specific question.'
+        : "I couldn't find any conversations relevant to your question. Try uploading more conversation exports, or rephrase your question.",
       sources: [],
+      incomplete,
     })
   }
 
@@ -86,10 +89,10 @@ chat.post('/', async (c) => {
   // 4. Return the answer with source citations, or the reason there is none
   try {
     const answer = await generateChatResponse(question, contexts, history, c.env)
-    return c.json({ answer, sources })
+    return c.json({ answer, sources, incomplete })
   } catch (err) {
     const { code, message } = aiFailure(err)
-    return c.json({ error: message, code, sources }, 502)
+    return c.json({ error: message, code, sources, incomplete }, 502)
   }
 })
 

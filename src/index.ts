@@ -1,13 +1,17 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { HTTPException } from 'hono/http-exception'
 import type { Env, AppVariables, IngestionMessage } from './lib/types'
+import { AiModelError } from './lib/ai-error'
+import { SearchFailedError } from './lib/search-error'
 import { requireAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
 import { rateLimit } from './lib/rate-limit'
-import { validateBodySize, validateUpload, validateSearchParams } from './lib/validate'
+import { validateBodySize, validateUpload, validateLimit, validateSearchParams } from './lib/validate'
 import { upload } from './routes/upload'
 import { search } from './routes/search'
 import { conversations } from './routes/conversations'
+import { admin } from './routes/admin'
 import { stats } from './routes/stats'
 import { auth } from './routes/auth'
 import { telemetry } from './routes/telemetry'
@@ -18,6 +22,17 @@ import { workspacesV2 } from './routes/workspaces-v2'
 import { handleIngestion } from './queue'
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>()
+
+app.onError((err, c) => {
+  console.error(err)
+  // Log events drop an error's `cause`, so write it out.
+  if (err instanceof SearchFailedError) console.error(`Vectorize error: ${String(err.cause)}`)
+  if (err instanceof SearchFailedError || err instanceof AiModelError) {
+    return c.json({ error: err.message, code: err.code }, 502)
+  }
+  if (err instanceof HTTPException) return err.getResponse()
+  return c.text('Internal Server Error', 500)
+})
 
 // --- Global middleware ---
 
@@ -40,6 +55,10 @@ app.use('/api/*', async (c, next) => {
 
 // --- Auth management: admin only ---
 app.route('/api/auth', auth)
+
+// --- Maintenance: admin only ---
+app.use('/api/admin/*', requireAuth('admin'))
+app.route('/api/admin', admin)
 
 // --- Telemetry query: admin only ---
 app.use('/api/telemetry', requireAuth('admin'))
@@ -76,6 +95,8 @@ app.route('/api/chat', chat)
 // --- Conversations: requires 'read' scope ---
 app.use('/api/conversations', requireAuth('read'))
 app.use('/api/conversations/*', requireAuth('read'))
+app.use('/api/conversations', validateLimit())
+app.use('/api/conversations/*', validateLimit())
 app.use('/api/conversations', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
 app.use('/api/conversations/*', rateLimit({ maxRequests: 60, windowSeconds: 60 }))
 app.route('/api/conversations', conversations)
@@ -115,6 +136,7 @@ app.get('/', (c) => {
       'GET /api/auth/keys': 'List API keys (admin)',
       'DELETE /api/auth/keys/:name': 'Revoke API key (admin)',
       'GET /api/telemetry': 'Query flow logs (admin)',
+      'POST /api/admin/notebook-vectors/rewrite': 'Make older notebook chunks searchable (admin)',
     },
   })
 })

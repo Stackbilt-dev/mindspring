@@ -110,14 +110,7 @@ export function validateSearchParams() {
       )
     }
 
-    // Clamp numeric params to safe ranges
-    const limit = c.req.query('limit')
-    if (limit !== undefined) {
-      const parsed = parseInt(limit)
-      if (isNaN(parsed) || parsed < 1) {
-        return c.json({ error: 'limit must be a positive integer' }, 400)
-      }
-    }
+    if (!isLimit(c.req.query('limit'))) return c.json({ error: LIMIT_ERROR }, 400)
 
     const threshold = c.req.query('threshold')
     if (threshold !== undefined) {
@@ -132,4 +125,23 @@ export function validateSearchParams() {
 
     await next()
   }
+}
+
+const LIMIT_ERROR = 'limit must be a positive integer'
+
+function isLimit(value: string | undefined): boolean {
+  return value === undefined || parseInt(value) >= 1
+}
+
+/** Reject a bad `limit` query parameter, which would otherwise look like "nothing found". */
+export function validateLimit() {
+  return async (c: AppContext, next: Next) => {
+    if (!isLimit(c.req.query('limit'))) return c.json({ error: LIMIT_ERROR }, 400)
+    await next()
+  }
+}
+
+/** A usable score threshold in a JSON body. */
+export function isThreshold(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 1
 }

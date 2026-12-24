@@ -16,7 +16,14 @@ const RETIRED = '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
 const vectors = [
   { id: 'c1', score: 0.8, metadata: { id: 'c1', title: 'Garden plans', text_preview: 'Tomatoes need sun.' } },
 ]
-const rows = [{ id: 'k1', source_id: 's1', content: 'Tomatoes  need\nsun.', title: 'Garden notes' }]
+const notebookVectors = [
+  {
+    id: 'k1',
+    score: 0.8,
+    metadata: { id: 'k1', title: 'Garden notes', text_preview: 'Tomatoes  need\nsun.', notebook_id: 'n' },
+  },
+]
+const rows = [{ id: 'n' }]
 
 async function post(path: string, body: unknown, options: FakeEnvOptions) {
   const fake = fakeEnv(options)
@@ -36,7 +43,7 @@ async function post(path: string, body: unknown, options: FakeEnvOptions) {
 const ask = (options: FakeEnvOptions = {}) =>
   post('/api/chat', { question: 'What did I plan?' }, { vectors, ...options })
 const askNotebook = (options: FakeEnvOptions = {}) =>
-  post('/api/v2/workspaces/w/notebooks/n/chat', { message: 'What did I plan?' }, { rows, ...options })
+  post('/api/v2/workspaces/w/notebooks/n/chat', { message: 'What did I plan?' }, { vectors: notebookVectors, rows, ...options })
 
 describe('POST /api/chat', () => {
   it('answers with a current model by default', async () => {

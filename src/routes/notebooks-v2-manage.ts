@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
 import {
+  emptySearchNote,
   getNotebook,
   getSource,
   listNotebooks,
@@ -15,6 +16,7 @@ import {
   listNotebookChunks,
 } from '../lib/v2-artifacts-store'
 import { generateQueryEmbedding } from '../lib/embeddings'
+import { isThreshold } from '../lib/validate'
 import { VectorStore } from '../lib/vectorize'
 
 const notebooksV2Manage = new Hono<{ Bindings: Env }>()
@@ -133,25 +135,29 @@ notebooksV2Manage.post('/:notebookId/search', async (c) => {
   if (!body.query?.trim()) {
     return c.json({ error: 'query is required' }, 400)
   }
+  if (!isThreshold(body.threshold ?? 0)) {
+    return c.json({ error: 'threshold must be a number between 0 and 1' }, 400)
+  }
 
   const notebook = await getNotebook(c.env, workspaceId, notebookId)
   if (!notebook) return c.json({ error: 'notebook not found' }, 404)
 
   const queryVector = await generateQueryEmbedding(body.query, c.env)
   const store = new VectorStore(c.env)
-  const limit = Math.min(Math.max(body.limit ?? 10, 1), 50)
-  const threshold = body.threshold ?? 0
-
-  const results = await store.search(queryVector, limit, threshold, {
-    hydrateFullText: true,
-    notebookId,
-  })
+  const { results, matched } = await store.searchNotebooks(
+    queryVector,
+    [notebookId],
+    body.limit ?? 10,
+    body.threshold ?? 0
+  )
+  const note = matched === 0 ? await emptySearchNote(c.env, workspaceId, notebookId) : null
 
   return c.json({
     query: body.query,
     notebookId,
     count: results.length,
     results,
+    ...(note ? { note } : {}),
   })
 })
 
