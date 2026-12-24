@@ -131,6 +131,8 @@ app.get('/', (c) => {
       'GET /api/conversations': 'Browse all conversations',
       'GET /api/conversations/:id': 'Fetch a single conversation',
       'GET /api/conversations/:id/similar': 'Find similar conversations',
+      'DELETE /api/conversations/:id': 'Delete a conversation for good (admin)',
+      'DELETE /api/uploads/:id': 'Delete an upload and its conversations (admin)',
       'GET /api/stats': 'Collection statistics',
       'GET /api/health': 'Service health check',
       'GET /api/reindex': 'Progress of importing stored uploads again',
@@ -141,6 +143,8 @@ app.get('/', (c) => {
       'POST /api/admin/notebook-vectors/rewrite': 'Make older notebook chunks searchable (admin)',
       'POST /api/admin/reindex': 'Import every stored upload again (admin)',
       'GET /api/admin/reindex': 'Progress, and which files are incomplete (admin)',
+      'POST /api/admin/delete-everything': 'Delete every conversation and upload (admin)',
+      'GET /api/admin/deletions': 'What is left to delete (admin)',
       'POST /api/admin/reindex/cleanup': 'Delete conversation vectors from before v0.5 (admin)',
     },
   })

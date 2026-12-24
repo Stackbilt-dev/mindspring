@@ -1,3 +1,4 @@
+import { RESET_AT } from './deletion-store'
 import type { ImportCheckpoint } from './types'
 
 export type ReindexPhase = 'listing' | 'files' | 'records' | 'finished'
@@ -9,6 +10,8 @@ export interface ReindexState {
   phase: ReindexPhase
   cursor: string | null
   starts: number
+  /** Everything was deleted once, so no old record may be imported. */
+  reset: number
 }
 
 export interface ReindexFile {
@@ -37,7 +40,7 @@ export class ReindexStore {
   constructor(private readonly db: D1Database) {}
 
   state(): Promise<ReindexState | null> {
-    return this.db.prepare('SELECT run, step, phase, cursor, starts FROM reindex').first<ReindexState>()
+    return this.db.prepare(`SELECT run, step, phase, cursor, starts, ${RESET_AT} > 0 AS reset FROM reindex`).first<ReindexState>()
   }
 
   /** Begin, or continue one that has not finished. Returns the new run's name. */
@@ -115,12 +118,18 @@ export class ReindexStore {
     return new Map(results.map((row) => [row.r2_key, row.starts]))
   }
 
+  async wasReset(): Promise<boolean> {
+    return (await this.db.prepare(`SELECT ${RESET_AT} > 0 AS reset`).first<{ reset: number }>())!.reset === 1
+  }
+
+  /** Leaves out files that "delete everything" kept for a notebook. */
   async addFiles(files: Array<{ r2_key: string; upload_id: string; uploaded_at: number }>): Promise<void> {
     if (files.length === 0) return
     await this.db
       .prepare(
         `INSERT OR IGNORE INTO reindex_files (r2_key, upload_id, uploaded_at)
-         SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)`
+         SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)
+         WHERE value ->> 2 > ${RESET_AT} AND value ->> 1 NOT IN (SELECT target FROM deletion_jobs)`
       )
       .bind(JSON.stringify(files.map((f) => [f.r2_key, f.upload_id, f.uploaded_at])))
       .run()
@@ -154,7 +163,14 @@ export class ReindexStore {
   }
 
   finishFile(key: string, status: FileOutcome, { indexed = 0, error = null }: { indexed?: number; error?: string | null } = {}): Promise<unknown> {
-    return this.file(key, 'status = ?, indexed = max(indexed, ?), error = ?, checkpoint = NULL', status, indexed, error)
+    return this.db.batch([
+      this.db
+        .prepare('UPDATE reindex_files SET status = ?, indexed = max(indexed, ?), error = ?, checkpoint = NULL WHERE r2_key = ?')
+        .bind(status, indexed, error, key),
+      this.db
+        .prepare(`INSERT OR IGNORE INTO imported_uploads SELECT upload_id FROM reindex_files WHERE r2_key = ? AND status = 'imported'`)
+        .bind(key),
+    ])
   }
 
   /** Whether a notebook uses this file, as something other than a chat export. */
@@ -162,10 +178,10 @@ export class ReindexStore {
     return (await this.db.prepare(`SELECT 1 FROM sources WHERE r2_object_key = ? AND type <> 'chat_export' LIMIT 1`).bind(key).first()) !== null
   }
 
-  /** Which of these uploads were imported completely. */
+  /** Which of these uploads were imported completely, now or by an earlier reindex. */
   async importedUploads(uploadIds: string[]): Promise<Set<string>> {
     const { results } = await this.db
-      .prepare(`SELECT upload_id FROM reindex_files WHERE status = 'imported' AND upload_id IN (SELECT value FROM json_each(?))`)
+      .prepare(`SELECT upload_id FROM imported_uploads WHERE upload_id IN (SELECT value FROM json_each(?))`)
       .bind(JSON.stringify(uploadIds))
       .all<{ upload_id: string }>()
     return new Set(results.map((row) => row.upload_id))

@@ -149,12 +149,12 @@ Agent policy:
 
 ### Idempotency guidance
 
-- Uploading a newer export updates conversations that changed and writes nothing for the others. An older export does not replace a newer conversation, judged by update time and then by upload time.
+- Uploading a newer export updates conversations that changed. For the others it only notes that they belong to that export now. An older export does not replace a newer conversation, judged by update time and then by upload time.
 - For v2 source registration, treat each `sourceUploadId` + `notebookId` pair as a single source intent.
 
 ### Failure handling
 
-- `403`: the key's scope is too low. Creating or changing needs `ingest`, deleting a notebook needs `admin`, reading, search and chat need `read`.
+- `403`: the key's scope is too low. Creating or changing needs `ingest`, deleting anything needs `admin`, reading, search and chat need `read`.
 - `404` on notebook/source/job endpoints: verify `workspaceId` and object IDs are from same workspace scope.
 - `failed` ingestion job: inspect `errorMessage`, fix parser type or source payload shape, retry with a fresh upload/source registration.
 

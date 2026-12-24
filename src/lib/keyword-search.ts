@@ -90,6 +90,7 @@ async function search(
   db: D1Database,
   enough?: { list: Array<Array<string | number>>; min: number }
 ): Promise<KeywordMatch[]> {
+  // A message without a conversation is of one that was deleted, and goes soon too.
   // The + keeps SQLite from looking up each message in the index one by one.
   const { results } = await db
     .prepare(
@@ -100,7 +101,7 @@ async function search(
          SELECT m.conversation_key AS key, m.position, m.rowid AS id, f.rank
          FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
          WHERE messages_fts MATCH ? ${enough ? 'AND +f.rowid IN (SELECT id FROM enough)' : ''})
-       GROUP BY key ORDER BY best LIMIT ?`
+       GROUP BY key HAVING key IN (SELECT key FROM conversations) ORDER BY best LIMIT ?`
     )
     .bind(...(enough ? [JSON.stringify(enough.list), enough.min] : []), query, MAX_CONVERSATIONS)
     .all<{ key: string; position: number; rowid: number }>()

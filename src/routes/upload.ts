@@ -1,7 +1,10 @@
 import { Hono } from 'hono'
-import type { Env, UploadProgress } from '../lib/types'
+import { requireAuth } from '../lib/auth'
+import { deleteUpload } from '../lib/deletion'
+import { reindexStatus } from '../lib/reindex'
+import type { AppVariables, Env, UploadProgress } from '../lib/types'
 
-const upload = new Hono<{ Bindings: Env }>()
+const upload = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 
 /**
  * POST /api/uploads — Initiate a multipart upload session.
@@ -175,6 +178,27 @@ upload.get('/:id/status', async (c) => {
   }
 
   return c.json(JSON.parse(progressRaw))
+})
+
+/**
+ * DELETE /api/uploads/:id — Delete an uploaded file and the conversations last
+ * imported from it. Any other file that has them brings them back when it is imported.
+ */
+upload.delete('/:id', requireAuth('admin'), async (c) => {
+  const { phase, problem } = await reindexStatus(c.env)
+  // Until then it is not known which file a conversation was last imported from.
+  if (phase === 'not_started' ? problem : phase !== 'finished') {
+    return c.json({ error: 'The stored uploads have to be imported again first. See GET /api/reindex. Then delete this one.' }, 409)
+  }
+  const uploadId = c.req.param('id')!
+  const deleted = await deleteUpload(uploadId, c.env)
+  if (!deleted) return c.json({ error: 'Upload not found' }, 404)
+  const { conversations, notebooks } = deleted
+  const notes = [
+    ...(conversations > 0 ? ['Other uploads can still have these conversations. POST /api/admin/reindex imports them from there again.'] : []),
+    ...(notebooks.length > 0 ? ['These notebooks keep their own searchable copy of the text.'] : []),
+  ]
+  return c.json({ status: 'deleting', uploadId, conversations, notebooks, note: notes.join(' ') || undefined }, 202)
 })
 
 export { upload }

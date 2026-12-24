@@ -146,7 +146,10 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         }
         kv.set(key, value)
       },
-      delete: async (key: string) => void kv.delete(key),
+      delete: async (key: string) => {
+        countKvCall()
+        kv.delete(key)
+      },
       list: async ({ prefix, limit = 1000, cursor }: KVNamespaceListOptions) => {
         countKvCall()
         const names = [...kv.keys()].filter((name) => name.startsWith(prefix ?? '') && name > (cursor ?? '')).sort()
@@ -164,6 +167,11 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
         const offset = range?.offset ?? 0
         if (offset > 0 && offset >= bytes.length) throw new Error('get: The requested range is not satisfiable (10039)')
         return { size: bytes.length, uploaded: uploadedAt(key), body: new Response(bytes.slice(offset)).body }
+      },
+      head: async (key: string) => (options.files?.[key] === undefined ? null : { key, uploaded: uploadedAt(key) }),
+      delete: async (keys: string | string[]) => {
+        if ([keys].flat().length > 1000) throw new Error('delete: too many keys')
+        for (const key of [keys].flat()) delete options.files?.[key]
       },
       // In the order of the keys, 1,000 at most. Two here, so that a test needs few files for a second page.
       list: async ({ prefix = '', cursor }: R2ListOptions) => {

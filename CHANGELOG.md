@@ -16,6 +16,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Importing the stored uploads again no longer brings back conversations from before v0.5 when their file was imported completely by an earlier run and is gone from R2 since.
 - The source of a conversation, health check names, the vector count, upload status text and the shortened API key are now escaped on the pages of the frontend.
 - Notebook search, workspace search and `/api/search` no longer ask Vectorize for more than its limit of 50 results. `/api/search` accepts a `limit` of at most 50, not 100 as documented before.
 - Listing notebooks no longer pairs every source with every chunk to count them, which took seconds for a notebook with 1,000 sources and could run out of memory. Checking that a notebook exists no longer calculates them.
@@ -44,6 +45,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
+- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Conversations that were deleted by themselves stay deleted when an export contains them again, and the upload status counts them as `deleted`. Those deleted with an upload come back when another file that has them is imported. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
 - `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
 
 ### Changed
@@ -56,8 +58,8 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - "Similar" uses the stored vectors and no longer calls Workers AI.
 - `/api/stats` counts conversations and messages. Its `description` is now that of the conversation index.
 - Conversations and messages are stored in D1, with one vector per exchange instead of one per conversation. Only the first 512 tokens of a conversation used to be searchable by meaning.
-- Importing a newer export updates the conversations that changed, removes what is gone from them, and writes nothing for the others. It used to skip every conversation it knew.
-- An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`. One rare case is missed: a conversation changed and changed back, the exports have equal update times, and the queue delivers them out of order. Importing the stored uploads again corrects it.
+- Importing a newer export updates the conversations that changed, and removes what is gone from them. For the others it only notes that they are in this export too, so that deleting an older one keeps them. It used to skip every conversation it knew.
+- An older export does not replace a newer conversation. They are compared by update time, then by upload time, and the upload status counts the older one as `older_version`.
 - Imports run one at a time (`max_concurrency = 1`), and a long one continues in new queue messages.
 - When Workers AI fails during an import, the upload status gives the same reasons as search and chat.
 - The upload status has `indexedConversations` and `skipped`, with counts by reason for everything left out, and the upload page shows them. A `chat_export` source lists what it left out in its job's `errorMessage`, also when the job completed.

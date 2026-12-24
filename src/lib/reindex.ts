@@ -51,7 +51,7 @@ export async function startReindex(env: Env): Promise<void> {
 /** How far it is. `problem` says why it waits, stands still or still has to be started. */
 export async function reindexStatus(env: Env): Promise<ReindexStatus> {
   const status = await reindexStore(env).status()
-  if (status.phase !== 'not_started') return status
+  if (status.phase !== 'not_started' || (await reindexStore(env).wasReset())) return status
   // Only versions before v0.5 wrote these keys.
   const { keys } = await env.KV.list({ prefix: 'processed:', limit: 1 })
   const problem = 'Conversations from an earlier version still have to be imported again. An admin can start this with POST /api/admin/reindex.'
@@ -120,6 +120,10 @@ async function advance(state: ReindexState, batches: number, store: ReindexStore
     return used ?? 0
   }
 
+  if (state.reset) {
+    await store.move({ run, phase: 'finished', cursor: null })
+    return 1
+  }
   const { records, cursor } = await readOldRecords(env, env.DB!, store, state.cursor)
   const tries = await store.recordTries(records.map((r) => recordKey(r.record)))
   // Stored after all, for example by an upload since the last try.

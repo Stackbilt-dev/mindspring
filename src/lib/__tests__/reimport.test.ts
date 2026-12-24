@@ -4,6 +4,7 @@ import worker from '../../index'
 import { chunkMessages } from '../chunk'
 import type { IngestionMessage } from '../types'
 import { chat, deployment, turns, type Turn } from './deployment'
+import { ADMIN_KEY } from './fake-env'
 
 beforeEach(() => {
   for (const method of ['error', 'warn', 'log'] as const) vi.spyOn(console, method).mockImplementation(() => undefined)
@@ -11,16 +12,92 @@ beforeEach(() => {
 afterEach(() => void vi.restoreAllMocks())
 
 describe('importing again', () => {
-  it('writes nothing for an unchanged export', async () => {
+  it('writes only which upload has it for an unchanged export, and nothing when that is imported again', async () => {
     const app = deployment()
     const file = [chat('a', turns(3)), chat('b', turns(1)), { ...chat('', turns(1)), uuid: undefined }]
     await app.upload(file)
     const [before, writes, embedded] = [app.state(), app.db.calls.writes, app.embedded.length]
-    const { status } = await app.upload(file)
-    expect(app.db.calls.writes).toBe(writes)
+    const { uploadId, status } = await app.upload(file)
+    expect(app.db.calls.writes).toBe(writes + 3)
+    expect(app.all('SELECT DISTINCT upload_id FROM conversations')).toEqual([{ upload_id: 'u2' }])
+    expect(status).toMatchObject({ status: 'completed', indexedConversations: 0, skipped: { conversations: { unchanged: 3 } } })
+    for (const id of ['u1', uploadId]) {
+      app.kv.set(`upload:${id}`, JSON.stringify({ status: 'processing', fileName: 'conversations.json' }))
+      app.sent.push({ uploadId: id, r2Key: `uploads/${id}/conversations.json` })
+      await app.deliver()
+    }
+    expect(app.db.calls.writes).toBe(writes + 3)
     expect(app.embedded).toHaveLength(embedded)
     expect(app.state()).toEqual(before)
-    expect(status).toMatchObject({ status: 'completed', indexedConversations: 0, skipped: { conversations: { unchanged: 3 } } })
+  })
+
+  describe('gives an unchanged conversation to the newest upload that has it', () => {
+    const owner = (app: ReturnType<typeof deployment>) => app.all('SELECT upload_id, update_time FROM conversations')
+    const day = (n: number) => Date.UTC(2026, 0, n) / 1000
+
+    it('so that deleting an older export deletes only what no newer one has', async () => {
+      const app = deployment()
+      await app.upload([chat('a', turns(3)), chat('b', turns(2)), chat('gone', turns(1))])
+      await app.upload([chat('a', turns(3)), chat('b', turns(2), 2), chat('c', turns(1))])
+      expect((await app.call('/api/uploads/u1', {}, ADMIN_KEY, 'DELETE')).body.conversations).toBe(1)
+      await app.deliver()
+      expect(app.all('SELECT id FROM conversations ORDER BY id')).toEqual([{ id: 'a' }, { id: 'b' }, { id: 'c' }])
+      expect(app.find('Answer 2')).toEqual([{ id: 'a', position: 5 }])
+    })
+
+    it('also when its update time is earlier there, and keeps the later time', async () => {
+      const app = deployment()
+      await app.upload([chat('a', turns(1), 5)])
+      await app.upload([chat('a', turns(1), 1)])
+      expect(owner(app)).toEqual([{ upload_id: 'u2', update_time: day(5) }])
+      const { writes } = app.db.calls
+      app.kv.set('upload:u2', JSON.stringify({ status: 'processing', fileName: 'conversations.json' }))
+      app.sent.push({ uploadId: 'u2', r2Key: 'uploads/u2/conversations.json' })
+      await app.deliver()
+      expect(app.db.calls.writes).toBe(writes)
+      // Uploaded later than the first file, but with an earlier update time.
+      await app.upload([chat('a', turns(2), 4)])
+      expect(owner(app)).toEqual([{ upload_id: 'u2', update_time: day(5) }])
+    })
+
+    it('but not to an older upload that is imported later, which can still have a later time', async () => {
+      const app = deployment()
+      await app.upload([chat('a', turns(1), 1)], undefined, 5)
+      await app.upload([chat('a', turns(1), 1)], undefined, 4)
+      expect(owner(app)).toEqual([{ upload_id: 'u1', update_time: day(1) }])
+      await app.upload([chat('a', turns(1), 2)], undefined, 3)
+      expect(owner(app)).toEqual([{ upload_id: 'u1', update_time: day(2) }])
+    })
+
+    it('so that a conversation that changed back stays so when the exports arrive out of order', async () => {
+      const app = deployment()
+      await app.upload([chat('a', turns(1))], undefined, 1)
+      await app.upload([chat('a', turns(1))], undefined, 3)
+      const { status } = await app.upload([chat('a', turns(2))], undefined, 2)
+      expect(status.skipped.conversations).toEqual({ older_version: 1 })
+      expect(app.find('Answer 1')).toEqual([])
+    })
+
+    it.each([1, 2])('but never to an upload that is deleted while it stores batch %i', async (at) => {
+      const list = Array.from({ length: 200 }, (_, n) => chat(`c${n}`, turns(1)))
+      const app = deployment()
+      await app.upload(list)
+      const { uploadId, key } = app.store(list)
+      const { batch } = app.env.DB!
+      let batches = 0
+      app.env.DB!.batch = (async (statements: D1PreparedStatement[]) => {
+        if (++batches === at) {
+          app.env.DB!.batch = batch
+          await app.call(`/api/uploads/${uploadId}`, {}, ADMIN_KEY, 'DELETE')
+        }
+        return batch.call(app.env.DB!, statements)
+      }) as typeof batch
+      app.sent.push({ uploadId, r2Key: key })
+      await app.deliver()
+      expect(batches).toBe(at)
+      // Those it had taken by then are deleted with it, and the others stay.
+      expect(app.all('SELECT upload_id, COUNT(*) AS n FROM conversations GROUP BY upload_id')).toEqual([{ upload_id: 'u1', n: 200 - 100 * (at - 1) }])
+    })
   })
 
   it('updates a conversation that grew, embedding only the new part', async () => {
@@ -295,7 +372,8 @@ describe('limits of the platform', () => {
     await small.upload([chat('a', turns(1)), chat('b', turns(1)), chat('c', turns(1))])
     const large = deployment()
     await large.upload(`[${['a', 'b', 'c'].map(padded).join(',')}]`)
-    expect(large.db.calls.queries).toBe(2 * small.db.calls.queries)
+    // Both check once whether the upload was deleted.
+    expect(large.db.calls.queries - 1).toBe(2 * (small.db.calls.queries - 1))
   })
 
   it('fails when Workers AI returns too few vectors', async () => {

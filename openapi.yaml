@@ -253,6 +253,70 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+    delete:
+      summary: Delete a conversation for good
+      description: |
+        Hides it at once and deletes its text, keyword index, vectors and old
+        records in the background. It stays deleted when an export contains it
+        again. The uploaded file stays. Repeating the call is harmless.
+      operationId: deleteConversation
+      tags: [conversations]
+      x-auth-scope: admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Hidden, and being deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, id, still_in, note]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleting]
+                  id:
+                    type: string
+                  still_in:
+                    type: object
+                    required: [upload, notebooks]
+                    properties:
+                      upload:
+                        type: object
+                        nullable: true
+                        description: The stored file it was last imported from, if known
+                        properties:
+                          upload_id:
+                            type: string
+                          file_name:
+                            type: string
+                      notebooks:
+                        type: array
+                        description: Notebooks with their own searchable copy, which stays
+                        items:
+                          type: object
+                          required: [id, workspace_id, title]
+                          properties:
+                            id:
+                              type: string
+                            workspace_id:
+                              type: string
+                            title:
+                              type: string
+                  note:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/conversations/{id}/similar:
     get:
       summary: Find similar conversations
@@ -469,6 +533,66 @@ paths:
                 $ref: '#/components/schemas/UploadAccepted'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /api/uploads/{id}:
+    delete:
+      summary: Delete an upload and its conversations
+      description: |
+        Deletes the file and every conversation last imported from it.
+        Conversations that a newer upload has too stay, once that is imported,
+        unless it has only an older version of them. Any file that has the
+        deleted ones brings them back when it is imported.
+        `POST /api/admin/reindex` does that for stored uploads. Repeating the
+        call is harmless.
+      operationId: deleteUpload
+      tags: [uploads]
+      x-auth-scope: admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: The conversations are hidden, and the rest is being deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, uploadId, conversations, notebooks]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleting]
+                  uploadId:
+                    type: string
+                  conversations:
+                    type: integer
+                    description: How many conversations this call hid
+                  notebooks:
+                    type: array
+                    description: Notebooks with their own searchable copy, which stays
+                    items:
+                      type: object
+                      required: [id, workspace_id, title]
+                      properties:
+                        id:
+                          type: string
+                        workspace_id:
+                          type: string
+                        title:
+                          type: string
+                  note:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The stored uploads have to be imported again first, or that is still running
 
   /api/uploads/{id}/status:
     get:
@@ -795,6 +919,104 @@ paths:
           description: The key does not have admin scope
         '409':
           description: The reindex has not finished
+
+  /api/admin/delete-everything:
+    post:
+      summary: Delete every conversation and upload
+      description: |
+        Also clears the list of conversations that stay deleted. Notebooks, the files
+        they use and API keys stay.
+      operationId: deleteEverything
+      tags: [admin]
+      x-auth-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm:
+                  type: string
+                  enum: [delete everything]
+      responses:
+        '202':
+          description: The conversations are hidden, and the rest is being deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, conversations, kept, note]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleting]
+                  conversations:
+                    type: integer
+                  kept:
+                    type: object
+                    required: [notebooks, files]
+                    properties:
+                      notebooks:
+                        type: integer
+                      files:
+                        type: integer
+                  note:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
+
+  /api/admin/deletions:
+    get:
+      summary: What is left to delete
+      operationId: getDeletions
+      tags: [admin]
+      x-auth-scope: admin
+      responses:
+        '200':
+          description: How far it is
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [finished, conversations_left, old_records_left, jobs, problem, updated_at]
+                properties:
+                  finished:
+                    type: boolean
+                  conversations_left:
+                    type: integer
+                    description: Hidden conversations of which something is still stored
+                  old_records_left:
+                    type: integer
+                    description: Conversations whose record from before v0.5 still has to be deleted
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      required: [target, phase]
+                      properties:
+                        target:
+                          type: string
+                          description: An upload ID, or `everything`
+                        phase:
+                          type: string
+                  problem:
+                    type: string
+                    nullable: true
+                    description: Why the last step failed. It is tried again.
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The key does not have admin scope
 
   /api/telemetry:
     get:
@@ -1614,7 +1836,7 @@ components:
       properties:
         conversations:
           type: object
-          description: 'Reasons: unchanged, older_version, duplicate, no_messages, unrecognized_format, unreadable_json'
+          description: 'Reasons: unchanged, older_version, duplicate, no_messages, unrecognized_format, unreadable_json, deleted'
           additionalProperties:
             type: integer
         messages:

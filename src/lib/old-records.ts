@@ -1,17 +1,16 @@
 import { ConversationStore, conversationKey } from './conversation-store'
+import { DeletionStore } from './deletion-store'
 import type { ExtractedConversation } from './extract'
 import type { ReindexStore } from './reindex-store'
-import type { ConversationRecord, Env } from './types'
+import { OLD_RECORD_PREFIX, type ConversationRecord, type Env } from './types'
 
 /** Each record takes one read, and a run of 10 pages may make 1,000 KV calls. */
 const RECORDS_PER_PAGE = 50
-const PREFIX = 'conv:'
-
-export const recordKey = ({ id }: ConversationRecord) => PREFIX + id
+export const recordKey = ({ id }: ConversationRecord) => OLD_RECORD_PREFIX + id
 
 export interface OldRecord {
   record: ConversationRecord
-  /** Its conversation is in D1, complete or from a file. */
+  /** Nothing to copy: its conversation is in D1, complete or from a file, or was deleted. */
   inDatabase: boolean
   /** It is safe to delete the old vector: the conversation can be found without it. */
   replaced: boolean
@@ -27,30 +26,33 @@ export async function readOldRecords(
   reindex: ReindexStore,
   cursor: string | null
 ): Promise<{ records: OldRecord[]; cursor: string | null }> {
-  const page = await env.KV.list({ prefix: PREFIX, limit: RECORDS_PER_PAGE, ...(cursor ? { cursor } : {}) })
-  const values = await Promise.all(page.keys.map(async ({ name }) => parse(name, await env.KV.get(name))))
+  const page = await env.KV.list({ prefix: OLD_RECORD_PREFIX, limit: RECORDS_PER_PAGE, ...(cursor ? { cursor } : {}) })
+  const values = await Promise.all(page.keys.map(async ({ name }) => parseOldRecord(name, await env.KV.get(name))))
   const records = values.filter((record) => record !== null)
 
   const keys = await Promise.all(records.map((record) => conversationKey(record.id)))
   const stored = await new ConversationStore(db).find(keys)
   const imported = await reindex.importedUploads([...new Set(records.map((record) => record.upload_id))])
+  // KV can still show a record for a while after it was deleted.
+  const deleted = await new DeletionStore(db).deletedRecords(records.map((record, i) => ({ key: keys[i], upload_id: record.upload_id })))
   return {
     records: records.map((record, i) => {
       const known = stored.get(keys[i])
       // The old version made up an ID when the export had none. Such a conversation is in D1
       // under another ID, so what counts is that its whole file was imported.
-      const fromImportedFile = imported.has(record.upload_id)
+      const done = imported.has(record.upload_id) || deleted.has(keys[i])
       return {
         record,
-        inDatabase: fromImportedFile || (known !== undefined && (known.ready === 1 || known.uploaded_at > 0)),
-        replaced: fromImportedFile || known?.ready === 1,
+        inDatabase: done || (known !== undefined && (known.ready === 1 || known.uploaded_at > 0)),
+        replaced: done || known?.ready === 1,
       }
     }),
     cursor: page.list_complete ? null : page.cursor,
   }
 }
 
-function parse(name: string, value: string | null): ConversationRecord | null {
+/** Returns null for a notebook chunk, and for what cannot be read. */
+export function parseOldRecord(name: string, value: string | null): ConversationRecord | null {
   if (value === null) return null
   let record: Partial<ConversationRecord> | null
   try {
@@ -62,7 +64,7 @@ function parse(name: string, value: string | null): ConversationRecord | null {
   const isConversation = (record?.source === 'gpt' || record?.source === 'claude') && !record.notebook_id
   if (!isConversation || typeof record?.text !== 'string') return null
   const { title = 'Untitled Conversation', upload_id = '' } = record
-  return { ...(record as ConversationRecord), title, upload_id, id: name.slice(PREFIX.length) }
+  return { ...(record as ConversationRecord), title, upload_id, id: name.slice(OLD_RECORD_PREFIX.length) }
 }
 
 /**

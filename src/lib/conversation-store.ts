@@ -1,5 +1,6 @@
 import { avoidSplitPair, type Chunk } from './chunk'
 import type { ExtractedConversation } from './extract'
+import { RESET_AT } from './deletion-store'
 import { sha256Hex } from './hash'
 
 /** A conversation ready to be written: keyed, hashed and chunked. */
@@ -17,6 +18,8 @@ export interface StoredConversation {
   upload_id: string
   uploaded_at: number
   ready: number
+  /** 1 for a conversation that the user deleted. Then only `key` is set. */
+  deleted: number
 }
 
 export interface Upload {
@@ -47,14 +50,22 @@ export function parseVectorId(id: string): ChunkRef {
 export const conversationKey = async (id: string) => (await sha256Hex(id)).slice(0, 32)
 
 const KEYS = 'IN (SELECT value FROM json_each(?))'
+/** Fails, and so undoes the whole transaction, because there is a row 1 already. */
+const REFUSE_DELETED_UPLOAD = `INSERT INTO deletion_state (id)
+  SELECT 1 WHERE ?1 <= ${RESET_AT} OR EXISTS (SELECT 1 FROM deletion_jobs WHERE target = ?2)`
 
 export class ConversationStore {
   constructor(private readonly db: D1Database) {}
 
   async find(keys: string[]): Promise<Map<string, StoredConversation>> {
+    const json = JSON.stringify(keys)
     const { results } = await this.db
-      .prepare(`SELECT key, content_hash, update_time, upload_id, uploaded_at, ready FROM conversations WHERE key ${KEYS}`)
-      .bind(JSON.stringify(keys))
+      .prepare(
+        `SELECT key, content_hash, update_time, upload_id, uploaded_at, ready, 0 AS deleted
+         FROM conversations WHERE key ${KEYS}
+         UNION ALL SELECT key, '', 0, '', 0, 0, 1 FROM deleted_conversations WHERE key ${KEYS}`
+      )
+      .bind(json, json)
       .all<StoredConversation>()
     return new Map(results.map((row) => [row.key, row]))
   }
@@ -64,6 +75,9 @@ export class ConversationStore {
    *
    * A chunk whose text did not change keeps its `embedded` flag. Chunks past the
    * new end are listed as stale vectors.
+   *
+   * Throws, and changes nothing, if the upload was deleted while this import was
+   * running: writing first would destroy the version of an older upload.
    */
   async replace(conversations: PreparedConversation[], upload: Upload): Promise<void> {
     if (conversations.length === 0) return
@@ -74,6 +88,7 @@ export class ConversationStore {
       WHERE size.value ->> 0 = conversation_key AND n >= size.value ->> 1)`
 
     await this.db.batch([
+      this.db.prepare(REFUSE_DELETED_UPLOAD).bind(upload.uploaded_at, upload.id),
       this.db
         .prepare(`INSERT OR IGNORE INTO stale_vectors SELECT conversation_key, n FROM conversation_chunks WHERE conversation_key ${KEYS} AND ${beyondEnd}`)
         .bind(keys, sizes),
@@ -109,22 +124,45 @@ export class ConversationStore {
       this.db
         .prepare(`DELETE FROM stale_vectors WHERE conversation_key ${KEYS} AND NOT ${beyondEnd}`)
         .bind(keys, sizes),
+      // Deleted while this import was running, so it is still on the list to sweep.
+      this.db.prepare(`DELETE FROM conversations WHERE key ${KEYS} AND key IN (SELECT key FROM deleted_conversations)`).bind(keys),
     ])
   }
 
   /**
-   * Take the times of a newer export in which the content is the same. Both come
-   * from the same file, or the pair could beat a version that is really newer.
+   * Note that another upload has the same content. The newest upload that has it
+   * owns the conversation, so that deleting an older one does not delete it.
+   *
+   * The two times always come from the same file, or the pair could beat a version
+   * that is really newer. That file can be another one than the owner.
+   *
+   * Returns those that are gone, because their upload was deleted since they were found.
+   *
+   * Throws, and changes nothing, if this upload was deleted while this import was running.
    */
-  async touch(conversations: PreparedConversation[], upload: Upload): Promise<void> {
-    if (conversations.length === 0) return
-    await this.db
-      .prepare(
-        `UPDATE conversations SET update_time = newer.value ->> 1, uploaded_at = ?
-         FROM json_each(?) AS newer WHERE conversations.key = newer.value ->> 0`
-      )
-      .bind(upload.uploaded_at, JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
-      .run()
+  async touch(conversations: PreparedConversation[], upload: Upload): Promise<PreparedConversation[]> {
+    if (conversations.length === 0) return []
+    const keys = JSON.stringify(conversations.map((c) => c.key))
+    const [, , gone] = await this.db.batch<{ key: string }>([
+      this.db.prepare(REFUSE_DELETED_UPLOAD).bind(upload.uploaded_at, upload.id),
+      this.db
+        .prepare(
+          `UPDATE conversations SET
+             upload_id = CASE WHEN uploaded_at < ?1 THEN ?2 ELSE upload_id END,
+             uploaded_at = CASE WHEN (update_time, uploaded_at) < (same.value ->> 1, ?1) THEN ?1 ELSE uploaded_at END,
+             update_time = MAX(update_time, same.value ->> 1)
+           FROM json_each(?3) AS same WHERE conversations.key = same.value ->> 0`
+        )
+        .bind(upload.uploaded_at, upload.id, JSON.stringify(conversations.map((c) => [c.key, c.update_time]))),
+      this.db
+        .prepare(
+          `SELECT value AS key FROM json_each(?)
+           WHERE value NOT IN (SELECT key FROM conversations) AND value NOT IN (SELECT key FROM deleted_conversations)`
+        )
+        .bind(keys),
+    ])
+    const missing = new Set(gone.results.map((row) => row.key))
+    return conversations.filter((c) => missing.has(c.key))
   }
 
   chunksToEmbed(keys: string[]): Promise<ChunkRef[]> {

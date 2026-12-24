@@ -55,6 +55,10 @@ export interface IngestionMessage {
   resume?: ImportCheckpoint
   /** Continue importing the stored uploads again. */
   reindex?: { run: string; step: number }
+  /** Continue deleting. What is left to do is in D1. */
+  deletion?: true
+  /** Only the newest retry of a deletion is still wanted. Without this, the message always counts. */
+  retry?: string
 }
 
 // Upload progress stored in KV
@@ -80,6 +84,8 @@ export type ConversationSkipReason =
   | 'no_messages'
   | 'unrecognized_format'
   | 'unreadable_json'
+  /** The user deleted this conversation by itself, and it stays deleted. */
+  | 'deleted'
 
 export interface ImportCheckpoint {
   position: ParsePosition
@@ -111,6 +117,9 @@ export interface ConversationMetadata {
   chunk_id?: string
   content_hash?: string
 }
+
+/** KV keys of conversations from before v0.5, and of notebook chunks. */
+export const OLD_RECORD_PREFIX = 'conv:'
 
 // Full conversation record stored in KV
 export interface ConversationRecord {
