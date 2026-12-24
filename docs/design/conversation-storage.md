@@ -17,7 +17,7 @@
 | `conversations` | ID, title, source, times, content hash, the upload it came from and when that was made, `ready` flag. Without an ID in the export, the ID is derived from the content, so a retry finds the same one. When such a conversation grows, it becomes a second conversation |
 | `messages` | position, role, time, text. Very long texts are split to stay under D1's 2 MB row limit |
 | `messages_fts` | FTS5 index over `messages`, storing no second copy of the text |
-| `conversation_chunks` | first and last message position, text hash, and whether the vector for that text is stored. Notebooks already use the name `chunks` |
+| `conversation_chunks` | first and last message position, hash of the text, date and source, and whether the vector for them is stored. Notebooks already use the name `chunks` |
 | `stale_vectors` | vector IDs still to be deleted |
 
 **A cost of FTS5.** Cloudflare does not support exporting a D1 database that has virtual tables, so `wrangler d1 export` stops working, notebooks included. Its workaround is to drop the virtual table, export and recreate it. Afterwards, run the FTS5 `rebuild` command, or keyword search does not find older messages. The triggers on `messages` stay when the table is dropped, so do not drop or recreate them. Imports fail while the table is gone.

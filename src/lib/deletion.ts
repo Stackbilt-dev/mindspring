@@ -108,15 +108,20 @@ export async function isDeletedUpload(uploadId: string, r2Key: string, env: Env)
  * request made during a failure would add one more that tries every few minutes.
  */
 async function tryLater(deletions: DeletionStore, env: Env): Promise<void> {
-  const later = { delaySeconds: RETRY_SECONDS }
-  const retry = crypto.randomUUID()
-  // First, because if this fails, the one that is waiting has to stay the one that counts.
-  await env.INGESTION_QUEUE.send({ deletion: true, retry }, later)
+  let retry: string | undefined = crypto.randomUUID()
+  let waiting: string | null = null
   try {
-    await deletions.expectRetry(retry)
+    waiting = await deletions.expectRetry(retry)
   } catch (err) {
     console.error('Could not store which retry is the newest:', err)
-    await env.INGESTION_QUEUE.send({ deletion: true }, later) // Always counts, so that the work goes on
+    retry = undefined // Then it always counts, so that the work goes on
+  }
+  try {
+    // Never more than one for each message that arrives, or they would multiply while D1 is down.
+    await env.INGESTION_QUEUE.send({ deletion: true, retry }, { delaySeconds: RETRY_SECONDS })
+  } catch (err) {
+    if (retry) await deletions.expectRetry(waiting) // The one that is waiting still counts
+    throw err
   }
 }
 

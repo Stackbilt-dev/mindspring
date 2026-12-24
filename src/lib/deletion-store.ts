@@ -211,9 +211,13 @@ export class DeletionStore {
     return row!.starts
   }
 
-  /** From now on, this is the only retry that counts. */
-  expectRetry(retry: string): Promise<unknown> {
-    return this.db.prepare('UPDATE deletion_state SET retry = ?').bind(retry).run()
+  /** From now on, this is the only retry that counts. Returns the one that did before. */
+  async expectRetry(retry: string | null): Promise<string | null> {
+    const [before] = await this.db.batch<{ retry: string | null }>([
+      this.db.prepare('SELECT retry FROM deletion_state'),
+      this.db.prepare('UPDATE deletion_state SET retry = ?').bind(retry),
+    ])
+    return before.results[0].retry
   }
 
   async isExpected(retry: string): Promise<boolean> {
