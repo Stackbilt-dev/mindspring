@@ -132,6 +132,29 @@ describe('conversations deleted with an upload', () => {
     await expectLike(app, [older[0], older[2]])
   })
 
+  it('come back from an older upload also when that is imported again before the deletion has finished', async () => {
+    const app = deployment()
+    const many = (day: number) => Array.from({ length: 160 }, (_, n) => chat(`c${n}`, turns(day), day))
+    await app.upload(many(1))
+    await app.upload(many(2))
+    await reindex(app)
+    await remove(app, '/api/uploads/u2')
+    app.delays.length = 0
+    await reindex(app)
+    const { body } = await app.call('/api/admin/reindex', undefined, ADMIN_KEY)
+    expect(body).toMatchObject({ phase: 'finished', files: { imported: 1, failed: 0 }, incomplete_files: [] })
+    expect(app.delays.filter((seconds) => seconds > 0)).toEqual([]) // Nothing had to wait and try again
+    await expectLike(app, many(1))
+  })
+
+  it('are not mentioned in the reply when there are none', async () => {
+    const app = deployment()
+    await app.upload(older)
+    await app.upload(older)
+    expect((await remove(app, '/api/uploads/u1')).body).toMatchObject({ conversations: 0 })
+    expect((await remove(app, '/api/uploads/u1')).body.note).toBeUndefined()
+  })
+
   it('do not come back from their records from before v0.5, and those are deleted', async () => {
     const app = deployment()
     const record = (id: string, upload_id: string) => app.kv.set(`conv:${id}`, JSON.stringify({ id, title: 'Old', text: 'human: old words', create_time: 1, update_time: 1, source: 'claude', upload_id }))
