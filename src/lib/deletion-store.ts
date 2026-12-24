@@ -70,6 +70,20 @@ export class DeletionStore {
     return count.results[0].n
   }
 
+  /**
+   * Take conversations that were deleted by themselves off the list, or all with null, so
+   * that they can be imported again. Only from a file: their record from before v0.5 is
+   * still kept out. Returns how many.
+   */
+  async forget(key: string | null): Promise<number> {
+    const [before] = await this.db.batch<{ n: number }>([
+      this.db.prepare('SELECT COUNT(*) AS n FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+      this.db.prepare('INSERT OR IGNORE INTO deleted_with_upload SELECT key FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+      this.db.prepare('DELETE FROM deleted_conversations WHERE ?1 IS NULL OR key = ?1').bind(key),
+    ])
+    return before.results[0].n
+  }
+
   /** Whether this upload was deleted, and when everything was, or null. */
   async removed(uploadId: string): Promise<{ upload: boolean; everything: number | null }> {
     const row = await this.db
@@ -222,10 +236,11 @@ export class DeletionStore {
     const row = await this.db
       .prepare(
         `SELECT problem, updated_at, (
-           SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left, (SELECT COUNT(*) FROM old_records_to_delete) AS old_records_left
+           SELECT COUNT(*) FROM conversations_to_sweep) AS conversations_left, (SELECT COUNT(*) FROM old_records_to_delete) AS old_records_left,
+           (SELECT COUNT(*) FROM deleted_conversations) AS deleted_conversations
          FROM deletion_state`
       )
-      .first<{ problem: string | null; updated_at: string | null; conversations_left: number; old_records_left: number }>()
+      .first<{ problem: string | null; updated_at: string | null; conversations_left: number; old_records_left: number; deleted_conversations: number }>()
     const { results: jobs } = await this.db
       .prepare(`SELECT target, phase FROM deletion_jobs WHERE phase <> 'finished' ORDER BY requested_at LIMIT 50`)
       .all<{ target: string; phase: DeletionPhase }>()

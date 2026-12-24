@@ -98,7 +98,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **What is imported:** in ChatGPT, the messages on the branch of the conversation you kept, and in Claude, all messages in the export. That includes the **text of documents you attached in Claude**, and code, tool output and quoted web pages in ChatGPT. ChatGPT's other branches, hidden messages, model reasoning and Claude's tool calls cannot be searched, but stay in the uploaded file. The upload page says how many there were: keep it open until the import is done if you want to know. Images, audio and other files are only named, as `[Image]`, `[Audio]` or `[Attachment: name]`.
 - **Formats:** ChatGPT and Claude exports. Exports from other AI apps are not supported.
 - **Search:** keywords are looked up in messages, not in titles. Meaning is compared with the 100 closest passages, and `incomplete: true` says when others may be missing.
-- **Deleting has no undo.** What was deleted with an upload comes back only by importing a file that has it, and a conversation that you deleted by itself stays deleted, until you delete everything. There are no buttons for it on the web page yet.
+- **Deleting has no undo.** What was deleted with an upload comes back only by importing a file that has it, and a conversation that you deleted by itself only if you also [allow it](docs/API.md#deleting), or after you delete everything. There are no buttons for it on the web page yet.
 - **Notebooks** (`/api/v2`) are [experimental](docs/NOTEBOOKS.md).
 
 ## Development

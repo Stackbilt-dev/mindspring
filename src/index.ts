@@ -142,6 +142,7 @@ app.get('/', (c) => {
       'GET /api/admin/reindex': 'Progress, and which files are incomplete (admin)',
       'POST /api/admin/delete-everything': 'Delete every conversation and upload (admin)',
       'GET /api/admin/deletions': 'What is left to delete (admin)',
+      'POST /api/admin/deletions/forget': 'Let deleted conversations be imported again (admin)',
       'POST /api/admin/reindex/cleanup': 'Delete conversation vectors from before v0.5 (admin)',
     },
   })

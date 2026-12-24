@@ -40,7 +40,8 @@ The API takes the JSON files, not a .zip: `conversations.json`, or numbered file
 | `GET` | `/api/admin/reindex` | `admin` | Progress, and the files that failed or were imported in part. |
 | `POST` | `/api/admin/reindex/cleanup` | `admin` | Delete the conversation vectors from before v0.5. See [UPGRADING.md](UPGRADING.md). |
 | `POST` | `/api/admin/delete-everything` | `admin` | Delete every conversation and upload. Body: `{"confirm": "delete everything"}`. |
-| `GET` | `/api/admin/deletions` | `admin` | What is left to delete, and the last problem. |
+| `GET` | `/api/admin/deletions` | `admin` | What is left to delete, the last problem, and how many conversations stay deleted, whatever is imported. |
+| `POST` | `/api/admin/deletions/forget` | `admin` | Let conversations that you deleted by themselves be imported again. Body: `{"id": "..."}`, or `{"all": true}`. See "Deleting". |
 
 ## System
 
@@ -65,11 +66,24 @@ Deleting needs an `admin` key and has no undo. The conversations are hidden as s
   Any file that has the deleted conversations brings them back when it is imported: the same one uploaded again, a newer export, or older uploads with `POST /api/admin/reindex`.
 - **Everything:** notebooks and the files they use stay.
 
-A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID, and also of the IDs of conversations that you deleted with an upload. Only "delete everything" clears that list. If you upload an export again after that, delete private conversations again too.
+A conversation that you deleted by itself stays deleted when you upload an export that contains it. **So delete a private conversation that way, and before you delete its upload:** afterwards MindSpring does not know it any more, and another file can bring it back. To make that possible, MindSpring keeps part of a hash of its ID, and also of the IDs of conversations that you deleted with an upload. "Delete everything" clears that list. If you upload an export again after that, delete private conversations again too.
+
+To delete one:
 
 ```bash
 curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
 ```
+
+**To get back a conversation that you deleted by itself,** you need an export that contains it. Take the conversation off the list, and upload the export again:
+
+```bash
+curl -X POST "$MINDSPRING_URL/api/admin/deletions/forget" \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" -d '{"id": "<id>"}'
+```
+
+If its file is still stored, `POST /api/admin/reindex` imports it without a new upload. If such a run is unfinished, wait for it, and then start a new one.
+
+**`{"all": true}` instead of an ID clears the whole list.** That includes conversations that you deleted because they are private: any later import of a file that has them brings them back, and you have to delete them again.
 
 Some copies are out of reach: D1's own history (7 days on the free plan, 30 on the paid one), text in notebooks, and your own copies of the export. See the [full list](design/deletion.md#what-deleting-does-not-reach).
 

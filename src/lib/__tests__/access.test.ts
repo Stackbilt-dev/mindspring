@@ -26,6 +26,7 @@ const WRITES: Record<string, string> = {
   'POST /api/admin/reindex': 'admin',
   'POST /api/admin/reindex/cleanup': 'admin',
   'POST /api/admin/delete-everything': 'admin',
+  'POST /api/admin/deletions/forget': 'admin',
   'DELETE /api/conversations/:id': 'admin',
   'DELETE /api/uploads/:id': 'admin',
   'POST /api/uploads': 'ingest',
