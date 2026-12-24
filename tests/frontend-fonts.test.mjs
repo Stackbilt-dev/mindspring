@@ -7,7 +7,7 @@ const files = readdirSync(folder, { recursive: true }).map((file) => file.replac
 
 describe('the web page', () => {
   it('names no other server', () => {
-    // Any address, however it is used. An address that a script puts together from parts is not seen here.
+    // Any address with a dot in its host name, however it is used. One that a script puts together from parts is not seen here.
     const address = /(?:[a-z]+:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi
     const texts = files.filter((file) => /\.(css|html|js)$/.test(file))
     expect(texts).toContain('styles.css')
