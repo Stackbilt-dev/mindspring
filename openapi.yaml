@@ -539,11 +539,11 @@ paths:
     delete:
       summary: Delete an upload and its conversations
       description: |
-        Deletes the file and every conversation last imported from it, even if
-        an older upload contains it too. Conversations that a newer upload
-        contains, in this version or a newer one, stay. The deleted ones stay
-        deleted, unless `POST /api/admin/deletions/forget` allows them again.
-        Repeating the call is harmless.
+        Deletes the file and every conversation last imported from it.
+        Conversations that a newer upload has stay, once that is imported. Any
+        file that has the deleted ones brings them back when it is imported.
+        `POST /api/admin/reindex` does that for older uploads. Repeating the call
+        is harmless.
       operationId: deleteUpload
       tags: [uploads]
       x-auth-scope: admin
@@ -935,7 +935,7 @@ paths:
     post:
       summary: Delete every conversation and upload
       description: |
-        Also forgets which conversations were deleted before. Notebooks, the files
+        Also clears the list of conversations that stay deleted. Notebooks, the files
         they use and API keys stay.
       operationId: deleteEverything
       tags: [admin]
@@ -1007,7 +1007,7 @@ paths:
                     description: Conversations whose record from before v0.5 still has to be deleted
                   deleted_conversations:
                     type: integer
-                    description: Deleted conversations that no import brings back
+                    description: Conversations deleted by themselves, which no import brings back
                   jobs:
                     type: array
                     items:
@@ -1034,7 +1034,7 @@ paths:
 
   /api/admin/deletions/forget:
     post:
-      summary: Let deleted conversations be imported again
+      summary: Let conversations that were deleted by themselves be imported again
       description: Restores nothing by itself. The next import of a file that contains them does.
       operationId: forgetDeletedConversations
       tags: [admin]
@@ -1053,7 +1053,7 @@ paths:
                 all:
                   type: boolean
                   enum: [true]
-                  description: Every deleted conversation, including those deleted on purpose
+                  description: Every conversation on the list, also those deleted because they are private
       responses:
         '200':
           description: They can be imported again
@@ -1074,9 +1074,7 @@ paths:
         '403':
           description: The key does not have admin scope
         '404':
-          description: This conversation was not deleted
-        '409':
-          description: An upload is still being deleted
+          description: This conversation was not deleted by itself
 
   /api/telemetry:
     get:

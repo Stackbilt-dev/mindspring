@@ -15,14 +15,15 @@ const forget = (app: App, body: unknown, key = ADMIN_KEY) => app.call(FORGET, bo
 const ids = (app: App) => app.all('SELECT id FROM conversations ORDER BY id').map((row) => row.id)
 
 describe('importing deleted conversations again', () => {
-  it('brings back what was deleted with an upload, and all of it can be found', async () => {
+  it('brings back all that were deleted by themselves, and they can be found', async () => {
     const app = deployment()
     await app.upload(file)
+    for (const id of ['a', 'b', 'c']) await remove(app, `/api/conversations/${id}`)
     await remove(app, '/api/uploads/u1')
     await app.deliver()
     expect((await app.upload(file)).status.skipped.conversations).toEqual({ deleted: 3 })
 
-    expect(await forget(app, { all: true })).toMatchObject({ status: 200, body: { forgotten: 3, note: expect.stringContaining('deleted on purpose') } })
+    expect(await forget(app, { all: true })).toMatchObject({ status: 200, body: { forgotten: 3, note: expect.stringContaining('private') } })
     expect((await app.upload(file)).status).toMatchObject({ status: 'completed', indexedConversations: 3 })
     const fresh = deployment()
     await fresh.upload(file)
@@ -67,18 +68,16 @@ describe('importing deleted conversations again', () => {
     app.checkIndex()
   })
 
-  it('waits for the deletion of an upload, which would put conversations on the list again', async () => {
+  it('works while an upload is being deleted, and that puts nothing on the list', async () => {
     const app = deployment()
-    app.kv.set('conv:old', JSON.stringify({ id: 'old', title: 'Old', text: 'human: hello', create_time: 1, update_time: 1, source: 'claude', upload_id: 'u1' }))
     await app.upload(file)
-    await app.call('/api/admin/reindex', {}, ADMIN_KEY)
-    await app.deliver()
+    await remove(app, '/api/conversations/a')
     await remove(app, '/api/uploads/u1')
-    for (const body of [{ all: true }, { id: 'a' }]) expect((await forget(app, body)).status).toBe(409)
+    expect(await forget(app, { all: true })).toMatchObject({ status: 200, body: { forgotten: 1 } })
     await app.deliver()
-    const { deleted_conversations } = (await app.call('/api/admin/deletions', undefined, ADMIN_KEY)).body
-    expect((await forget(app, { all: true })).body.forgotten).toBe(deleted_conversations)
-    expect(app.all('SELECT * FROM deleted_conversations')).toEqual([])
+    expect((await app.call('/api/admin/deletions', undefined, ADMIN_KEY)).body.deleted_conversations).toBe(0)
+    await app.upload(file)
+    expect(ids(app)).toEqual(['a', 'b', 'c'])
   })
 
   it('does nothing without an admin key or a clear request', async () => {
