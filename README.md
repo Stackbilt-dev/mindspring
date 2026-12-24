@@ -80,7 +80,7 @@ MindSpring includes a vanilla HTML/CSS/JS single-page application served as stat
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 22.19 or later
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) (`npm i -g wrangler`)
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) (Workers paid plan for Queue + AI + Vectorize)
 
