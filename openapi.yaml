@@ -232,6 +232,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/conversations/{id}:
     get:
@@ -252,6 +254,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
     delete:
       summary: Delete a conversation for good
@@ -317,6 +321,8 @@ paths:
           description: The key does not have admin scope
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/conversations/{id}/similar:
     get:
@@ -357,6 +363,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/SearchFailed'
 
@@ -451,6 +459,8 @@ paths:
                     type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/uploads/{id}/part:
     post:
@@ -495,6 +505,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/uploads/{id}/complete:
     post:
@@ -534,6 +546,8 @@ paths:
                 $ref: '#/components/schemas/UploadAccepted'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/uploads/{id}:
     delete:
@@ -594,6 +608,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The stored uploads have to be imported again first, or that is still running
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/uploads/{id}/status:
     get:
@@ -612,6 +628,8 @@ paths:
                 $ref: '#/components/schemas/UploadProgress'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/stats:
     get:
@@ -1172,6 +1190,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notebook'
+        '429':
+          $ref: '#/components/responses/RateLimited'
     post:
       summary: Create notebook
       operationId: createNotebookV2
@@ -1192,6 +1212,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Notebook'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/search:
     post:
@@ -1231,6 +1253,8 @@ paths:
                     $ref: '#/components/schemas/SearchNote'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/SearchFailed'
 
@@ -1246,6 +1270,8 @@ paths:
       responses:
         '200':
           description: Notebook source inventory
+        '429':
+          $ref: '#/components/responses/RateLimited'
     post:
       summary: Register source upload
       operationId: registerSourceUploadV2
@@ -1263,6 +1289,8 @@ paths:
       responses:
         '202':
           description: Source accepted and ingestion queued
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/chat:
     post:
@@ -1289,6 +1317,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/SearchFailed'
 
@@ -1310,6 +1340,8 @@ paths:
                 $ref: '#/components/schemas/Notebook'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
     patch:
       summary: Update notebook
       operationId: updateNotebookV2
@@ -1329,6 +1361,8 @@ paths:
           description: Updated notebook
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
     delete:
       summary: Soft-delete notebook
       operationId: deleteNotebookV2
@@ -1342,6 +1376,8 @@ paths:
           description: Notebook soft-deleted
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/sources/{sourceId}:
     get:
@@ -1363,6 +1399,8 @@ paths:
           description: Source details
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/search:
     post:
@@ -1405,6 +1443,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/SearchFailed'
 
@@ -1429,6 +1469,8 @@ paths:
           description: Raw chunk diagnostics for notebook
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/artifacts:
     get:
@@ -1442,6 +1484,8 @@ paths:
       responses:
         '200':
           description: Artifact list
+        '429':
+          $ref: '#/components/responses/RateLimited'
     post:
       summary: Build studio artifact
       operationId: buildArtifactV2
@@ -1459,6 +1503,8 @@ paths:
       responses:
         '201':
           description: Artifact created
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           description: The chat model failed. Nothing was saved.
           content:
@@ -1492,6 +1538,8 @@ paths:
           description: Artifact details
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v2/workspaces/{workspaceId}/notebooks/{notebookId}/jobs/{jobId}:
     get:
@@ -1512,6 +1560,8 @@ paths:
                 $ref: '#/components/schemas/IngestionJobStatus'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
 components:
   securitySchemes:
