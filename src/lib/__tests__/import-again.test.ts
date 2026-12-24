@@ -22,7 +22,7 @@ describe('importing deleted conversations again', () => {
     await app.deliver()
     expect((await app.upload(file)).status.skipped.conversations).toEqual({ deleted: 3 })
 
-    expect(await forget(app, { all: true })).toMatchObject({ status: 200, body: { forgotten: 3 } })
+    expect(await forget(app, { all: true })).toMatchObject({ status: 200, body: { forgotten: 3, note: expect.stringContaining('deleted on purpose') } })
     expect((await app.upload(file)).status).toMatchObject({ status: 'completed', indexedConversations: 3 })
     const fresh = deployment()
     await fresh.upload(file)

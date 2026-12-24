@@ -28,7 +28,7 @@ export async function importItems(items: unknown[], upload: Upload, env: Env, re
 }
 
 /**
- * Store conversations, writing nothing for unchanged ones.
+ * Store conversations. For unchanged ones, write only that this upload has them too.
  *
  * Safe to repeat after a crash at any point: a conversation is `ready` only when
  * its rows and vectors are complete, and vector IDs are the same every time.
@@ -58,13 +58,14 @@ export async function importConversations(
   const stored = await store.find([...incoming.keys()])
   const changed: PreparedConversation[] = []
   const unfinished: PreparedConversation[] = []
-  const newerTime: PreparedConversation[] = []
+  const same: PreparedConversation[] = []
   for (const conversation of incoming.values()) {
     const known = stored.get(conversation.key)
     if (!known) changed.push(conversation)
     else if (known.deleted) report.skipConversation(null, 'deleted') // Its ID is not kept
     else if (known.content_hash === conversation.content_hash) {
-      if (known.update_time < conversation.update_time) newerTime.push(conversation)
+      const isLater = known.uploaded_at < upload.uploaded_at && known.upload_id !== upload.id
+      if (isLater || known.update_time < conversation.update_time) same.push(conversation)
       if (!known.ready) unfinished.push(conversation)
       else if (known.upload_id === upload.id) report.indexed() // Stored before this upload was retried
       else report.skipConversation(conversation.id, 'unchanged')
@@ -76,11 +77,11 @@ export async function importConversations(
     } else changed.push(conversation)
   }
 
-  await store.touch(newerTime, upload)
   await store.replace(changed, upload)
   const written = [...changed, ...unfinished]
-  if (written.length === 0) return
-  await syncVectors(written, store, env)
+  if (written.length > 0) await syncVectors(written, store, env)
+  // Last, because a retry counts what this upload owns as stored by it.
+  await store.touch(same, upload)
   written.forEach(() => report.indexed())
 }
 

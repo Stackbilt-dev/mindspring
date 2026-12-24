@@ -98,8 +98,9 @@ admin.post('/deletions/forget', async (c) => {
     return c.json({ error: 'An upload is still being deleted. Wait until GET /api/admin/deletions says that it has finished.' }, 409)
   }
   if (id !== null && forgotten === 0) return c.json({ error: 'This conversation is not on the list of deleted ones.' }, 404)
-  const note = 'Upload an export that has them again. If the file is still stored, POST /api/admin/reindex imports it again.'
-  return c.json({ forgotten, note })
+  const how = 'Upload an export that has them again. If the file is still stored, POST /api/admin/reindex imports it again, once no earlier run of it is unfinished.'
+  const all = ' This includes conversations that you deleted on purpose: any import of a file that has them brings them back. Delete those again afterwards.'
+  return c.json({ forgotten, note: id === null ? how + all : how })
 })
 
 const CURSOR_ERROR = 'Send a JSON object. cursor must be a string.'
