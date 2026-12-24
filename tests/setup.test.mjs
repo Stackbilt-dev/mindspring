@@ -113,13 +113,13 @@ describe('npm run setup', () => {
     state.indexes.set('mindspring-messages', { options: [], metadata: ['source string'] })
     install()
     expect(state.indexes.get('mindspring-messages').metadata).toEqual(['source string', 'create_time number'])
-    expect(state.log).toContain('cannot be filtered by create_time')
+    expect(state.log).toContain('If conversations are already in the index mindspring-messages, filters by create_time will leave them out.')
     state.log = ''
     install()
-    expect(state.log).not.toContain('cannot be filtered')
+    expect(state.log).not.toContain('will leave them out')
     const fresh = account()
     fresh.install()
-    expect(fresh.state.log).not.toContain('cannot be filtered')
+    expect(fresh.state.log).not.toContain('will leave them out')
   })
 
   it('uses the names in wrangler.toml, which has no IDs of anybody', () => {

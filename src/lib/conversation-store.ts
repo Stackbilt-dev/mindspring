@@ -13,7 +13,7 @@ export interface PreparedConversation extends ExtractedConversation {
 
 /**
  * What Vectorize can filter by. Each property needs a metadata index from before the
- * vector was stored (tools/setup.mjs), so a new one also means storing every vector again (docs/UPGRADING.md has a way).
+ * vector was stored (tools/setup.mjs), so a new one also means storing every vector again.
  */
 export type ChunkMetadata = { source: ExtractedConversation['source']; create_time?: number }
 
@@ -137,18 +137,28 @@ export class ConversationStore {
   }
 
   /**
-   * Take the times of a newer export in which the content is the same. Both come
-   * from the same file, or the pair could beat a version that is really newer.
+   * Note that another upload has the same content. The newest upload that has it
+   * owns the conversation, so that deleting an older one does not delete it.
+   *
+   * The two times always come from the same file, or the pair could beat a version
+   * that is really newer. That file can be another one than the owner.
+   *
+   * Throws, and changes nothing, if the upload was deleted while this import was running.
    */
   async touch(conversations: PreparedConversation[], upload: Upload): Promise<void> {
     if (conversations.length === 0) return
-    await this.db
-      .prepare(
-        `UPDATE conversations SET update_time = newer.value ->> 1, uploaded_at = ?
-         FROM json_each(?) AS newer WHERE conversations.key = newer.value ->> 0`
-      )
-      .bind(upload.uploaded_at, JSON.stringify(conversations.map((c) => [c.key, c.update_time])))
-      .run()
+    await this.db.batch([
+      this.db.prepare(REFUSE_DELETED_UPLOAD).bind(upload.uploaded_at, upload.id),
+      this.db
+        .prepare(
+          `UPDATE conversations SET
+             upload_id = CASE WHEN uploaded_at < ?1 THEN ?2 ELSE upload_id END,
+             uploaded_at = CASE WHEN (update_time, uploaded_at) < (same.value ->> 1, ?1) THEN ?1 ELSE uploaded_at END,
+             update_time = MAX(update_time, same.value ->> 1)
+           FROM json_each(?3) AS same WHERE conversations.key = same.value ->> 0`
+        )
+        .bind(upload.uploaded_at, upload.id, JSON.stringify(conversations.map((c) => [c.key, c.update_time]))),
+    ])
   }
 
   chunksToEmbed(keys: string[]): Promise<ChunkRef[]> {

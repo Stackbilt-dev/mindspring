@@ -87,7 +87,7 @@ export function setup({ run, log, config, withFiles }) {
     for (const [property, type] of Object.entries(metadata)) {
       if (existing.includes(property)) continue
       must(['vectorize', 'create-metadata-index', name, `--property-name=${property}`, `--type=${type}`])
-      if (indexes.has(name) && binding === 'CONVERSATION_INDEX') log(`Conversations that are already in the index ${name} cannot be filtered by ${property}. See docs/UPGRADING.md.`)
+      if (indexes.has(name) && binding === 'CONVERSATION_INDEX') log(`If conversations are already in the index ${name}, filters by ${property} will leave them out. Open an issue before you try to fix that: https://github.com/Stackbilt-dev/mindspring/issues`)
     }
   }
 
