@@ -66,18 +66,22 @@ Deleting needs an `admin` key and cannot be undone. The conversations are hidden
 
 A deleted conversation stays deleted when you upload an export that contains it. To make that possible, MindSpring keeps part of a hash of its ID. "Delete everything" clears that list.
 
-**To get a deleted conversation back,** you need an export that contains it. Take it off the list, or all of them with `{"all": true}`, and upload the export again. If its file is still stored, `POST /api/admin/reindex` imports it without a new upload.
+To delete one:
+
+```bash
+curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+**To get a deleted conversation back,** you need an export that contains it. Take the conversation off the list, and upload the export again:
 
 ```bash
 curl -X POST "$MINDSPRING_URL/api/admin/deletions/forget" \
   -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" -d '{"id": "<id>"}'
 ```
 
-To delete one:
+If its file is still stored, `POST /api/admin/reindex` imports it without a new upload. If such a run is unfinished, wait for it, and then start a new one.
 
-```bash
-curl -X DELETE "$MINDSPRING_URL/api/conversations/<id>" -H "Authorization: Bearer $ADMIN_KEY"
-```
+**`{"all": true}` instead of an ID clears the whole list.** That includes conversations that you deleted on purpose, for example because they are private: any later import of a file that has them brings them back, and you have to delete them again.
 
 Some copies are out of reach: D1's own history (7 days on the free plan, 30 on the paid one), text in notebooks, and your own copies of the export. See the [full list](design/deletion.md#what-deleting-does-not-reach).
 

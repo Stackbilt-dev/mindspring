@@ -258,7 +258,8 @@ paths:
       description: |
         Hides it at once and deletes its text, keyword index, vectors and old
         records in the background. It stays deleted when an export contains it
-        again. The uploaded file stays. Repeating the call is harmless.
+        again, unless `POST /api/admin/deletions/forget` allows it. The uploaded
+        file stays. Repeating the call is harmless.
       operationId: deleteConversation
       tags: [conversations]
       x-auth-scope: admin
@@ -541,7 +542,8 @@ paths:
         Deletes the file and every conversation last imported from it, even if
         an older upload contains it too. Conversations that a newer upload
         contains, in this version or a newer one, stay. The deleted ones stay
-        deleted. Repeating the call is harmless.
+        deleted, unless `POST /api/admin/deletions/forget` allows them again.
+        Repeating the call is harmless.
       operationId: deleteUpload
       tags: [uploads]
       x-auth-scope: admin
@@ -1051,7 +1053,7 @@ paths:
                 all:
                   type: boolean
                   enum: [true]
-                  description: Every deleted conversation
+                  description: Every deleted conversation, including those deleted on purpose
       responses:
         '200':
           description: They can be imported again

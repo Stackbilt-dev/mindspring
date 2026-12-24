@@ -1,6 +1,6 @@
 # Deleting conversations and uploads
 
-**Status: the rules were approved on 2026-12-22.** Limits were read on developers.cloudflare.com on 2026-12-22. Nothing here has run on a real Cloudflare account, including whether D1 there accepts the FTS5 setting below.
+**Status: the rules were approved on 2026-12-22, and importing deleted conversations again on 2026-12-23.** Limits were read on developers.cloudflare.com on 2026-12-22. Nothing here has run on a real Cloudflare account, including whether D1 there accepts the FTS5 setting below.
 
 ## Rules
 
@@ -9,7 +9,7 @@
 - **Deleted conversations stay deleted.** An import that finds one again skips it and counts it as `deleted`. For this, MindSpring keeps 32 hex characters of a SHA-256 hash of its ID, and nothing else about it.
 - **Everything** (`POST /api/admin/delete-everything`): all conversations and uploads go, and the list of deleted conversations too, so they can be imported again. Notebooks stay, with the files they use and their searchable copies.
 - All three need an `admin` key. Deleting is final: only an export that you still have can bring a conversation back.
-- **To import a deleted conversation again** (`POST /api/admin/deletions/forget`), it is taken off that list first, alone or with all others. While an upload is being deleted this is refused (409), because that still adds to the list.
+- **To import a deleted conversation again** (`POST /api/admin/deletions/forget`), it is taken off that list first, alone or with all others. While an upload is being deleted this is refused (409), because that still adds to the list. Taking all of them off also lets in those that were deleted on purpose, and the reply says so.
 
 "Last imported from" means the newest upload that contains the stored version. A later export with the same content is counted as `unchanged` and takes the conversation over. The maintainer approved that on 2026-12-23: before, deleting the first of several exports deleted most of the history, although a newer one had it too. So:
 
