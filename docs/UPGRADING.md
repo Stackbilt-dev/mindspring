@@ -29,7 +29,7 @@ You can also deploy with `npx wrangler deploy`. Then do the first step of both s
 
 Conversations are now stored in D1 and in a new Vectorize index. Those from earlier versions have to be imported again, from the uploads that are still in R2. You need the D1 database for this, also if you had left it out before.
 
-1. Before deploying, create the index and the tables:
+1. Before deploying, create the index and the tables. If you have no D1 database yet, first run `npx wrangler d1 create mindspring-db`:
 
    ```bash
    npx wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine
