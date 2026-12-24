@@ -143,11 +143,14 @@ export class ConversationStore {
    * The two times always come from the same file, or the pair could beat a version
    * that is really newer. That file can be another one than the owner.
    *
-   * Throws, and changes nothing, if the upload was deleted while this import was running.
+   * Returns those that are gone, because their upload was deleted since they were found.
+   *
+   * Throws, and changes nothing, if this upload was deleted while this import was running.
    */
-  async touch(conversations: PreparedConversation[], upload: Upload): Promise<void> {
-    if (conversations.length === 0) return
-    await this.db.batch([
+  async touch(conversations: PreparedConversation[], upload: Upload): Promise<PreparedConversation[]> {
+    if (conversations.length === 0) return []
+    const keys = JSON.stringify(conversations.map((c) => c.key))
+    const [, , gone] = await this.db.batch<{ key: string }>([
       this.db.prepare(REFUSE_DELETED_UPLOAD).bind(upload.uploaded_at, upload.id),
       this.db
         .prepare(
@@ -158,7 +161,15 @@ export class ConversationStore {
            FROM json_each(?3) AS same WHERE conversations.key = same.value ->> 0`
         )
         .bind(upload.uploaded_at, upload.id, JSON.stringify(conversations.map((c) => [c.key, c.update_time]))),
+      this.db
+        .prepare(
+          `SELECT value AS key FROM json_each(?)
+           WHERE value NOT IN (SELECT key FROM conversations) AND value NOT IN (SELECT key FROM deleted_conversations)`
+        )
+        .bind(keys),
     ])
+    const missing = new Set(gone.results.map((row) => row.key))
+    return conversations.filter((c) => missing.has(c.key))
   }
 
   chunksToEmbed(keys: string[]): Promise<ChunkRef[]> {
