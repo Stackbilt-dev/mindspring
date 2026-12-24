@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { d1 } from './d1.mjs'
-import { emptySearchNote, listChunkIds, notebookExists } from '../src/lib/v2-store'
+import { emptySearchNote, getNotebook, listChunkIds, listNotebooks, notebookExists } from '../src/lib/v2-store'
 
 let env
 
@@ -37,6 +37,33 @@ describe('notebook SQL', () => {
     expect(await emptySearchNote(env, 'w')).toContain('not searchable yet')
     for (const id of ['empty', 'other', 'deleted']) expect(await emptySearchNote(env, 'w', id)).toBeNull()
     expect(await emptySearchNote(env, 'nowhere')).toBeNull()
+  })
+
+  it('counts the sources and chunks of each notebook', async () => {
+    const counts = ({ id, source_count, chunk_count }) => [id, source_count, chunk_count]
+    env.DB.sqlite.exec(`INSERT INTO sources (id, workspace_id, notebook_id, title, type, r2_object_key, content_hash, created_at, deleted_at)
+      VALUES ('s2', 'w', 'full', 't', 'txt', 'k', 'h', '', NULL), ('s3', 'w', 'full', 't', 'txt', 'k', 'h', '', 'now')`)
+    expect((await listNotebooks(env, 'w')).map(counts).sort()).toEqual([['empty', 0, 0], ['full', 2, 5]])
+    expect(counts(await getNotebook(env, 'w', 'full'))).toEqual(['full', 2, 5])
+    for (const id of ['other', 'deleted']) expect(await getNotebook(env, 'w', id)).toBeNull()
+  })
+
+  it('counts a notebook with 1,000 sources quickly', async () => {
+    const numbers = 'WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5000)'
+    env.DB.sqlite.exec(`${numbers} INSERT INTO sources (id, workspace_id, notebook_id, title, type, r2_object_key, content_hash, created_at)
+      SELECT 'many' || n, 'w', 'full', 't', 'txt', 'k', 'h', '' FROM i WHERE n <= 1000`)
+    env.DB.sqlite.exec(`${numbers} INSERT INTO chunks (id, workspace_id, notebook_id, source_id, content, chunk_hash, char_start, char_end, created_at)
+      SELECT 'many' || n, 'w', 'full', 'many' || (1 + n % 1000), 'x', n, 0, 1, '' FROM i`)
+    const started = performance.now()
+    expect((await listNotebooks(env, 'w')).find((n) => n.id === 'full')).toMatchObject({ source_count: 1001, chunk_count: 5005 })
+    expect(await getNotebook(env, 'w', 'full')).toMatchObject({ source_count: 1001, chunk_count: 5005 })
+    // A few milliseconds. Pairing every source with every chunk takes seconds.
+    expect(performance.now() - started).toBeLessThan(1000)
+  }, 60_000)
+
+  it('counts chunks from an index, without reading other notebooks', () => {
+    const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM chunks WHERE notebook_id = 'full'").all()
+    expect(plan.map((step) => step.detail)).toEqual([expect.stringContaining('COVERING INDEX idx_chunks_notebook')])
   })
 
   it('pages through chunk IDs in order', async () => {

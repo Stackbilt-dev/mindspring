@@ -133,6 +133,13 @@ export async function createSource(
   }
 }
 
+/** Counted separately: joining both tables would pair every source with every chunk. */
+const NOTEBOOK_WITH_COUNTS = `SELECT
+         n.id, n.workspace_id, n.title, n.description, n.type, n.instructions, n.created_at, n.updated_at, n.deleted_at,
+         (SELECT COUNT(*) FROM sources s WHERE s.notebook_id = n.id AND s.deleted_at IS NULL) AS source_count,
+         (SELECT COUNT(*) FROM chunks c WHERE c.notebook_id = n.id) AS chunk_count
+       FROM notebooks n`
+
 export async function listNotebooks(
   env: Env,
   workspaceId: string
@@ -140,15 +147,8 @@ export async function listNotebooks(
   const db = requireDb(env)
   const rows = await db
     .prepare(
-      `SELECT
-         n.id, n.workspace_id, n.title, n.description, n.type, n.instructions, n.created_at, n.updated_at, n.deleted_at,
-         COUNT(DISTINCT s.id) AS source_count,
-         COUNT(DISTINCT c.id) AS chunk_count
-       FROM notebooks n
-       LEFT JOIN sources s ON s.notebook_id = n.id AND s.deleted_at IS NULL
-       LEFT JOIN chunks c ON c.notebook_id = n.id
+      `${NOTEBOOK_WITH_COUNTS}
        WHERE n.workspace_id = ? AND n.deleted_at IS NULL
-       GROUP BY n.id
        ORDER BY n.updated_at DESC`
     )
     .bind(workspaceId)
@@ -165,15 +165,8 @@ export async function getNotebook(
   const db = requireDb(env)
   const row = await db
     .prepare(
-      `SELECT
-         n.id, n.workspace_id, n.title, n.description, n.type, n.instructions, n.created_at, n.updated_at, n.deleted_at,
-         COUNT(DISTINCT s.id) AS source_count,
-         COUNT(DISTINCT c.id) AS chunk_count
-       FROM notebooks n
-       LEFT JOIN sources s ON s.notebook_id = n.id AND s.deleted_at IS NULL
-       LEFT JOIN chunks c ON c.notebook_id = n.id
-       WHERE n.workspace_id = ? AND n.id = ? AND n.deleted_at IS NULL
-       GROUP BY n.id`
+      `${NOTEBOOK_WITH_COUNTS}
+       WHERE n.workspace_id = ? AND n.id = ? AND n.deleted_at IS NULL`
     )
     .bind(workspaceId, notebookId)
     .first<NotebookRecord & { source_count: number; chunk_count: number }>()
