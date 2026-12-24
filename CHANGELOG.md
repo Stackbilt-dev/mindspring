@@ -8,9 +8,9 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 `npm run setup` creates the indexes and tables that the first two steps are about, and deploys. The rewrite of notebook content and the import of stored uploads are still up to you.
 
-- Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Upgrading notebooks to v0.5" in the README. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
+- Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Notebooks" in docs/UPGRADING.md. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 - Create the new conversation index with `wrangler vectorize create mindspring-messages --dimensions=512 --metric=cosine`, then run `wrangler d1 migrations apply mindspring-db --remote`, both before you deploy.
-- After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Upgrading conversations to v0.5" in the README.
+- After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Conversations" in docs/UPGRADING.md.
 
 ### Breaking
 
@@ -54,12 +54,14 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 - The upload page takes the export .zip from ChatGPT or Claude, and several files at once, such as `conversations-000.json`, `conversations-001.json` and so on. Your browser opens the .zip and uploads only the conversations. When the limit on requests is reached, the page waits and goes on.
 - `npm run setup` creates everything MindSpring needs in your Cloudflare account, applies migrations and deploys. It can be run again to update.
 - The first admin key is the `ADMIN_KEY` secret of the Worker, set when it is deployed, instead of a record you write to KV by hand. Keys that are in KV keep working.
-- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Conversations that were deleted by themselves stay deleted when an export contains them again, and the upload status counts them as `deleted`. Those deleted with an upload come back when another file that has them is imported. `GET /api/admin/deletions` shows what is left. See "Deleting" in the README for what this does not reach.
+- Deleting. `DELETE /api/conversations/:id` deletes one conversation, `DELETE /api/uploads/:id` an uploaded file and the conversations last imported from it, and `POST /api/admin/delete-everything` all conversations and uploads. All need an `admin` key. Conversations that were deleted by themselves stay deleted when an export contains them again, and the upload status counts them as `deleted`. Those deleted with an upload come back when another file that has them is imported. `GET /api/admin/deletions` shows what is left. See [Deleting](docs/API.md#deleting) for what this does not reach.
 - `POST /api/admin/reindex` imports every stored upload again, one file at a time, oldest first. It continues after a crash, waits when the daily Workers AI allowance is used up, and then copies the conversations whose file is gone from their old records. `GET /api/reindex` and the search page show progress. `POST /api/admin/reindex/cleanup` deletes the old conversation vectors afterwards.
 
 ### Changed
 
-- `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace of the Worker that is deployed, and its D1 database if that has the name in `wrangler.toml`. If you changed this file, read [Updating](README.md#updating) first.
+- Cloudflare's own log keeps only error messages, for up to 7 days. They can quote a few words of your text. By default it also holds the address of every request, with what you searched for, and headers with IP addresses. To change this, edit `[observability]` in `wrangler.toml`.
+- The README is about searching your conversations. The API is in docs/API.md, the upgrade steps in docs/UPGRADING.md, and notebooks, which are now marked as experimental, in docs/NOTEBOOKS.md.
+- `wrangler.toml` has no resource IDs. Wrangler keeps using the KV namespace of the Worker that is deployed, and its D1 database if that has the name in `wrangler.toml`. If you changed this file, read [UPGRADING.md](docs/UPGRADING.md) first.
 - The variables `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` and `BATCH_SIZE` are gone. The code did not read them.
 - Search combines meaning and keywords. A query of three words or more that appears word for word in at most 10 conversations puts those first, so a pasted error message finds its conversation. Otherwise a message is a keyword match only if it has about a third of the query, where rare words count more.
 - **Breaking:** in conversation search, "similar" and chat sources, `score` is `null` when only keywords matched. Results are not sorted by `score`. Clients that calculate with it must handle `null`.

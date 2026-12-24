@@ -4,9 +4,7 @@ import type { Env, AppVariables } from './types'
 /**
  * TelemetryCollector — structured event logging to KV.
  *
- * Mirrors EdgeStack's FLOW_LOGS pattern: each event is a
- * RunTelemetryEnvelope stored in KV with a time-sortable key.
- * Events surface in the Architect Engine's agent-facing summaries.
+ * Each event is stored in KV with a time-sortable key.
  *
  * KV key format: flowlog:{ISO-timestamp}:{requestId}
  * TTL: 7 days (configurable)

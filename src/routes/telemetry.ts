@@ -5,7 +5,7 @@ import type { TelemetryEnvelope } from '../lib/telemetry'
 /**
  * Telemetry query routes — admin-only.
  *
- * Exposes structured flow log entries from KV so the Architect
+ * Exposes structured flow log entries from KV so an agent
  * Worker can pull telemetry without direct KV access.
  *
  * GET /api/telemetry          — List recent events
