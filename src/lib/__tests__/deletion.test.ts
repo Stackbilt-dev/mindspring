@@ -342,7 +342,7 @@ describe('deleting everything', () => {
     await app.upload([secret('c', 'zebra')])
     app.store('# zebra', 'zebra.md')
     app.kv.set('upload:broken', 'zebra')
-    for (const key of ['processed:zebra', 'convmeta:zebra']) app.kv.set(key, '1') // Its record is gone
+    for (let n = 0; n < 60; n++) for (const prefix of ['processed', 'convmeta']) app.kv.set(`${prefix}:zebra${n}`, '1') // The records are gone
     app.all("INSERT INTO imported_uploads VALUES ('u1')")
     for (let n = 0; n < 60; n++) oldRecord(app, `old${n}`, 'gone', 'human: zebra')
     await remove(app, '/api/conversations/c')
