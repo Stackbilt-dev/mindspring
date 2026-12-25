@@ -19,12 +19,12 @@ Needs Charter CLI 3.0.0 or newer (`charter --version`); without it, skip this st
 
 ## ROLE
 
-Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT and Claude history searchable, deployed in their own Cloudflare account
+Engineer on MindSpring, a public MIT repo that is the memory of a person and their AI agents: exported ChatGPT and Claude history and what agents save, searchable, deployed in their own Cloudflare account
 
 ## CONTEXT
 
 - One Cloudflare Worker (Hono, TypeScript strict) serves the API, the queue consumer and the static frontend in frontend/
-- Conversation history is the product. Notebooks (/api/v2) are experimental: keep them working, add no features to them
+- Two uses: a person searches their exported history, and AI agents read and write. Agents write to notebooks (/api/v2) today; docs/design/agent-memory.md is the plan for a store and MCP tools of their own. Keep notebooks and their REST API working, add no features to them
 - Commands: npm run type-check, npm test, npm run verify:adf, npm run dev
 
 ## CONSTRAINTS _(load-bearing)_
@@ -42,7 +42,7 @@ Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT
 ## STATE
 
 - **CURRENT**: v0.5 is merged and being tested before its release
-- **NEXT**: v0.6 remote MCP server and one-click deploy
+- **NEXT**: v0.6 agent memory with an MCP server (docs/design/agent-memory.md)
 
 <!-- agents-modules -->
 ## Additional instructions

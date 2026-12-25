@@ -61,7 +61,7 @@ READ_KEY=<the apiKey in the reply, which is shown only once>
 curl "$MINDSPRING_URL/api/search?q=retry+with+backoff&limit=5" -H "Authorization: Bearer $READ_KEY"
 ```
 
-Each result has the text that matched and a `url` that opens the message. All endpoints are in [docs/API.md](docs/API.md) and [`openapi.yaml`](openapi.yaml). A remote MCP server, so that AI clients can search your history themselves, is [planned](ROADMAP.md) and does not exist yet.
+Each result has the text that matched and a `url` that opens the message. All endpoints are in [docs/API.md](docs/API.md) and [`openapi.yaml`](openapi.yaml). Agents can also write: today to notebooks, over the [API](docs/AGENT_API_GUIDE.md). A memory that they write with one call, and a remote MCP server for reading and writing, are [planned](ROADMAP.md) and do not exist yet.
 
 ## How it works
 
