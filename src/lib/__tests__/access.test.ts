@@ -31,6 +31,8 @@ const WRITES: Record<string, string> = {
   'DELETE /api/uploads/:id': 'admin',
   'DELETE /api/memories/:ref': 'admin',
   'POST /api/memories': 'memory',
+  'POST /api/memories/undo': 'admin',
+  'POST /api/memories/:ref/restore': 'admin',
   'POST /api/uploads': 'ingest',
   'POST /api/uploads/simple': 'ingest',
   'POST /api/uploads/:id/part': 'ingest',

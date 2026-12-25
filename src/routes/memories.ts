@@ -3,9 +3,10 @@ import type { Context } from 'hono'
 import { keyId } from '../lib/auth'
 import { MemoryInputError, parseMemory, parseNamespace } from '../lib/memory-input'
 import { MemoryStore } from '../lib/memory-store'
+import { hasMemories, restoreMemory, undoStep } from '../lib/memory-undo'
 import type { AppVariables, Env } from '../lib/types'
 
-/** What agents save. index.ts sets the scopes: reading `read`, saving `memory`, deleting `admin`. */
+/** What agents save. index.ts sets the scopes: reading `read`, saving `memory`, deleting and undoing `admin`. */
 type AppContext = Context<{ Bindings: Env; Variables: AppVariables }>
 
 const memories = new Hono<{ Bindings: Env; Variables: AppVariables }>()
@@ -15,20 +16,22 @@ memories.onError((err, c) => {
   throw err
 })
 
-function store(c: AppContext): MemoryStore {
+function database(c: AppContext): D1Database {
   if (!c.env.DB) throw new Error('The D1 binding DB is required for memories')
-  return new MemoryStore(c.env.DB)
+  return c.env.DB
 }
+const store = (c: AppContext) => new MemoryStore(database(c))
+const writer = async (c: AppContext) => ({ name: c.get('authRecord').name, id: await keyId(c.get('authKey')) })
+const readBody = (c: AppContext) =>
+  c.req.json<unknown>().catch(() => {
+    throw new MemoryInputError('The body is not valid JSON.')
+  })
 
 const NOT_FOUND = { error: 'No memory has this ref.', code: 'not_found' }
 
 /** POST / — Save a memory. With a `key`, it replaces the entry that has it. */
 memories.post('/', async (c) => {
-  const body = await c.req.json<unknown>().catch(() => {
-    throw new MemoryInputError('The body is not valid JSON.')
-  })
-  const key = c.get('authKey')
-  const saved = await store(c).save(parseMemory(body, key), { name: c.get('authRecord').name, id: await keyId(key) }, 'api')
+  const saved = await store(c).save(parseMemory(await readBody(c), c.get('authKey')), await writer(c), 'api')
   return c.json({ ok: true, ...saved }, saved.status === 'created' ? 201 : 200)
 })
 
@@ -36,12 +39,12 @@ const FILTERS = ['namespace', 'written_by', 'since', 'retired', 'cursor', 'limit
 const DATE = /^(\d{4}-\d\d-\d\d)(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/
 
 /** In seconds since 1970. `Date.parse` alone finds a date in "session 12", and makes 30 February one in March. */
-function parseDate(value: string): number {
+function parseDate(value: string, name = 'since'): number {
   const day = DATE.exec(value)?.[1]
   const midnight = Date.parse(`${day}T00:00:00Z`)
   const time = Date.parse(value)
   if (Number.isNaN(midnight) || Number.isNaN(time) || new Date(midnight).toISOString().slice(0, 10) !== day) {
-    throw new MemoryInputError('`since` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z. In a URL, write + as %2B.')
+    throw new MemoryInputError(`\`${name}\` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z. In a URL, write + as %2B.`)
   }
   return time / 1000
 }
@@ -77,6 +80,38 @@ memories.get('/', async (c) => {
 memories.get('/:ref', async (c) => {
   const memory = await store(c).get(c.req.param('ref'))
   return memory ? c.json({ ok: true, memory }) : c.json(NOT_FOUND, 404)
+})
+
+const UNDO_FIELDS = ['key_id', 'since', 'until', 'cursor', 'limit']
+
+/**
+ * POST /undo — Undo what one API key did since a time, one step for each call.
+ * Repeat with `next_cursor` until `done`.
+ */
+memories.post('/undo', async (c) => {
+  const body = await readBody(c)
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new MemoryInputError('The body has to be a JSON object.')
+  refuseUnknown(Object.fromEntries(Object.keys(body).map((name) => [name, []])), UNDO_FIELDS)
+  const { key_id, since, until, cursor, limit = 100 } = body as Record<string, unknown>
+  if (typeof key_id !== 'string' || !/^[0-9a-f]{16}$/.test(key_id)) {
+    throw new MemoryInputError('`key_id` has to be the `id` of a key in GET /api/auth/keys, and not its name.')
+  }
+  if (typeof since !== 'string') throw new MemoryInputError('`since` is required: what the key did before that stays.')
+  if (until !== undefined && typeof until !== 'string') throw new MemoryInputError('`until` has to be a date.')
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^\d{1,15}$/.test(cursor))) throw new MemoryInputError('Use `next_cursor` of the step before as `cursor`.')
+  if (!Number.isInteger(limit) || (limit as number) < 1) throw new MemoryInputError('`limit` has to be a positive integer.')
+  const time = { since: parseDate(since), until: until === undefined ? Number.MAX_SAFE_INTEGER : parseDate(until, 'until') }
+  if (time.until < time.since) throw new MemoryInputError('`until` is before `since`.')
+
+  const db = database(c)
+  if (!(await hasMemories(db, key_id))) return c.json({ error: 'No memory was written, replaced or deleted by a key with this id.', code: 'not_found' }, 404)
+  return c.json({ ok: true, ...(await undoStep(db, { keyId: key_id, ...time, after: Number(cursor ?? 0), limit: Math.min(limit as number, 200) }, await writer(c))) })
+})
+
+/** POST /:ref/restore — Bring back a version that was replaced or deleted. */
+memories.post('/:ref/restore', async (c) => {
+  const restored = await restoreMemory(database(c), c.req.param('ref'), await writer(c))
+  return restored ? c.json({ ok: true, ...restored }) : c.json(NOT_FOUND, 404)
 })
 
 /** DELETE /:ref — Delete one version for good, at once. There is no undo. */

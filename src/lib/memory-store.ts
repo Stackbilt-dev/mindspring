@@ -6,8 +6,8 @@ const PREVIEW = 1_000
 const REF_PREFIX = 'memory:'
 
 export const toRef = (id: string) => REF_PREFIX + id
-const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref)
-const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
+export const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref)
+export const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
 
 type Via = 'mcp' | 'api' | 'cron'
 /** The API key that makes a change. `id` is from `keyId`. */
