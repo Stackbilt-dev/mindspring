@@ -73,6 +73,7 @@ export interface FakeEnv {
 }
 
 export const READ_KEY = 'ms_test_read'
+export const MEMORY_KEY = 'ms_test_memory'
 export const INGEST_KEY = 'ms_test_ingest'
 export const ADMIN_KEY = 'ms_test_admin'
 
@@ -110,6 +111,7 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   const vectors = [...(options.vectors ?? [])]
   const kv = new Map<string, string>([
     [`apikey:${READ_KEY}`, keyRecord('read')],
+    [`apikey:${MEMORY_KEY}`, keyRecord('memory')],
     [`apikey:${INGEST_KEY}`, keyRecord('ingest')],
     [`apikey:${ADMIN_KEY}`, keyRecord('admin')],
     ...Object.entries(options.kv ?? {}),
@@ -271,6 +273,8 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       },
       deleteByIds: async (ids: string[]) => ids.forEach((id) => conversationVectors.delete(id)),
     },
+    MEMORY_READS: rateLimiter(60),
+    MEMORY_WRITES: rateLimiter(30),
     INGESTION_QUEUE: {
       send: async (message: IngestionMessage, { delaySeconds = 0 }: QueueSendOptions = {}) => {
         if (delaySeconds > 86_400) throw new Error('Queue delay too long')
@@ -310,6 +314,18 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
   }
 
   return { env, kv, textCalls, writes, writeParams, vectors, conversationVectors, conversationMetadata, embedded, sent, delays, nextDelivery }
+}
+
+/** Counts each key by itself, within one minute that never ends. */
+function rateLimiter(limit: number) {
+  const calls = new Map<string, number>()
+  return {
+    limit: async ({ key }: { key: string }) => {
+      if (typeof key !== 'string') throw new Error('RateLimit: key must be a string')
+      calls.set(key, (calls.get(key) ?? 0) + 1)
+      return { success: calls.get(key)! <= limit }
+    },
+  }
 }
 
 /** OpenAI-style reply, the documented output of gemma-4-26b-a4b-it. */

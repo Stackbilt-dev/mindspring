@@ -4,9 +4,9 @@ import { HTTPException } from 'hono/http-exception'
 import type { Env, AppVariables, IngestionMessage } from './lib/types'
 import { AiModelError } from './lib/ai-error'
 import { SearchFailedError } from './lib/search-error'
-import { requireAuth, requireNotebookAuth } from './lib/auth'
+import { requireAuth, requireMemoryAuth, requireNotebookAuth } from './lib/auth'
 import { telemetryMiddleware } from './lib/telemetry'
-import { rateLimit } from './lib/rate-limit'
+import { limitMemoryCalls, rateLimit } from './lib/rate-limit'
 import { validateBodySize, validateUpload, validateLimit, validateSearchParams } from './lib/validate'
 import { upload } from './routes/upload'
 import { search } from './routes/search'
@@ -16,6 +16,7 @@ import { stats } from './routes/stats'
 import { auth } from './routes/auth'
 import { telemetry } from './routes/telemetry'
 import { chat } from './routes/chat'
+import { memories } from './routes/memories'
 import { notebooksV2 } from './routes/notebooks-v2'
 import { notebooksV2Manage } from './routes/notebooks-v2-manage'
 import { workspacesV2 } from './routes/workspaces-v2'
@@ -98,6 +99,11 @@ app.use('/api/conversations/*', validateLimit())
 app.use('/api/conversations/*', rateLimit({ group: 'conversations', maxRequests: 60 }))
 app.route('/api/conversations', conversations)
 
+// --- Memories: what agents save ---
+app.use('/api/memories/*', requireMemoryAuth())
+app.use('/api/memories/*', limitMemoryCalls())
+app.route('/api/memories', memories)
+
 // --- Notebook v2: workspace-scoped source intelligence ---
 app.use('/api/v2/workspaces/*', requireNotebookAuth())
 app.use('/api/v2/workspaces/*', rateLimit({ group: 'notebooks', maxRequests: 30 }))
@@ -130,6 +136,10 @@ app.get('/', (c) => {
       'GET /api/conversations/:id/similar': 'Find similar conversations',
       'DELETE /api/conversations/:id': 'Delete a conversation for good (admin)',
       'DELETE /api/uploads/:id': 'Delete an upload and its conversations (admin)',
+      'POST /api/memories': 'Save a memory (memory)',
+      'GET /api/memories': 'List memories, newest first',
+      'GET /api/memories/:ref': 'Fetch a memory',
+      'DELETE /api/memories/:ref': 'Delete a memory for good (admin)',
       'GET /api/stats': 'Collection statistics',
       'GET /api/health': 'Service health check',
       'GET /api/reindex': 'Progress of importing stored uploads again',

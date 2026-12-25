@@ -24,7 +24,7 @@ Engineer on MindSpring, a public MIT repo that is the memory of a person and the
 ## CONTEXT
 
 - One Cloudflare Worker (Hono, TypeScript strict) serves the API, the queue consumer and the static frontend in frontend/
-- Two uses: a person searches their exported history, and AI agents read and write. Agents write to notebooks (/api/v2) today; docs/design/agent-memory.md is the plan for a store and MCP tools of their own. Keep notebooks and their REST API working, add no features to them
+- Two uses: a person searches their exported history, and AI agents read and write. Agents save memories with /api/memories; docs/design/agent-memory.md says what is built and what is still planned, such as the MCP server. Notebooks (/api/v2) came before it: keep them and their REST API working, add no features to them
 - Commands: npm run type-check, npm test, npm run verify:adf, npm run dev
 
 ## CONSTRAINTS _(load-bearing)_

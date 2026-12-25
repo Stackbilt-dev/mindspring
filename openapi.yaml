@@ -657,6 +657,205 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+  /api/memories:
+    post:
+      summary: Save a memory
+      description: |
+        With a `key`, replaces the entry that has it in this namespace, and the old
+        version stays as a retired one. Without a `key`, the same kind, title and text
+        is the same entry. Saving what is already there changes nothing. A field that
+        is not listed here is refused.
+      operationId: saveMemory
+      tags: [memories]
+      x-auth-scope: memory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              additionalProperties: false
+              properties:
+                text:
+                  type: string
+                  description: At most 1,000 characters for a `fact`, 200,000 for the others
+                kind:
+                  $ref: '#/components/schemas/MemoryKind'
+                namespace:
+                  type: string
+                  pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+                  default: default
+                  description: '`mindspring` is reserved'
+                key:
+                  type: string
+                  maxLength: 120
+                  description: A stable name, for something that will change
+                  example: deploy-process
+                title:
+                  type: string
+                  maxLength: 200
+                origin:
+                  type: string
+                  maxLength: 300
+                  description: What the text is from. It is not checked
+      responses:
+        '200':
+          description: An older version was replaced, or nothing had to change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedMemory'
+        '201':
+          description: Saved as a new entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedMemory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+    get:
+      summary: List memories, newest first
+      operationId: listMemories
+      tags: [memories]
+      x-auth-scope: read
+      parameters:
+        - name: namespace
+          in: query
+          schema:
+            type: string
+        - name: written_by
+          in: query
+          description: Name of the API key
+          schema:
+            type: string
+        - name: since
+          in: query
+          description: Only what was written at this time or later
+          schema:
+            type: string
+            example: '2026-12-24T10:00:00Z'
+        - name: retired
+          in: query
+          description: Only what was replaced or deleted, instead of what is active
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: More than 100 counts as 100
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+        - name: cursor
+          in: query
+          description: '`next_cursor` of the page before'
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Texts are cut after 1,000 characters
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, count, results, next_cursor]
+                properties:
+                  ok:
+                    type: boolean
+                  count:
+                    type: integer
+                    description: Number of results on this page
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Memory'
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+
+  /api/memories/{ref}:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        description: From a reply, such as `memory:` and 32 characters
+        schema:
+          type: string
+    get:
+      summary: Fetch one memory in full, also a retired one
+      operationId: getMemory
+      tags: [memories]
+      x-auth-scope: read
+      responses:
+        '200':
+          description: The memory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, memory]
+                properties:
+                  ok:
+                    type: boolean
+                  memory:
+                    $ref: '#/components/schemas/Memory'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+    delete:
+      summary: Delete one version of a memory for good
+      description: |
+        At once, with no undo. Other versions with the same key can hold the same text:
+        the reply names up to 100 of them, newest first.
+      operationId: deleteMemory
+      tags: [memories]
+      x-auth-scope: admin
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, status, other_versions]
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: string
+                    enum: [deleted]
+                  other_versions:
+                    type: array
+                    items:
+                      type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+
   /api/stats:
     get:
       summary: Collection statistics
@@ -806,6 +1005,9 @@ paths:
                     items:
                       type: object
                       properties:
+                        id:
+                          type: string
+                          description: Tells keys apart that had the same name. Not part of the key
                         name:
                           type: string
                           nullable: true
@@ -2104,8 +2306,88 @@ components:
 
     ApiKeyScope:
       type: string
-      enum: [admin, ingest, read]
-      description: 'Hierarchical: admin > ingest > read'
+      enum: [admin, ingest, memory, read]
+      description: 'Hierarchical: admin > ingest > memory > read'
+
+    MemoryKind:
+      type: string
+      enum: [fact, log, document]
+      default: fact
+
+    Memory:
+      type: object
+      required: [ref, namespace, key, kind, title, text, more, origin, written_by, via, written_at, retired]
+      properties:
+        ref:
+          type: string
+        namespace:
+          type: string
+        key:
+          type: string
+          nullable: true
+        kind:
+          $ref: '#/components/schemas/MemoryKind'
+        title:
+          type: string
+        text:
+          type: string
+        more:
+          type: boolean
+          description: '`text` is only the start'
+        origin:
+          type: string
+          nullable: true
+        written_by:
+          type: string
+          description: Name of the API key that saved it
+        via:
+          type: string
+          enum: [mcp, api, cron]
+        written_at:
+          type: string
+          format: date-time
+        retired:
+          type: object
+          nullable: true
+          required: [at, why, by, replaced_by]
+          properties:
+            at:
+              type: string
+              format: date-time
+            why:
+              type: string
+              enum: [replaced, deleted]
+            by:
+              type: string
+              description: Name of the API key that did it
+            replaced_by:
+              type: string
+              nullable: true
+
+    SavedMemory:
+      type: object
+      required: [ok, ref, status, replaced]
+      properties:
+        ok:
+          type: boolean
+        ref:
+          type: string
+        status:
+          type: string
+          enum: [created, replaced, unchanged]
+        replaced:
+          type: object
+          nullable: true
+          description: The version that it took the place of
+          required: [ref, written_by, written_at]
+          properties:
+            ref:
+              type: string
+            written_by:
+              type: string
+            written_at:
+              type: string
+              format: date-time
 
     HealthStatus:
       type: object
@@ -2256,6 +2538,16 @@ components:
                 type: string
               code:
                 $ref: '#/components/schemas/SearchFailureCode'
+    MemoryRateLimited:
+      description: Too many calls with this key. `Retry-After` says how long to wait
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     RateLimited:
       description: Rate limit exceeded
       headers:
@@ -2292,6 +2584,8 @@ tags:
     description: Search across conversations by meaning and by keyword
   - name: conversations
     description: Browse, read, and discover conversations
+  - name: memories
+    description: What AI agents save
   - name: uploads
     description: Upload conversation exports and track ingestion
   - name: auth

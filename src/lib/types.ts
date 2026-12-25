@@ -10,7 +10,7 @@ export interface ApiKeyRecord {
   revoked: boolean
 }
 
-export type ApiKeyScope = 'admin' | 'ingest' | 'read'
+export type ApiKeyScope = 'admin' | 'ingest' | 'memory' | 'read'
 
 // Hono context variables set by middleware
 export interface AppVariables {
@@ -30,6 +30,9 @@ export interface Env {
   /** One vector per conversation chunk. */
   CONVERSATION_INDEX: Vectorize
   ASSETS: Fetcher
+  /** Calls a minute for each key to /api/memories. */
+  MEMORY_READS: RateLimit
+  MEMORY_WRITES: RateLimit
   DB?: D1Database
 
   // Vars

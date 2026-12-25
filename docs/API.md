@@ -13,6 +13,31 @@ Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` o
 | `DELETE` | `/api/conversations/:id` | `admin` | Delete one conversation. See "Deleting". |
 | `GET` | `/api/conversations/:id/similar` | `read` | Find similar conversations. Params: `limit` (max 20). A conversation of about 100 exchanges or more can find only itself; the result is then short, with `incomplete: true`. |
 
+## Memories
+
+What AI agents save. Search and MCP do not cover memories yet: see the [plan](design/agent-memory.md).
+
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `POST` | `/api/memories` | `memory` | Save one. Body: `{"text": "..."}`, and if you like `kind`, `namespace`, `key`, `title`, `origin`. |
+| `GET` | `/api/memories` | `read` | List them, newest first. Params: `namespace`, `written_by`, `since`, `retired`, `limit` (max 100), `cursor`. `more: true` means that `text` is only the first 1,000 characters. `since` is about when an entry was written, also with `retired=true`. Entries saved at the same moment can appear slightly out of order, so when you poll, ask from a minute before the last one you saw. |
+| `GET` | `/api/memories/:ref` | `read` | Fetch one in full. |
+| `DELETE` | `/api/memories/:ref` | `admin` | Delete one version for good. |
+
+```bash
+curl -X POST "$MINDSPRING_URL/api/memories" \
+  -H "Authorization: Bearer $MEMORY_KEY" -H "Content-Type: application/json" \
+  -d '{"text": "Deploys need approval from Ana.", "namespace": "website", "key": "deploy-process"}'
+```
+
+- **`kind`** is `fact` (the default, at most 1,000 characters), `log` or `document` (at most 200,000).
+- **`key`** is a stable name. Saving with the same key and namespace replaces the entry. The reply names the version that was replaced and who wrote it, and `GET /api/memories?retired=true` lists such versions. Without a key, the same kind, title and text is the same entry.
+- Saving what is already there changes nothing, also if `origin` differs. `status` in the reply is `created`, `replaced` or `unchanged`.
+- **`written_by`** is the name of the API key, so give each agent a key of its own. `origin` is only what the writer says.
+- Text that contains the key of the request is refused. Other secrets are not recognized.
+- A retired version keeps its text. Any `read` key can read it, with `retired=true`. To remove a secret, delete every version that has it: the reply to `DELETE` names up to 100 others with the same key. After that, only D1's own history has it, for 7 days on the free plan and 30 on the paid one.
+- "Delete everything" is about conversations and uploads. Memories stay.
+
 ## Upload & Ingestion
 
 | Method | Path | Scope | Description |
@@ -30,7 +55,7 @@ The API takes the JSON files, not a .zip: `conversations.json`, or numbered file
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
-| `POST` | `/api/auth/keys` | `admin` | Create a new API key. Body: `{"name": "...", "scope": "read\|ingest\|admin"}`. |
+| `POST` | `/api/auth/keys` | `admin` | Create a new API key. Body: `{"name": "...", "scope": "read\|memory\|ingest\|admin"}`. |
 | `GET` | `/api/auth/keys` | `admin` | List all API keys (metadata only). |
 | `DELETE` | `/api/auth/keys/:name` | `admin` | Revoke every API key with this name. KV can take a minute or more to apply this everywhere. |
 | `GET` | `/api/telemetry` | `admin` | Query flow log events. Params: `limit` (max 200), `category`, `cursor`. |
@@ -89,13 +114,14 @@ Some copies are out of reach: D1's own history (7 days on the free plan, 30 on t
 
 ## Keys and scopes
 
-API keys have one of three scopes, with hierarchical access:
+API keys have one of four scopes, with hierarchical access:
 
 | Scope | Access |
 |-------|--------|
-| `read` | Search, chat, browse conversations and notebooks, stats, health |
-| `ingest` | Everything in `read` + upload files, create and change notebooks, add sources, create artifacts |
-| `admin` | Everything in `ingest` + delete conversations, uploads and notebooks, manage keys, telemetry, maintenance |
+| `read` | Search, chat, browse conversations, notebooks and memories, stats, health |
+| `memory` | Everything in `read` + save memories |
+| `ingest` | Everything in `memory` + upload files, create and change notebooks, add sources, create artifacts |
+| `admin` | Everything in `ingest` + delete conversations, uploads, notebooks and memories, manage keys, telemetry, maintenance |
 
 **One deployment is one trust boundary.** A key is not tied to a workspace: any `read` key can read every conversation and every workspace in the deployment. A workspace ID only groups notebooks. To keep people's data apart, give each their own deployment.
 
@@ -122,7 +148,9 @@ KV-backed rate limits protect these endpoints. Each group has its own count, for
 | Uploads | 20 requests/minute per key |
 | Notebooks (`/api/v2`) | 30 requests/minute per key |
 
-Responses to accepted keys have these headers, and a `429` also has `Retry-After`:
+Memories have limits of their own: 60 reads and 30 other calls a minute per key. Cloudflare [counts them](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) in each of its locations by itself, and approximately. A `429` has only `Retry-After`. To change the limits, edit `[[ratelimits]]` in `wrangler.toml`.
+
+For the other groups, responses to accepted keys have these headers, and a `429` also has `Retry-After`:
 - `X-RateLimit-Limit` — max requests per window
 - `X-RateLimit-Remaining` — requests remaining
 - `X-RateLimit-Reset` — unix timestamp when the window resets
@@ -131,7 +159,7 @@ Responses to accepted keys have these headers, and a `429` also has `Retry-After
 
 This is MindSpring's own log. Cloudflare has one too, in the dashboard. `wrangler.toml` limits it to error messages, which can quote a few words of your text, because it would otherwise hold the address of every request, with what you search for.
 
-Every API request whose key was accepted, also if its scope is too low, and every ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
+Every API request whose key was accepted, also if its scope is too low, except those to `/api/memories`, and every ingestion lifecycle event writes a structured `TelemetryEnvelope` to KV under the `flowlog:` prefix with a 7-day TTL. Envelopes include:
 
 - Request ID, timestamp, HTTP method/path/status
 - Duration in milliseconds
@@ -139,5 +167,7 @@ Every API request whose key was accepted, also if its scope is too low, and ever
 - For imports: started, completed or failed, and the message of the error
 
 Requests without a working key are not logged. Neither are those that are refused before the key is looked at: a body over the size limit (except uploads), or an address outside the routes that check a key. `OPTIONS` requests are not logged either.
+
+Calls to `/api/memories` are not in this log, because agents make many. They write one line each to Cloudflare's log instead: request ID, method, status, duration and key name, not the address or the text.
 
 Query telemetry via `GET /api/telemetry` (admin scope required).

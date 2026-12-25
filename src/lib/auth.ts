@@ -24,12 +24,14 @@ export type { ApiKeyRecord, ApiKeyScope }
 export const KEY_PREFIX = 'apikey:'
 
 /**
- * Scope hierarchy: admin > ingest > read.
+ * Scope hierarchy: admin > ingest > memory > read.
  * A scope grants access to its own level and everything below.
  */
 const SCOPE_HIERARCHY: Record<ApiKeyScope, number> = {
-  admin: 3,
-  ingest: 2,
+  admin: 4,
+  ingest: 3,
+  /** For an agent: reads everything, and saves memories. */
+  memory: 2,
   read: 1,
 }
 
@@ -79,7 +81,8 @@ async function findKey(apiKey: string, env: Env): Promise<ApiKeyRecord | null> {
 }
 
 const LAST_USED_EVERY_MS = 60 * 60 * 1000
-/** By key and not by name, because a name can be used again after its key was revoked. */
+/** Tells keys apart that had the same name: a name can be used again after its key was revoked. */
+export const keyId = async (key: string) => (await sha256Hex(key)).slice(0, 16)
 const lastUsedKey = async (key: string) => `keyused:${await sha256Hex(key)}`
 
 /** Not in the key's own record: writing that back could undo a revocation made meanwhile. */
@@ -133,6 +136,14 @@ export function requireNotebookAuth() {
     const { method, path } = c.req
     const reads = method === 'GET' || method === 'HEAD' || (method === 'POST' && NOTEBOOK_READS.test(path))
     return requireAuth(reads ? 'read' : method === 'DELETE' ? 'admin' : 'ingest')(c, next)
+  }
+}
+
+/** Reading memories needs `read`, saving one `memory`, and anything else `admin`. */
+export function requireMemoryAuth() {
+  return (c: Context<{ Bindings: Env; Variables: AppVariables }>, next: Next) => {
+    const { method } = c.req
+    return requireAuth(method === 'GET' || method === 'HEAD' ? 'read' : method === 'POST' ? 'memory' : 'admin')(c, next)
   }
 }
 

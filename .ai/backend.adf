@@ -8,6 +8,6 @@ ADF: 0.1
   - Check Cloudflare's current limits page before relying on a Vectorize, D1, KV, Queues or Workers AI limit
   - Vectorize topK is at most 50 when returning metadata or values
   - Never embed text longer than the embedding model's input limit; chunk it first
-  - Read routes need read scope, and anything that creates, changes or deletes data needs ingest or admin
+  - Read routes need read scope, and anything that creates, changes or deletes data needs ingest or admin, except saving a memory, which needs memory
   - Re-importing unchanged data writes only which upload it belongs to, and changed data replaces the old version
   - Schema changes are new numbered files in migrations/; never edit one that has shipped

@@ -154,7 +154,7 @@ Agent policy:
 
 ### Failure handling
 
-- `403`: the key's scope is too low. Creating or changing needs `ingest`, deleting anything needs `admin`, reading, search and chat need `read`.
+- `403`: the key's scope is too low. For notebooks, creating or changing needs `ingest`, deleting anything needs `admin`, reading, search and chat need `read`.
 - `404` on notebook/source/job endpoints: verify `workspaceId` and object IDs are from same workspace scope.
 - `failed` ingestion job: inspect `errorMessage`, fix parser type or source payload shape, retry with a fresh upload/source registration.
 

@@ -98,6 +98,12 @@ export function telemetryMiddleware() {
     }
 
     if (!c.get('authRecord')) return
+    // Agents call this often, and each KV write costs. Without the address, which names a memory.
+    if (c.req.path.startsWith('/api/memories')) {
+      const line = { requestId, category: 'memory', method: c.req.method, status: c.res.status, durationMs: Date.now() - start, authKeyName: c.get('authRecord').name }
+      console.log(JSON.stringify(line))
+      return
+    }
     const envelope: TelemetryEnvelope = {
       requestId,
       timestamp: new Date().toISOString(),

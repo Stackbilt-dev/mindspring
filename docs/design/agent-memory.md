@@ -1,6 +1,6 @@
 # v0.6: a memory that agents read and write, over MCP
 
-Status: proposal, 2026-12-24. Nothing here is built. It replaces the read-only proposal of 2026-12-22. The maintainer has since said that MindSpring is also the memory of their agents, which read and write it. What was checked, and how, is in the last section. Nothing was tried on a Cloudflare account or in a real client.
+Status: proposal, 2026-12-24. PR 1 of the list below is built, the rest is not. It replaces the read-only proposal of 2026-12-22. The maintainer has since said that MindSpring is also the memory of their agents, which read and write it. What was checked, and how, is in the last section. Nothing was tried on a Cloudflare account or in a real client.
 
 **Goal:** an agent adds one address and a key. It can then search everything MindSpring holds, save what it learned in one call, and find it again at once. No tool can remove history, and rate and size limits bound what a leaked or chatty key can cost.
 
@@ -30,70 +30,7 @@ A memory is a text with a namespace, an optional `key`, a kind and a record of w
 
 Rejected: memories as rows in `conversations` (its keys, upload ownership and deletion rules are about exports, and `source` allows only `gpt` and `claude`); notebooks underneath (above); a stable ID with a separate versions table (vector IDs would be reused, which needs the stale-vector bookkeeping that conversations have); the conversation index with a `source` filter (it changes the main search path, and memory chunks would compete for its 100 matches).
 
-```sql
--- What agents save. See docs/design/agent-memory.md.
--- A row never changes its text: a new version is a new row, and the old one is retired.
-CREATE TABLE memories (
-    rowid INTEGER PRIMARY KEY,
-    id TEXT NOT NULL UNIQUE,          -- 32 hex characters, random
-    namespace TEXT NOT NULL,
-    key TEXT,                         -- a stable name chosen by the writer, or none
-    kind TEXT NOT NULL CHECK (kind IN ('fact', 'log', 'document')),
-    title TEXT NOT NULL DEFAULT '',
-    text TEXT NOT NULL,
-    text_hash TEXT NOT NULL,          -- SHA-256 of kind, title and text
-    origin TEXT,                      -- what the writer says it is from. Not checked
-    written_by TEXT NOT NULL,         -- name of the API key. Set by the server
-    written_by_key TEXT NOT NULL,     -- which key that was, because a name can be used again: start of its SHA-256
-    via TEXT NOT NULL CHECK (via IN ('mcp', 'api', 'cron')),
-    written_at REAL NOT NULL,         -- seconds since 1970
-    retired_at REAL,                  -- set: hidden from search and lists
-    retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted')),
-    retired_by TEXT,                  -- name of the API key that replaced or deleted it
-    retired_by_key TEXT,
-    replaced_by TEXT,                 -- id of the next version
-    CHECK ((retired_at IS NULL) = (retired_why IS NULL) AND (retired_at IS NULL) = (retired_by IS NULL)
-        AND (retired_at IS NULL) = (retired_by_key IS NULL) AND (retired_at IS NOT NULL OR replaced_by IS NULL))
-);
-
--- At most one active entry for a key, and for the same text without a key.
-CREATE UNIQUE INDEX idx_memories_key ON memories(namespace, key) WHERE key IS NOT NULL AND retired_at IS NULL;
-CREATE UNIQUE INDEX idx_memories_same_text ON memories(namespace, text_hash) WHERE key IS NULL AND retired_at IS NULL;
-
--- Lists are newest first. That is the order of rowid, which SQLite adds to the end of every index.
-CREATE INDEX idx_memories_active ON memories(namespace) WHERE retired_at IS NULL;
-CREATE INDEX idx_memories_retired_in ON memories(namespace) WHERE retired_at IS NOT NULL;
-CREATE INDEX idx_memories_writer ON memories(written_by);
-CREATE INDEX idx_memories_writer_key ON memories(written_by_key);
-CREATE INDEX idx_memories_retired_by ON memories(retired_by_key) WHERE retired_at IS NOT NULL;
-CREATE INDEX idx_memories_retired ON memories(retired_at) WHERE retired_at IS NOT NULL;
-
--- The index reads from this, so that rebuilding it does not bring retired text back.
-CREATE VIEW active_memories AS SELECT rowid, title, text FROM memories WHERE retired_at IS NULL;
-CREATE VIRTUAL TABLE memories_fts USING fts5(
-    title, text, content='active_memories', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
-);
--- Deleted text leaves the index file too, not only the results.
-INSERT INTO memories_fts(memories_fts, rank) VALUES ('secure-delete', 1);
-
-CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories WHEN new.retired_at IS NULL BEGIN
-    INSERT INTO memories_fts(rowid, title, text) VALUES (new.rowid, new.title, new.text);
-END;
-CREATE TRIGGER memories_fts_retire AFTER UPDATE OF retired_at ON memories
-WHEN old.retired_at IS NULL AND new.retired_at IS NOT NULL BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, title, text) VALUES ('delete', old.rowid, old.title, old.text);
-END;
-CREATE TRIGGER memories_fts_restore AFTER UPDATE OF retired_at ON memories
-WHEN old.retired_at IS NOT NULL AND new.retired_at IS NULL BEGIN
-    INSERT INTO memories_fts(rowid, title, text) VALUES (new.rowid, new.title, new.text);
-END;
-CREATE TRIGGER memories_fts_delete AFTER DELETE ON memories WHEN old.retired_at IS NULL BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, title, text) VALUES ('delete', old.rowid, old.title, old.text);
-END;
-CREATE TRIGGER memories_text_is_fixed BEFORE UPDATE OF title, text ON memories BEGIN
-    SELECT RAISE(ABORT, 'the text of a memory never changes: write a new row');
-END;
-```
+The table is in [`0008_memories.sql`](../../migrations/0008_memories.sql).
 
 PR 5 adds the columns `chunks` and `embedded` and a table of vectors that still have to be deleted. PR 6 adds one row with the result of the daily check.
 
@@ -123,7 +60,7 @@ All four have `openWorldHint: false` and a `title`. Namespaces match `^[a-z0-9][
 - A field is never removed, renamed or given another type, and `results` is always an array. The test fails on any of those. New fields may be added, together with the contract file. A change that breaks gets a new tool name and a new path, and the old one stays for a release. With that rule a version field adds nothing.
 - **Nothing found, or did not run.** `searched` has one of `ok`, `failed` or `skipped` for each store. Nothing found is `ok: true, count: 0` and no store `failed`. One store failing gives `ok: true, incomplete: true` and the results of the others. If no store answered, the reply is `isError: true` with `{ ok: false, error: { code, message, retry } }`, only as text, because it does not fit the output schema. A caller treats anything without `ok: true` and an array in `results` as a failure, never as "no memories". The guide for scripts says so, and the example client throws.
 
-**Errors**, as text the model can act on (`isError: true`; bad input too, as the specification asks since 2025-11-25):
+**Errors** of the tools, as text the model can act on (`isError: true`; bad input too, as the specification asks since 2025-11-25):
 
 | Code | Message |
 |---|---|
@@ -134,7 +71,7 @@ All four have `openWorldHint: false` and a `title`. Namespaces match `^[a-z0-9][
 | `search_failed` | "The search did not run, so this does not mean that nothing matches. Try again." |
 | `rate_limited` | "Too many calls. Wait a minute." |
 
-**REST**, the same functions: `POST /api/memories` (up to 200,000 characters, for scripts), `GET /api/memories/search`, `GET /api/memories` (filter by namespace, writer, time, retired), `GET /api/memories/:ref`. Admin only: `DELETE /api/memories/:ref` (one version for good, its vectors as soon as Vectorize removes them; the reply names other versions with the same key), `POST /api/memories/:ref/restore`, `POST /api/memories/undo` (everything one key did since a time).
+**REST**, the same functions: `POST /api/memories` (up to 200,000 characters, for scripts), `GET /api/memories/search`, `GET /api/memories` (filter by namespace, writer, time, retired), `GET /api/memories/:ref`. Admin only: `DELETE /api/memories/:ref` (one version for good, its vectors as soon as Vectorize removes them; the reply names other versions with the same key), `POST /api/memories/:ref/restore`, `POST /api/memories/undo` (everything one key did since a time). REST errors look like those of the other routes: an HTTP status, with `{ error, code }`.
 
 **No tool for:** uploads and imports (files, not model output), notebook creation, chat and artifacts (the client is the model), similar conversations (a search does it), keys, telemetry, reindex and every deletion of history (admin work that no prompt should reach). A timeline needs date filters in both history searches, which is a later, additive change to `memory_search`.
 
@@ -200,7 +137,7 @@ The current revision, 2026-07-28, removed `initialize`, sessions, `ping` and the
 
 - **KV writes.** Each API request with a valid key writes one request-log entry, on most routes one rate-limit count, and once an hour when the key was used. The free plan allows 1,000 writes a day, and beyond the paid plan's first million they cost $5 a million. `/mcp` and `/api/memories` therefore write only the last one: they count with the Workers Rate Limiting binding and log one JSON line to Workers Logs (tool, key name, status, duration, never arguments). The binding counts per location and approximately, so the size limits are the hard bound. The rest of `/api` stays as it is until decision 4 below.
 - **Limits per key:** 60 reads and 30 writes a minute. A request body is at most 128 KiB on `/mcp`.
-- **D1 rows per save.** Local SQLite counted 7 changed rows for a new entry and 16 for a replacement, the keyword index included and the other indexes not. D1 bills index rows too, so expect about 14 and about 30. The free plan's 100,000 a day is then about 7,000 new entries. To read from `meta.rows_written` on a real account.
+- **D1 rows per save.** Local D1 reports 8 rows written for a new entry and 15 for a replacement, indexes included. The free plan's 100,000 a day is then about 12,500 new entries. To read from `meta.rows_written` on a real account.
 - **Embedding.** A 1,000-character fact is about 250 tokens. At $0.0017 a million tokens, a million facts cost under $1. A search embeds the query twice, because notebooks use bge-large at $0.204 a million: about 20 tokens.
 - **Vectors.** 512 dimensions per 1,500 characters. The free 5 million stored dimensions are shared with the other two indexes. A search is one query to each of the three indexes, and one more for every further 50 notebooks, because their IDs are the filter. Each notebook passage found also costs one KV read. How Vectorize counts the queried dimensions was not checked.
 - **A very chatty agent** at the limit writes 43,200 entries a day. Repeats cost nothing. A daily limit per key is decision 5.
@@ -241,7 +178,7 @@ After PR 4 agents can use it. **Later, each on its own:** keys limited to namesp
 
 Checked on 2026-12-24:
 
-- **The SQL above** ran on SQLite after migrations 0002 to 0007: replace, unchanged, retire, restore, delete, the refused update, and deleting for good, restoring an entry whose key is in use, and rebuilding the keyword index. The row counts were made with an earlier version of it.
+- **The SQL** ran on SQLite after migrations 0002 to 0007: replace, unchanged, retire, restore, delete, the refused update, and deleting for good, restoring an entry whose key is in use, and rebuilding the keyword index. The row counts were made with an earlier version of it.
 - **SDK 2.6.0**, run in Node and in local workerd: both eras, input errors as tool errors, GET 405, no `Origin` check. Bundle sizes from `wrangler deploy --dry-run`.
 - **In the code:** two KV writes per request (`telemetryMiddleware` in `src/lib/telemetry.ts`, `rateLimit` in `src/lib/rate-limit.ts`, hourly `rememberUse` in `src/lib/auth.ts`); notebook search and its model (`src/lib/vectorize.ts`, `src/lib/embeddings.ts`); history search (`src/lib/conversation-search.ts`).
 - **Specification:** [versioning](https://modelcontextprotocol.io/specification/versioning), [2026-07-28 changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog), [transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [2025-11-25 changelog](https://modelcontextprotocol.io/specification/2025-11-25/changelog).
