@@ -41,6 +41,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 ## What deleting does not reach
 
 - D1 keeps its history: Time Travel can restore the database to any minute of the last 7 days on the free plan and 30 days on the paid one.
+- Memories that agents saved stay, also when everything is deleted. An admin key [deletes them](../API.md#memories) one version at a time.
 - Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it. Versions before v0.5 also stored the start of that text in KV (`convmeta:…`), which only deleting everything removes.
 - Vectorize removes vectors some time after it is told to. In a test the last ones were gone about a minute and a half after the deletion was `finished`, and that is not a maximum. Search does not show them, because it leaves out what is not in D1. Other locations can see deleted KV values for a minute or more.
 - Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads removes them. So does deleting everything, except for files that a notebook uses.

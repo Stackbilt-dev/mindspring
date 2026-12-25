@@ -31,7 +31,7 @@ auth.post('/keys', async (c) => {
     return c.json({ error: 'name is required' }, 400)
   }
 
-  const validScopes: ApiKeyScope[] = ['admin', 'ingest', 'read']
+  const validScopes: ApiKeyScope[] = ['admin', 'ingest', 'memory', 'read']
   if (!validScopes.includes(scope)) {
     return c.json({ error: `scope must be one of: ${validScopes.join(', ')}` }, 400)
   }

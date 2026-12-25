@@ -2,6 +2,21 @@ import type { Context, Next } from 'hono'
 import type { Env, AppVariables } from './types'
 
 /**
+ * For /api/memories, which agents call often: Cloudflare's own counter, so that a call
+ * writes nothing to KV. It counts approximately, and in each location by itself. The
+ * limits are in wrangler.toml.
+ */
+export function limitMemoryCalls() {
+  return async (c: Context<{ Bindings: Env; Variables: AppVariables }>, next: Next) => {
+    const reads = c.req.method === 'GET' || c.req.method === 'HEAD'
+    const { success } = await (reads ? c.env.MEMORY_READS : c.env.MEMORY_WRITES).limit({ key: c.get('authRecord').name })
+    if (success) return next()
+    c.header('Retry-After', '60')
+    return c.json({ error: 'Too many calls. Wait a minute.', code: 'rate_limited' }, 429)
+  }
+}
+
+/**
  * Lightweight rate limiter backed by KV.
  *
  * Counts requests per key in fixed windows, such as each minute of the clock.

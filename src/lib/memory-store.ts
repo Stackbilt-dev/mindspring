@@ -1,0 +1,168 @@
+import { sha256Hex } from './hash'
+import type { MemoryInput, MemoryKind } from './memory-input'
+
+/** Longer texts are cut in lists. */
+const PREVIEW = 1_000
+const REF_PREFIX = 'memory:'
+
+export const toRef = (id: string) => REF_PREFIX + id
+const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref)
+const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
+
+type Via = 'mcp' | 'api' | 'cron'
+
+interface Row {
+  rowid: number
+  id: string
+  namespace: string
+  key: string | null
+  kind: MemoryKind
+  title: string
+  text: string
+  more: number
+  origin: string | null
+  written_by: string
+  via: Via
+  written_at: number
+  retired_at: number | null
+  retired_why: 'replaced' | 'deleted' | null
+  retired_by: string | null
+  replaced_by: string | null
+}
+
+export interface Memory {
+  ref: string
+  namespace: string
+  key: string | null
+  kind: MemoryKind
+  title: string
+  text: string
+  /** `text` is only the start. */
+  more: boolean
+  origin: string | null
+  written_by: string
+  via: Via
+  written_at: string
+  retired: { at: string; why: 'replaced' | 'deleted'; by: string; replaced_by: string | null } | null
+}
+
+export interface Saved {
+  ref: string
+  status: 'created' | 'replaced' | 'unchanged'
+  /** The version that this one took the place of. */
+  replaced: { ref: string; written_by: string; written_at: string } | null
+}
+
+export interface MemoryFilter {
+  namespace?: string
+  written_by?: string
+  /** Seconds since 1970. */
+  since?: number
+  /** Only what was replaced or deleted, instead of what is active. */
+  retired: boolean
+  limit: number
+  /** From `next_cursor`. */
+  before?: number
+}
+
+const COLUMNS = 'rowid, id, namespace, key, kind, title, origin, written_by, via, written_at, retired_at, retired_why, retired_by, replaced_by'
+
+function toMemory(row: Row): Memory {
+  const { namespace, key, kind, title, text, origin, written_by, via } = row
+  const retired =
+    row.retired_at !== null && row.retired_why && row.retired_by
+      ? { at: toDate(row.retired_at), why: row.retired_why, by: row.retired_by, replaced_by: row.replaced_by && toRef(row.replaced_by) }
+      : null
+  return { ref: toRef(row.id), namespace, key, kind, title, text, more: row.more === 1, origin, written_by, via, written_at: toDate(row.written_at), retired }
+}
+
+export class MemoryStore {
+  constructor(private db: D1Database) {}
+
+  /**
+   * With a `key`, replaces the entry that has it. Without one, the same text is the
+   * same entry. Saving what is already there writes nothing.
+   */
+  async save(input: MemoryInput, writer: string, via: Via): Promise<Saved> {
+    const { namespace, key, kind, title, text, origin } = input
+    const id = crypto.randomUUID().replaceAll('-', '')
+    const hash = await sha256Hex(JSON.stringify([kind, title, text]))
+    const now = Date.now() / 1000
+
+    // One transaction, and unique indexes: two writers at once leave one active entry.
+    const [old, , active] = await this.db.batch<Pick<Row, 'id' | 'written_by' | 'written_at'>>([
+      this.db
+        .prepare(
+          `UPDATE memories SET retired_at = ?, retired_why = 'replaced', retired_by = ?, replaced_by = ?
+           WHERE namespace = ? AND key = ? AND retired_at IS NULL AND text_hash <> ? RETURNING id, written_by, written_at`
+        )
+        .bind(now, writer, id, namespace, key, hash),
+      this.db
+        .prepare(
+          `INSERT INTO memories (id, namespace, key, kind, title, text, text_hash, origin, written_by, via, written_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+        )
+        .bind(id, namespace, key, kind, title, text, hash, origin, writer, via, now),
+      key === null
+        ? this.db.prepare('SELECT id FROM memories WHERE namespace = ? AND key IS NULL AND text_hash = ? AND retired_at IS NULL').bind(namespace, hash)
+        : this.db.prepare('SELECT id FROM memories WHERE namespace = ? AND key = ? AND retired_at IS NULL').bind(namespace, key),
+    ])
+
+    const found = active.results[0]
+    if (!found) throw new Error('The memory was not saved')
+    const before = old.results[0]
+    return {
+      ref: toRef(found.id),
+      status: found.id !== id ? 'unchanged' : before ? 'replaced' : 'created',
+      replaced: before ? { ref: toRef(before.id), written_by: before.written_by, written_at: toDate(before.written_at) } : null,
+    }
+  }
+
+  /** Also one that is retired. */
+  async get(ref: string): Promise<Memory | null> {
+    const row = await this.db.prepare(`SELECT ${COLUMNS}, text, 0 AS more FROM memories WHERE id = ?`).bind(toId(ref)).first<Row>()
+    return row && toMemory(row)
+  }
+
+  /** Newest first. */
+  async list(filter: MemoryFilter): Promise<{ results: Memory[]; next_cursor: string | null }> {
+    const conditions = [`retired_at IS ${filter.retired ? 'NOT NULL' : 'NULL'}`]
+    const params: Array<string | number> = []
+    const where = (condition: string, value?: string | number) => {
+      if (value === undefined) return
+      conditions.push(condition)
+      params.push(value)
+    }
+    where('namespace = ?', filter.namespace)
+    where('written_by = ?', filter.written_by)
+    where('written_at >= ?', filter.since)
+    where('rowid < ?', filter.before)
+    const { results } = await this.db
+      .prepare(
+        `SELECT ${COLUMNS}, substr(text, 1, ${PREVIEW}) AS text, length(text) > ${PREVIEW} AS more
+         FROM memories WHERE ${conditions.join(' AND ')} ORDER BY rowid DESC LIMIT ?`
+      )
+      .bind(...params, filter.limit + 1)
+      .all<Row>()
+    const page = results.slice(0, filter.limit)
+    return { results: page.map(toMemory), next_cursor: results.length > page.length ? String(page[page.length - 1].rowid) : null }
+  }
+
+  /**
+   * Deletes one version for good. Returns the other versions with the same key, which
+   * can hold the same text, or null if there is no such memory.
+   */
+  async deleteForGood(ref: string): Promise<{ other_versions: string[] } | null> {
+    const row = await this.db
+      .prepare('DELETE FROM memories WHERE id = ? RETURNING namespace, key')
+      .bind(toId(ref))
+      .first<Pick<Row, 'namespace' | 'key'>>()
+    if (!row) return null
+    if (row.key === null) return { other_versions: [] }
+    const { results } = await this.db
+      .prepare('SELECT id FROM memories WHERE namespace = ? AND key = ? ORDER BY rowid DESC LIMIT 100')
+      .bind(row.namespace, row.key)
+      .all<Pick<Row, 'id'>>()
+    return { other_versions: results.map(({ id }) => toRef(id)) }
+  }
+}

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import index from '../../index.ts?raw'
 import { deployment } from './deployment'
-import { ADMIN_KEY, INGEST_KEY, READ_KEY } from './fake-env'
+import { ADMIN_KEY, INGEST_KEY, MEMORY_KEY, READ_KEY } from './fake-env'
 
-const LEVELS = ['read', 'ingest', 'admin']
-const KEYS: Record<string, string> = { read: READ_KEY, ingest: INGEST_KEY, admin: ADMIN_KEY }
+const LEVELS = ['read', 'memory', 'ingest', 'admin']
+const KEYS: Record<string, string> = { read: READ_KEY, memory: MEMORY_KEY, ingest: INGEST_KEY, admin: ADMIN_KEY }
 
 const files = (import.meta as unknown as { glob(pattern: string, options: object): unknown }).glob('../../routes/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
@@ -29,6 +29,8 @@ const WRITES: Record<string, string> = {
   'POST /api/admin/deletions/forget': 'admin',
   'DELETE /api/conversations/:id': 'admin',
   'DELETE /api/uploads/:id': 'admin',
+  'DELETE /api/memories/:ref': 'admin',
+  'POST /api/memories': 'memory',
   'POST /api/uploads': 'ingest',
   'POST /api/uploads/simple': 'ingest',
   'POST /api/uploads/:id/part': 'ingest',

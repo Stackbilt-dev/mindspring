@@ -56,6 +56,18 @@ binding = "AI"
 binding = "DB"
 database_name = "mindspring-db"
 
+# --- Rate limits for /api/memories, per key and Cloudflare location ---
+# The number has to be unique in your Cloudflare account: Workers with the same one share a count.
+[[ratelimits]]
+name = "MEMORY_READS"
+namespace_id = "73640801"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "MEMORY_WRITES"
+namespace_id = "73640802"
+simple = { limit = 30, period = 60 }
+
 # --- Logs in the Cloudflare dashboard ---
 # Cloudflare logs the address of every request by default, with what you search for.
 [observability]

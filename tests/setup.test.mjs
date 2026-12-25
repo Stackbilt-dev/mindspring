@@ -126,7 +126,8 @@ describe('npm run setup', () => {
     const { state, install } = account()
     install()
     for (const name of [...state.indexes.keys(), ...state.queues, ...state.databases, ...state.buckets]) expect(config).toContain(`"${name}"`)
-    expect(config).not.toMatch(/^\s*(\w+_)?id\s*=/m)
+    // The number of a rate limit is ours, and not an ID that Cloudflare gave to an account.
+    expect(config.replace(/^namespace_id = "\d{8}"$/gm, '')).not.toMatch(/^\s*(\w+_)?id\s*=/m)
     expect(config).not.toMatch(/[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-/)
   })
 
