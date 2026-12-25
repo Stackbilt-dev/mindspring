@@ -27,7 +27,7 @@ it('finds the operations', () => expect(operations().length).toBeGreaterThan(40)
 
 /** Requests that something in the API refuses. */
 const BODIES = [
-  { key_id: '0123456789abcdef', since: '2026-01-01' },
+  { key_ids: ['0123456789abcdef'], since: '2026-01-01' },
   {}, { title: 'T', type: 'dev_docs' }, { title: 'T', type: 'markdown', sourceUploadId: 'missing' }, { type: 'wrong' },
   { template: 'briefing_doc' }, { query: 'words', message: 'words' }, { cursor: 1 }, { id: 'missing' }, { parts: [] },
 ]

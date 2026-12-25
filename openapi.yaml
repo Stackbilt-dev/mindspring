@@ -910,10 +910,10 @@ paths:
 
   /api/memories/undo:
     post:
-      summary: Undo what one API key did to memories since a time
+      summary: Undo what some API keys did to memories since a time
       description: |
-        One step. Call again with `next_cursor` until `done` is true. What the key wrote is
-        retired, and what it replaced or deleted comes back, unless another key has saved
+        One step. Call again with `next_cursor` until `done` is true. What the keys wrote is
+        retired, and what they replaced or deleted comes back, unless another key has saved
         the entry since. Doing a step again is safe.
       operationId: undoMemories
       tags: [memories]
@@ -924,12 +924,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: [key_id, since]
+              required: [key_ids, since]
               properties:
-                key_id:
-                  type: string
-                  pattern: '^[0-9a-f]{16}$'
-                  description: The `id` of the key in `GET /api/auth/keys`
+                key_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  description: |
+                    The `id` of each key in `GET /api/auth/keys`. Name all keys that cannot be
+                    trusted in one call: one can have replaced what another wrote.
+                  items:
+                    type: string
+                    pattern: '^[0-9a-f]{16}$'
                 since:
                   type: string
                   description: A date, with or without a time

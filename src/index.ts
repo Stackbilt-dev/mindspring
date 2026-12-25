@@ -141,7 +141,7 @@ app.get('/', (c) => {
       'GET /api/memories/:ref': 'Fetch a memory',
       'DELETE /api/memories/:ref': 'Delete a memory for good (admin)',
       'POST /api/memories/:ref/restore': 'Bring back a replaced or deleted memory (admin)',
-      'POST /api/memories/undo': 'Undo what one API key did to memories (admin)',
+      'POST /api/memories/undo': 'Undo what some API keys did to memories (admin)',
       'GET /api/stats': 'Collection statistics',
       'GET /api/health': 'Service health check',
       'GET /api/reindex': 'Progress of importing stored uploads again',

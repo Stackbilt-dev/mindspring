@@ -1,6 +1,6 @@
 import { toDate, toId, toRef, type Saved, type Writer } from './memory-store'
 
-/** What an admin does to repair memories: bring back one entry, or undo what one API key did. */
+/** What an admin does to repair memories: bring back one entry, or undo what some API keys did. */
 
 interface Entry {
   rowid: number
@@ -11,23 +11,26 @@ interface Entry {
 }
 
 export interface Undo {
-  /** From `keyId`: a name can be used again by another key. */
-  keyId: string
+  /**
+   * From `keyId`: a name can be used again by another key. All keys that cannot be trusted
+   * at once, because one can have replaced what another wrote.
+   */
+  keyIds: string[]
   /** Seconds since 1970, both included. */
   since: number
   until: number
-  /** The `next_cursor` of the step before. */
-  after: number
+  /** The `next_cursor` of the step before: which key, and the last row of it. */
+  after: { key: number; rowid: number }
   /** How many entries to look at in this step. */
   limit: number
 }
 
 export interface Undone {
-  /** Entries that the key wrote, and that are out of use now. */
+  /** Entries that the keys wrote, and that are out of use now. */
   retired: number
-  /** Entries that the key replaced or deleted, and that are back. */
+  /** Entries that the keys replaced or deleted, and that are back. */
   restored: number
-  /** Entries that the key replaced or deleted, and that another key has saved since. */
+  /** Entries that the keys replaced or deleted, and that another key has saved since. */
   not_restored: string[]
   done: boolean
   next_cursor: string | null
@@ -75,84 +78,82 @@ export async function hasMemories(db: D1Database, keyId: string): Promise<boolea
   return found?.found === 1
 }
 
-/** Written by the key in the time that is undone. */
-const OWN = '(written_by_key = ?1 AND written_at BETWEEN ?2 AND ?3)'
-/** Replaced or deleted by the key in that time, and not its own work of that time. */
-const TAKEN = `(retired_at IS NOT NULL AND retired_by_key = ?1 AND retired_at BETWEEN ?2 AND ?3 AND NOT ${OWN})`
+const KEYS = '(SELECT value FROM json_each(?1))'
+/** Written by one of the keys in the time that is undone. */
+const OWN = `(written_by_key IN ${KEYS} AND written_at BETWEEN ?2 AND ?3)`
+/** Replaced or deleted by one of the keys in that time, and not their own work of that time. An admin's undoing is not undone. */
+const TAKEN = `(retired_at IS NOT NULL AND retired_by_key IN ${KEYS} AND retired_at BETWEEN ?2 AND ?3
+  AND retired_why <> 'undone' AND NOT ${OWN})`
+
+interface Decision {
+  /** Version in use that one of the keys wrote. */
+  own: string | null
+  /** The newest version that they took and did not write. */
+  taken: string | null
+  taken_rowid: number | null
+  /** Another key has saved the entry since. */
+  late: number
+  /** An admin has brought back a version since: a step before this one, for example. */
+  settled: number
+  /** Another key's version is in use. */
+  in_use: number
+}
+
+/** Looks at all versions of each entry. An entry is a `key`, or without one a text. */
+function decide(db: D1Database, by: 'key' | 'text', entries: Set<string>, { keyIds, since, until }: Undo): Promise<D1Result<Decision>> {
+  const versions = `memories m WHERE m.namespace = e.value ->> 0 AND ${by === 'key' ? 'm.key' : 'm.key IS NULL AND m.text_hash'} = e.value ->> 1`
+  // Two lookups, because active and retired rows have separate indexes.
+  const other = (condition: string) =>
+    `(EXISTS (SELECT 1 FROM ${versions} AND retired_at IS NULL AND ${condition} AND NOT ${OWN})
+      OR EXISTS (SELECT 1 FROM ${versions} AND retired_at IS NOT NULL AND retired_why <> 'undone' AND m.rowid <> t.rowid AND ${condition} AND NOT ${OWN}))`
+  return db
+    .prepare(
+      `SELECT (SELECT id FROM ${versions} AND retired_at IS NULL AND ${OWN}) AS own, t.id AS taken, t.rowid AS taken_rowid,
+         ${other('written_at >= t.retired_at')} AS late, ${other('restored_at >= t.retired_at')} AS settled,
+         EXISTS (SELECT 1 FROM ${versions} AND retired_at IS NULL AND NOT ${OWN}) AS in_use
+       FROM json_each(?4) e LEFT JOIN memories t ON t.rowid =
+         (SELECT m.rowid FROM ${versions} AND ${TAKEN} ORDER BY retired_at DESC, m.rowid DESC LIMIT 1)`
+    )
+    .bind(JSON.stringify(keyIds), since, until, `[${[...entries].join()}]`)
+    .all<Decision>()
+}
 
 /**
- * Undoes one step of what a key did: what it wrote is retired, and what it replaced or
- * deleted comes back. Of several versions with the same key, only the newest that was
- * not its own does, and none if someone else has saved the entry since. What was undone
- * for another key does not count as saved.
+ * Undoes one step of what the keys did: what they wrote is retired, and what they replaced
+ * or deleted comes back. Of several versions of an entry, only the newest that is not
+ * their own does, and none if someone else has saved the entry since.
  * Doing a step again is safe: it goes on with what is left.
  */
-export async function undoStep(db: D1Database, { keyId, since, until, after, limit }: Undo, writer: Writer): Promise<Undone> {
+export async function undoStep(db: D1Database, undo: Undo, writer: Writer): Promise<Undone> {
+  const { keyIds, since, until, after, limit } = undo
   const { results: found } = await db
     .prepare(
-      `SELECT rowid, id, namespace, key, text_hash, 1 AS own FROM memories WHERE ${OWN} AND retired_at IS NULL AND rowid > ?4
+      `SELECT rowid, id, namespace, key, text_hash FROM memories
+       WHERE written_by_key = ?6 AND ${OWN} AND retired_at IS NULL AND rowid > ?4
        UNION ALL
-       SELECT rowid, id, namespace, key, text_hash, 0 AS own FROM memories WHERE ${TAKEN} AND rowid > ?4
+       SELECT rowid, id, namespace, key, text_hash FROM memories WHERE retired_by_key = ?6 AND ${TAKEN} AND rowid > ?4
        ORDER BY rowid LIMIT ?5`
     )
-    .bind(keyId, since, until, after, limit + 1)
-    .all<Entry & { own: number }>()
+    .bind(JSON.stringify(keyIds), since, until, after.rowid, limit + 1, keyIds[after.key])
+    .all<Entry>()
   const page = found.slice(0, limit)
+  const seen = new Set(page.map(({ rowid }) => rowid))
   const retire: string[] = []
   const restore: string[] = []
   const late: string[] = []
 
-  // Without a key, every text is an entry of its own. The same text comes back once.
-  const texts = new Map<string, string>()
-  for (const entry of page.filter(({ key }) => key === null)) {
-    if (entry.own) retire.push(entry.id)
-    else texts.set(JSON.stringify([entry.namespace, entry.text_hash]), entry.id)
-  }
-  restore.push(...texts.values())
-  if (texts.size > 0) {
-    // The key can have saved the same text itself later. That entry makes room in this step, or nothing would come back.
-    const { results } = await db
-      .prepare(
-        `SELECT m.id FROM json_each(?4) t CROSS JOIN memories m ON m.namespace = t.value ->> 0 AND m.text_hash = t.value ->> 1
-         WHERE m.key IS NULL AND m.retired_at IS NULL AND ${OWN}`
-      )
-      .bind(keyId, since, until, JSON.stringify([...texts.keys()].map((text) => JSON.parse(text))))
-      .all<{ id: string }>()
-    retire.push(...results.map(({ id }) => id))
-  }
-
-  const names = new Set(page.filter(({ key }) => key !== null).map(({ namespace, key }) => JSON.stringify([namespace, key])))
-  if (names.size > 0) {
-    const { results } = await db
-      .prepare(
-        `WITH names AS MATERIALIZED (SELECT value ->> 0 AS namespace, value ->> 1 AS key FROM json_each(?4)),
-         last AS MATERIALIZED (
-           SELECT n.namespace, n.key,
-             (SELECT id FROM memories m WHERE m.namespace = n.namespace AND m.key = n.key AND retired_at IS NULL AND ${OWN}) AS own,
-             (SELECT rowid FROM memories m WHERE m.namespace = n.namespace AND m.key = n.key AND ${TAKEN}
-              ORDER BY retired_at DESC, rowid DESC LIMIT 1) AS taken
-           FROM names n)
-         SELECT last.own, t.id AS taken, t.rowid AS taken_rowid,
-           EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NULL
-                   AND written_at >= t.retired_at AND NOT ${OWN})
-           OR EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NOT NULL
-                      AND m.rowid <> t.rowid AND written_at >= t.retired_at AND retired_why <> 'undone' AND NOT ${OWN}) AS late,
-           EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NULL
-                   AND restored_at >= t.retired_at AND NOT ${OWN})
-           OR EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NOT NULL
-                      AND restored_at >= t.retired_at AND retired_why <> 'undone' AND NOT ${OWN}) AS settled
-         FROM last LEFT JOIN memories t ON t.rowid = last.taken`
-      )
-      .bind(keyId, since, until, JSON.stringify([...names].map((name) => JSON.parse(name))))
-      .all<{ own: string | null; taken: string | null; taken_rowid: number | null; late: number; settled: number }>()
-    const seen = new Set(page.map(({ rowid }) => rowid))
-    for (const { own, taken, taken_rowid, late: savedSince, settled } of results) {
+  for (const by of ['key', 'text'] as const) {
+    const entries = page
+      .filter(({ key }) => (key === null) === (by === 'text'))
+      .map(({ namespace, key, text_hash }) => JSON.stringify([namespace, key ?? text_hash]))
+    if (entries.length === 0) continue
+    for (const { own, taken, taken_rowid, ...is } of (await decide(db, by, new Set(entries), undo)).results) {
       if (own) retire.push(own)
-      // An admin has brought back a version since: a step before this one, for example.
-      if (settled) continue
-      if (taken && !savedSince) restore.push(taken)
+      // A text that is in use does not have to come back.
+      if (!taken || is.settled || (by === 'text' && is.in_use)) continue
+      if (!is.late) restore.push(taken)
       // In the step that found it, so that it is named once.
-      else if (taken && seen.has(taken_rowid!)) late.push(taken)
+      else if (seen.has(taken_rowid!)) late.push(taken)
     }
   }
 
@@ -172,15 +173,14 @@ export async function undoStep(db: D1Database, { keyId, since, until, after, lim
       )
       .bind(now, JSON.stringify(restore)),
   ])
-  const withoutKey = new Set(texts.values())
   const back = new Set(restored.results.map(({ id }) => id))
-  const done = found.length <= limit
+  const more = found.length > limit
+  const done = !more && after.key + 1 >= keyIds.length
   return {
     retired: retired.results.length,
     restored: back.size,
-    // A text without a key that did not come back is in use already.
-    not_restored: [...late, ...restore.filter((id) => !back.has(id) && !withoutKey.has(id))].map(toRef),
+    not_restored: [...late, ...restore.filter((id) => !back.has(id))].map(toRef),
     done,
-    next_cursor: done ? null : String(page[page.length - 1].rowid),
+    next_cursor: done ? null : more ? `${after.key}_${page[page.length - 1].rowid}` : `${after.key + 1}_0`,
   }
 }

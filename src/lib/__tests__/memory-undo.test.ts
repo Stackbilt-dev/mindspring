@@ -16,6 +16,8 @@ function start() {
   const app = deployment()
   const save = async (text: string, writer: string, key?: string) => {
     pass()
+    // Each request has its own limit of KV calls.
+    app.nextDelivery()
     const { status, body } = await app.call('/api/memories', { text, key }, writer)
     expect(status, JSON.stringify(body)).toBeLessThan(300)
     return body.ref as string
@@ -27,7 +29,7 @@ function start() {
   }
   const undo = async (body: object = {}, key = ADMIN_KEY) => {
     pass()
-    return app.call('/api/memories/undo', { key_id: await keyId(BAD), since: '2026-12-02', ...body }, key)
+    return app.call('/api/memories/undo', { key_ids: [await keyId(BAD)], since: '2026-12-02', ...body }, key)
   }
   const restore = (ref: string, key = ADMIN_KEY) => app.call(`/api/memories/${ref}/restore`, {}, key)
   const active = () => app.all('SELECT text FROM memories WHERE retired_at IS NULL ORDER BY text').map((row) => row.text)
@@ -173,33 +175,90 @@ describe('undoing what a key did', () => {
     expect(active()).toEqual(['5'])
   })
 
-  it.each([['the later one first', ['b', 'a']], ['the earlier one first, and then again', ['a', 'b', 'a']]])('undoes two keys that wrote the same entry: %s', async (_name, order) => {
-    const { save, undo, active, dayTwo, call } = start()
+  it.each([['at once', []], ['after only one of them was undone', ['a']], ['after only the other', ['b']], ['after each by itself', ['a', 'b']]])('undoes two keys that wrote the same entries in any order: %s', async (_name, before) => {
+    const { save, undo, all, dayTwo, call, env, indexed } = start()
+    env.MEMORY_WRITES = { limit: async () => ({ success: true }) }
     const other = (await call('/api/auth/keys', { name: 'other', scope: 'memory' }, ADMIN_KEY)).body.apiKey
+    const ids: Record<string, string> = { a: await keyId(BAD), b: await keyId(other) }
+    // Every order of one to four saves by the two and by a good one, each order with a `key` of its own.
+    let orders = ['']
+    const every: string[] = []
+    for (let n = 0; n < 4; n++) every.push(...(orders = orders.flatMap((order) => ['a', 'b', 'g'].map((who) => order + who))))
+    for (const order of every) await save(`text ${order} 0`, GOOD, order)
+    dayTwo()
+    for (const order of every) for (const [n, who] of [...order].entries()) await save(`text ${order} ${n + 1}`, { a: BAD, b: other, g: GOOD }[who]!, order)
+
+    for (const who of before) await undo({ key_ids: [ids[who]] })
+    for (let cursor: string | null | undefined; cursor !== null; ) cursor = (await undo({ key_ids: [ids.b, ids.a], limit: 7, cursor })).body.next_cursor
+    const found = Object.fromEntries(all('SELECT key, text FROM memories WHERE retired_at IS NULL').map((row) => [row.key, row.text]))
+    expect(found).toEqual(Object.fromEntries(every.map((order) => [order, `text ${order} ${order.lastIndexOf('g') + 1}`])))
+    expect(indexed()).toHaveLength(120)
+    expect((await undo({ key_ids: [ids.a, ids.b] })).body).toMatchObject({ retired: 0, restored: 0 })
+  }, 20_000)
+
+  it('does not take a version that was undone for one that someone saved', async () => {
+    const { save, undo, active, dayTwo } = start()
     await save('good', GOOD, 'k')
     dayTwo()
-    await save('poison a', BAD, 'k')
-    await save('poison b', other, 'k')
-    for (const name of order) await undo({ key_id: await keyId(name === 'a' ? BAD : other) })
+    await save('bad', BAD, 'k')
+    await save('bad too', ADMIN_KEY, 'k')
+    for (const key of [ADMIN_KEY, BAD]) await undo({ key_ids: [await keyId(key)] })
     expect(active()).toEqual(['good'])
   })
 
-  it('undoes three keys in the wrong order, if it is repeated until nothing changes', async () => {
-    const { save, undo, active, dayTwo, call } = start()
-    const keys = [BAD]
-    for (const name of ['b', 'c']) keys.push((await call('/api/auth/keys', { name, scope: 'memory' }, ADMIN_KEY)).body.apiKey)
-    await save('good', GOOD, 'k')
+  it('does not name a deleted text that is in use again', async () => {
+    const { save, retire, undo, active, dayTwo } = start()
+    const ref = await save('x', GOOD)
     dayTwo()
-    for (const [i, key] of keys.entries()) await save(`poison ${i}`, key, 'k')
-    for (let changed = 1, round = 0; changed > 0; round++) {
-      expect(round).toBeLessThan(5)
-      changed = 0
-      for (const key of keys) {
-        const { body } = await undo({ key_id: await keyId(key) })
-        changed += body.retired + body.restored
-      }
+    await retire(ref, BAD)
+    await save('x', GOOD)
+    expect((await undo()).body).toMatchObject({ retired: 0, restored: 0, not_restored: [] })
+    expect(active()).toEqual(['x'])
+  })
+
+  it('can be repeated for a key that only deleted', async () => {
+    const { save, retire, undo, active, dayTwo } = start()
+    const ref = await save('x', GOOD)
+    dayTwo()
+    await retire(ref, BAD)
+    expect((await undo()).body).toMatchObject({ restored: 1 })
+    expect(await undo()).toMatchObject({ status: 200, body: { retired: 0, restored: 0, not_restored: [], done: true } })
+    expect(active()).toEqual(['x'])
+  })
+
+  it('does not bring back what an admin key had undone', async () => {
+    const { save, undo, active, dayTwo } = start()
+    dayTwo()
+    await save('poison', BAD, 'k')
+    await undo()
+    await save('by admin', ADMIN_KEY)
+    expect((await undo({ key_ids: [await keyId(ADMIN_KEY)] })).body).toMatchObject({ retired: 1, restored: 0 })
+    expect(active()).toEqual([])
+  })
+
+  it('leaves a text deleted that its writer deleted later', async () => {
+    const { save, retire, undo, active, dayTwo } = start()
+    const first = await save('x', GOOD)
+    dayTwo()
+    await retire(first, BAD)
+    await retire(await save('x', GOOD), GOOD)
+    expect((await undo()).body).toMatchObject({ restored: 0, not_restored: [first] })
+    expect(active()).toEqual([])
+  })
+
+  it('keeps what another key saves while the step runs', async () => {
+    const { save, undo, active, dayTwo, db, all } = start()
+    const old = await save('old', GOOD, 'k')
+    dayTwo()
+    await save('bad', BAD, 'k')
+    const batch = db.batch.bind(db)
+    db.batch = (statements) => {
+      all(`UPDATE memories SET retired_at = 1, retired_why = 'replaced', retired_by = 'g', retired_by_key = 'g' WHERE retired_at IS NULL`)
+      all(`INSERT INTO memories (id, namespace, key, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES ('new', 'default', 'k', 'fact', 'new', 'h', 'g', 'g', 'api', 1)`)
+      return batch(statements)
     }
-    expect(active()).toEqual(['good'])
+    expect(await undo()).toMatchObject({ status: 200, body: { retired: 0, restored: 0, not_restored: [old] } })
+    expect(active()).toEqual(['new'])
   })
 
   it('misses nothing between steps, also without keys', async () => {
@@ -313,8 +372,8 @@ describe('undoing what a key did', () => {
     const prepare = db.prepare
     db.prepare = (text: string) => (sql.push(text), prepare(text))
     await undo()
-    const plans = sql.filter((text) => /UNION ALL|names AS/.test(text)).map((text) =>
-      all(`EXPLAIN QUERY PLAN ${text}`, ...Array(text.includes('?5') ? 5 : 4).fill('[]')).map((row) => row.detail).join('; '))
+    const plans = sql.filter((text) => /UNION ALL|AS settled/.test(text)).map((text) =>
+      all(`EXPLAIN QUERY PLAN ${text}`, ...Array(text.includes('?6') ? 6 : 4).fill('[]')).map((row) => row.detail).join('; '))
     expect(plans).toHaveLength(2)
     for (const plan of plans) expect(plan).not.toMatch(/SCAN (m|memories)\b/)
     expect(plans[0]).toContain('idx_memories_writer_key (written_by_key=? AND rowid>?)')
@@ -323,8 +382,8 @@ describe('undoing what a key did', () => {
   })
 
   it.each([
-    [{ key_id: 'memory' }], [{ key_id: undefined }], [{ since: undefined }], [{ since: 'yesterday' }], [{ until: 'now' }],
-    [{ until: '2026-12-01' }], [{ cursor: 'x' }], [{ limit: 0 }], [{ limit: '5' }], [{ sinse: '2026-12-02' }],
+    [{ key_ids: ['memory'] }], [{ key_ids: undefined }], [{ key_ids: [] }], [{ key_ids: '0123456789abcdef' }], [{ key_ids: Array(21).fill('0123456789abcdef') }], [{ since: undefined }], [{ since: 'yesterday' }], [{ until: 'now' }],
+    [{ until: '2026-12-01' }], [{ cursor: 'x' }], [{ cursor: '1_0' }], [{ limit: 0 }], [{ limit: '5' }], [{ sinse: '2026-12-02' }],
   ])('refuses %j', async (body) => {
     const { save, undo, active } = start()
     vi.setSystemTime(Date.parse('2026-12-02T00:00:00Z'))
@@ -334,7 +393,7 @@ describe('undoing what a key did', () => {
   })
 
   it('says so when no key with this id did anything', async () => {
-    expect(await start().undo({ key_id: '0123456789abcdef' })).toMatchObject({ status: 404, body: { code: 'not_found' } })
+    expect(await start().undo({ key_ids: [await keyId(BAD), '0123456789abcdef'] })).toMatchObject({ status: 404, body: { code: 'not_found' } })
   })
 })
 

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { keyId } from '../lib/auth'
+import { keyId, listApiKeys } from '../lib/auth'
 import { MemoryInputError, parseMemory, parseNamespace } from '../lib/memory-input'
 import { MemoryStore } from '../lib/memory-store'
 import { hasMemories, restoreMemory, undoStep } from '../lib/memory-undo'
@@ -82,30 +82,38 @@ memories.get('/:ref', async (c) => {
   return memory ? c.json({ ok: true, memory }) : c.json(NOT_FOUND, 404)
 })
 
-const UNDO_FIELDS = ['key_id', 'since', 'until', 'cursor', 'limit']
+const MAX_KEYS = 20
+const UNDO_FIELDS = ['key_ids', 'since', 'until', 'cursor', 'limit']
 
 /**
- * POST /undo — Undo what one API key did since a time, one step for each call.
+ * POST /undo — Undo what some API keys did since a time, one step for each call.
  * Repeat with `next_cursor` until `done`.
  */
 memories.post('/undo', async (c) => {
   const body = await readBody(c)
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new MemoryInputError('The body has to be a JSON object.')
   refuseUnknown(Object.fromEntries(Object.keys(body).map((name) => [name, []])), UNDO_FIELDS)
-  const { key_id, since, until, cursor, limit = 100 } = body as Record<string, unknown>
-  if (typeof key_id !== 'string' || !/^[0-9a-f]{16}$/.test(key_id)) {
-    throw new MemoryInputError('`key_id` has to be the `id` of a key in GET /api/auth/keys, and not its name.')
+  const { key_ids, since, until, cursor, limit = 100 } = body as Record<string, unknown>
+  if (!Array.isArray(key_ids) || key_ids.length < 1 || key_ids.length > MAX_KEYS || key_ids.some((id) => typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id))) {
+    throw new MemoryInputError(`\`key_ids\` has to be a list of 1 to ${MAX_KEYS} \`id\`s from GET /api/auth/keys. A name is not an \`id\`.`)
   }
-  if (typeof since !== 'string') throw new MemoryInputError('`since` is required: what the key did before that stays.')
+  if (typeof since !== 'string') throw new MemoryInputError('`since` is required: what the keys did before that stays.')
   if (until !== undefined && typeof until !== 'string') throw new MemoryInputError('`until` has to be a date.')
-  if (cursor !== undefined && (typeof cursor !== 'string' || !/^\d{1,15}$/.test(cursor))) throw new MemoryInputError('Use `next_cursor` of the step before as `cursor`.')
+  // In a fixed order, because the cursor counts them.
+  const keyIds = [...new Set(key_ids as string[])].sort()
+  const [, index = '0', rowid = '0'] = /^(\d{1,2})_(\d{1,15})$/.exec(typeof cursor === 'string' ? cursor : '') ?? []
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^\d{1,2}_\d{1,15}$/.test(cursor) || Number(index) >= keyIds.length)) throw new MemoryInputError('Use `next_cursor` of the step before as `cursor`.')
   if (!Number.isInteger(limit) || (limit as number) < 1) throw new MemoryInputError('`limit` has to be a positive integer.')
   const time = { since: parseDate(since), until: until === undefined ? Number.MAX_SAFE_INTEGER : parseDate(until, 'until') }
   if (time.until < time.since) throw new MemoryInputError('`until` is before `since`.')
 
   const db = database(c)
-  if (!(await hasMemories(db, key_id))) return c.json({ error: 'No memory was written, replaced or deleted by a key with this id.', code: 'not_found' }, 404)
-  return c.json({ ok: true, ...(await undoStep(db, { keyId: key_id, ...time, after: Number(cursor ?? 0), limit: Math.min(limit as number, 200) }, await writer(c))) })
+  // A mistyped id would look like a key that did nothing. A key that is gone from KV can still have written.
+  const known = cursor === undefined ? new Set(await Promise.all((await listApiKeys(c.env.KV)).map(({ key }) => keyId(key)))) : new Set(keyIds)
+  for (const id of keyIds) {
+    if (!known.has(id) && !(await hasMemories(db, id))) return c.json({ error: `There is no key with the id ${id}.`, code: 'not_found' }, 404)
+  }
+  return c.json({ ok: true, ...(await undoStep(db, { keyIds, ...time, after: { key: Number(index), rowid: Number(rowid) }, limit: Math.min(limit as number, 200) }, await writer(c))) })
 })
 
 /** POST /:ref/restore — Bring back a version that was replaced or deleted. */
