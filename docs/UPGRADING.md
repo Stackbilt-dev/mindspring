@@ -78,4 +78,4 @@ Notebook search now filters inside Vectorize, which needs a metadata index. Cont
 
 `missing` lists chunks that Vectorize does not have. Later runs list them again. To make their text searchable, add the source again; its other chunks are then stored twice. Until you finish, notebook search and chat can leave out older chunks without saying so. Conversation search does not need these steps.
 
-If the database update stops with `notebook content would be lost`, your database has only the first migration of v0.4, `0002`, and notebooks with content. Nothing was changed. The next migration would delete that content, so [open an issue](https://github.com/Stackbilt-dev/mindspring/issues) before you go on.
+If the database update stops with `notebook content would be lost`, your database has only the first migration of v0.4, `0002`, and notebooks with content. Nothing in your database was changed. The next migration cannot keep that content, so [open an issue](https://github.com/Stackbilt-dev/mindspring/issues) before you go on.
