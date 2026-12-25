@@ -1,5 +1,5 @@
 {
-  "$comment": "The replies that agents and scripts depend on. Never remove, rename or retype a field: add new ones, or make a new endpoint and tool. src/lib/__tests__/memory-contract.test.ts compares real replies with this file.",
+  "$comment": "The replies that agents and scripts depend on. Never remove, rename or retype a field: add new ones, or make a new endpoint and tool. src/lib/__tests__/memory-search.test.ts compares real replies with this file.",
   "search": {
     "type": "object",
     "required": [
@@ -19,66 +19,138 @@
       "results": {
         "type": "array",
         "items": {
-          "type": "object",
-          "required": [
-            "ref",
-            "from",
-            "title",
-            "text",
-            "date",
-            "more"
-          ],
-          "properties": {
-            "ref": {
-              "type": "string"
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more",
+                "namespace",
+                "key",
+                "kind",
+                "written_by"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "memory"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "fact",
+                    "log",
+                    "document"
+                  ]
+                },
+                "written_by": {
+                  "type": "string"
+                }
+              }
             },
-            "from": {
-              "type": "string",
-              "enum": [
-                "memory",
-                "history",
-                "notebooks"
-              ]
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more",
+                "url"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "history"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
             },
-            "title": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "date": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "more": {
-              "type": "boolean"
-            },
-            "namespace": {
-              "type": "string"
-            },
-            "key": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "fact",
-                "log",
-                "document"
-              ]
-            },
-            "written_by": {
-              "type": "string"
-            },
-            "url": {
-              "type": "string"
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "notebooks"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                }
+              }
             }
-          }
+          ]
         }
       },
       "searched": {

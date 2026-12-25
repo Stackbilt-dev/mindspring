@@ -82,6 +82,13 @@ function toMemory(row: Row): Memory {
   return { ref: toRef(row.id), namespace, key, kind, title, text, more: row.more === 1, origin, written_by, via, written_at: toDate(row.written_at), retired }
 }
 
+/** At most PREVIEW characters of a snippet that has a \x01 before each word that matched. A "word" can be very long. */
+function aroundMatch(snippet: string): string {
+  const at = snippet.indexOf('\x01')
+  const text = snippet.replaceAll('\x01', '')
+  return text.length <= PREVIEW ? text : text.slice(Math.max(0, at - PREVIEW / 2)).slice(0, PREVIEW)
+}
+
 export class MemoryStore {
   constructor(private db: D1Database) {}
 
@@ -140,7 +147,7 @@ export class MemoryStore {
            SELECT f.rowid AS id FROM json_each(?) AS word CROSS JOIN memories_fts f
            WHERE f.memories_fts MATCH word.value ->> 0 GROUP BY f.rowid HAVING SUM(word.value ->> 1) >= ?)
          SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, length(m.text) > ${PREVIEW} AS more,
-           CASE WHEN length(m.text) > ${PREVIEW} THEN substr(snippet(memories_fts, 1, '', '', '…', 64), 1, ${PREVIEW}) ELSE m.text END AS text
+           CASE WHEN length(m.text) > ${PREVIEW} THEN snippet(memories_fts, 1, char(1), '', '…', 64) ELSE m.text END AS text
          FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
          WHERE memories_fts MATCH ? AND +memories_fts.rowid IN (SELECT id FROM enough)
            AND m.retired_at IS NULL AND m.namespace ${namespace === undefined ? '<>' : '='} ?
@@ -148,7 +155,7 @@ export class MemoryStore {
       )
       .bind(JSON.stringify(enough.list), enough.min, query, namespace ?? RESERVED_NAMESPACE, limit)
       .all<Row>()
-    return results.map(toMemory)
+    return results.map((row) => toMemory(row.more === 1 ? { ...row, text: aroundMatch(row.text) } : row))
   }
 
   /** Newest first. */

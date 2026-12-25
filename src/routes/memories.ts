@@ -81,7 +81,7 @@ memories.get('/search', async (c) => {
   const search = parseMemorySearch({
     query: q,
     namespace,
-    limit: limit === undefined ? undefined : Number(limit),
+    limit: limit === undefined ? undefined : /^\d+$/.test(limit) ? Number(limit) : NaN,
     in: stores?.split(','),
   })
   return c.json(await searchAll(search, c.env, new URL(c.req.url).origin))

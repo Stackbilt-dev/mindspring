@@ -1,12 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import contract from '../../../contracts/memory.json'
-import { chat, deployment } from './deployment'
-import { ADMIN_KEY, MEMORY_KEY, type FakeEnvOptions } from './fake-env'
+import contractFile from '../../../contracts/memory.json'
+import { chat, deployment, turns } from './deployment'
+import worker from '../../index'
+import { ADMIN_KEY, MEMORY_KEY, fakeContext, type FakeEnvOptions } from './fake-env'
 
-type Schema = { type?: string | string[]; const?: unknown; enum?: unknown[]; items?: Schema; properties?: Record<string, Schema>; required?: string[] }
+type Schema = { type?: string | string[]; const?: unknown; enum?: unknown[]; items?: Schema; oneOf?: Schema[]; properties?: Record<string, Schema>; required?: string[] }
+
+const contract = contractFile as unknown as Record<'search' | 'save' | 'error', Schema>
 
 /** Where a value differs from its schema. A field that the schema does not have is a difference too. */
 function differences(value: unknown, schema: Schema, at = 'reply'): string[] {
+  if (schema.oneOf) {
+    const { from } = value as { from: string }
+    const one = schema.oneOf.find((s) => s.properties!.from.const === from)
+    return one ? differences(value, one, at) : [`${at}.from is ${from}`]
+  }
   if ('const' in schema) return value === schema.const ? [] : [`${at} is not ${schema.const}`]
   const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value
   if (![schema.type].flat().includes(type)) return [`${at} is ${type}`]
@@ -105,12 +113,36 @@ describe('searching everything', () => {
     expect((await search('q=giraffe&in=notebooks')).body).toMatchObject({ count: 0, searched: { notebooks: 'ok' }, incomplete: false })
   })
 
+  it('searches a store once, and in the same order, however the stores are named', async () => {
+    const { search } = await filled()
+    const { body } = await search('q=giraffe&in=notebooks,memory,memory,notebooks')
+    expect(body.results.map((r: { from: string }) => r.from)).toEqual(['memory', 'notebooks'])
+  })
+
+  it('cuts long passages, says that there is more, and returns at most 20 results', async () => {
+    const { search, call, upload, kv } = await filled()
+    kv.set('conv:c1', JSON.stringify({ id: 'c1', title: 'Zoo', text: 'giraffe '.repeat(200), create_time: 1e300 }))
+    await upload([chat('long', [['giraffe '.repeat(180), 'Yes.']])])
+    const { results } = (await search('q=giraffe')).body
+    for (const { from, text, more } of results.filter((r: { from: string }) => r.from !== 'memory')) expect([from, text.length <= 500, more]).toEqual([from, true, true])
+    expect(results.at(-1)).toMatchObject({ from: 'history' })
+    expect(results.find((r: { from: string }) => r.from === 'notebooks').date).toBeNull()
+    for (let n = 0; n < 25; n++) await call('/api/memories', { text: `Giraffe ${n}` }, n % 2 ? MEMORY_KEY : ADMIN_KEY)
+    expect((await search('q=giraffe&limit=1000')).body.count).toBe(20)
+  })
+
+  it('passes on that the search of conversations is incomplete', async () => {
+    const { search, upload } = await filled()
+    await upload([chat('giant', turns(700))])
+    expect((await search('q=answer&in=history')).body).toMatchObject({ searched: { history: 'ok' }, incomplete: true })
+  })
+
   it('returns at most `limit` results over all stores', async () => {
     const { search } = await filled()
     expect((await search('q=giraffe&limit=2')).body.results.map((r: { from: string }) => r.from)).toEqual(['memory', 'history'])
   })
 
-  it.each(['limit=0', 'query=x', 'limit=1.5', 'limit=x', 'q=x&in=', 'q=x&in=memory,files', 'in=history', 'q=x&namespace=A', `q=${'x'.repeat(1_001)}`])('refuses %.30s', async (query) => {
+  it.each(['limit=0', 'query=x', 'limit=1.5', 'limit=x', 'limit=0x5', 'limit=1e1', 'q=x&in=', 'q=x&in=memory,files', 'in=history', 'q=x&namespace=A', `q=${'x'.repeat(1_001)}`])('refuses %.30s', async (query) => {
     const { call } = deployment()
     const { status, body } = await call(`/api/memories/search?${query}`)
     expect([status, body.code]).toEqual([400, 'invalid_input'])
@@ -183,6 +215,29 @@ describe('searching memories', () => {
     expect(result.text.length).toBeLessThanOrEqual(1_000)
   })
 
+  it('shows the match also behind a very long word', async () => {
+    const { save, call } = start()
+    await save({ kind: 'log', text: 'x'.repeat(1_500) + ' needle ' + 'more '.repeat(20) })
+    const [{ text }] = (await call('/api/memories/search?q=needle&in=memory')).body.results
+    expect([text.includes('needle'), text.length <= 1_000, text.includes('\x01')]).toEqual([true, true, false])
+  })
+
+  it('puts the best match first, and not the newest', async () => {
+    const { save, texts } = start()
+    await save({ text: 'otter otter otter' })
+    await save({ text: 'A long story about many other animals, in which one otter appears once' })
+    expect((await texts('q=otter'))[0]).toBe('otter otter otter')
+  })
+
+  it('advises keywords when a question finds no memory', async () => {
+    const { save, call } = start()
+    await save({ text: 'Deploys need approval', title: 'Deploy process' })
+    const search = async (q: string) => (await call(`/api/memories/search?in=memory&q=${encodeURIComponent(q)}`)).body
+    expect(await search('how do we deploy the website')).toMatchObject({ count: 0, note: expect.stringContaining('keywords') })
+    expect(await search('submarine')).not.toHaveProperty('note')
+    expect(await search('deploy process')).toMatchObject({ count: 1 })
+  })
+
   it('lists the newest memories without a query', async () => {
     const { save, call } = start()
     for (const text of ['one', 'two', 'three']) await save({ text })
@@ -192,7 +247,7 @@ describe('searching memories', () => {
 })
 
 describe('contracts/memory.json', () => {
-  it('describes every reply', async () => {
+  it('describes the replies', async () => {
     silence()
     const { search, call, settings, all } = await filled()
     const save = async (body: object) => (await call('/api/memories', body, MEMORY_KEY)).body
@@ -204,6 +259,7 @@ describe('contracts/memory.json', () => {
       ['unchanged', await save({ text: 'New', key: 'k' }), contract.save],
       ['replaced', await save({ text: 'Newer', key: 'k' }), contract.save],
       ['refused', await save({}), contract.error],
+      ['contains the key', await save({ text: MEMORY_KEY }), contract.error],
       ['not found', (await call('/api/memories/x')).body, contract.error],
     ]
     settings.vectors = []
@@ -211,6 +267,9 @@ describe('contracts/memory.json', () => {
     replies.push(['one store failed', (await search('q=giraffe')).body, contract.search])
     all('DROP TABLE memories_fts')
     replies.push(['all failed', (await search('q=giraffe')).body, contract.error])
+    const { env } = deployment()
+    env.MEMORY_READS = { limit: async () => ({ success: false }) }
+    replies.push(['too many calls', await (await worker.fetch(new Request('https://example.test/api/memories', { headers: { 'X-API-Key': MEMORY_KEY } }), env, fakeContext)).json(), contract.error])
     for (const [name, reply, schema] of replies) expect(differences(reply, schema), name).toEqual([])
   })
 
@@ -219,6 +278,8 @@ describe('contracts/memory.json', () => {
     expect(differences({ ...reply, results: {} }, contract.search)).toEqual(['reply.results is object'])
     expect(differences({ ...reply, total: 1 }, contract.search)).toEqual(['reply.total is new'])
     expect(differences({ ...reply, count: undefined }, contract.search)).toEqual(['reply.count is undefined'])
+    const item = { ref: 'r', from: 'memory', title: '', text: '', date: null, more: false, key: null, kind: 'fact', written_by: 'w' }
+    expect(differences({ ...reply, results: [item] }, contract.search)).toEqual(['reply.results[0].namespace is missing'])
     const { incomplete: _, ...renamed } = reply
     expect(differences(renamed, contract.search)).toEqual(['reply.incomplete is missing'])
   })

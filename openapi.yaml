@@ -724,6 +724,7 @@ paths:
           $ref: '#/components/responses/MemoryRateLimited'
     get:
       summary: List memories, newest first
+      description: The namespace `mindspring` is left out unless it is named.
       operationId: listMemories
       tags: [memories]
       x-auth-scope: read
@@ -795,8 +796,9 @@ paths:
       description: |
         Memories are found by keyword in title and text, right after they are saved.
         Without `q`, it lists the newest memories. `contracts/memory.json` has the
-        format of the reply. `count` 0 means that nothing matched only where `searched`
-        says `ok`.
+        format of the reply. `count` 0 means that nothing matched only if `incomplete`
+        is false. Send keywords and not a question: every word that a memory does not
+        have counts against it.
       operationId: searchMemories
       tags: [memories]
       x-auth-scope: read

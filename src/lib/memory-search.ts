@@ -1,5 +1,6 @@
 import { searchConversations } from './conversation-search'
 import { generateQueryEmbedding } from './embeddings'
+import { wordsOf } from './keyword-search'
 import { MemoryInputError, parseNamespace } from './memory-input'
 import { MemoryStore, type Memory } from './memory-store'
 import { SearchFailedError } from './search-error'
@@ -23,6 +24,8 @@ const MAX_LIMIT = 20
 const EXCERPT = 500
 /** Notebooks use another embedding model, which gives unrelated texts a higher score too. Chosen by hand, not measured. */
 const NOTEBOOK_THRESHOLD = 0.5
+/** With this many words, finding no memory can be because of the words. */
+const LONG_QUERY = 3
 /** As in the search of conversations: how fast a lower rank loses weight. */
 const RRF_K = 60
 
@@ -80,7 +83,8 @@ export function parseMemorySearch(input: { query?: unknown; namespace?: unknown;
   return {
     query: text,
     namespace: input.namespace === undefined ? undefined : parseNamespace(input.namespace),
-    stores: text ? stores : ['memory'],
+    // Each once, and always in this order.
+    stores: text ? STORES.filter((store) => stores.includes(store)) : ['memory'],
     limit: Math.min(limit as number, MAX_LIMIT),
   }
 }
@@ -117,7 +121,7 @@ export async function searchAll(search: MemorySearch, env: Env, origin: string):
     .sort((a, b) => b.rank - a.rank)
     .slice(0, search.limit)
     .map(({ item }) => item)
-  const note = found.find((part) => part.note)?.note
+  const note = found.flatMap((part) => part.note ?? []).join(' ')
   return {
     ok: true,
     count: results.length,
@@ -136,7 +140,9 @@ function database(env: Env): D1Database {
 async function searchMemories({ query, namespace, limit }: MemorySearch, env: Env): Promise<Found> {
   const store = new MemoryStore(database(env))
   const memories = query ? await store.search(query, limit, namespace) : (await store.list({ namespace, retired: false, limit })).results
-  return { items: memories.map(fromMemory) }
+  // Every missing word counts against a match, and questions have many.
+  const note = query && memories.length === 0 && wordsOf(query).length >= LONG_QUERY ? 'Memories: none has enough of these words. Try one or two keywords.' : undefined
+  return { items: memories.map(fromMemory), note }
 }
 
 const fromMemory = ({ ref, title, text, written_at, more, namespace, key, kind, written_by }: Memory): FoundItem => ({
@@ -186,5 +192,7 @@ async function searchNotebooks({ query, limit }: MemorySearch, env: Env): Promis
   return { items }
 }
 
+/** The last moment that a Date can hold. */
+const MAX_SECONDS = 8.64e12
 /** Zero stands for a time that the export did not have. */
-const toDate = (seconds: number) => (seconds > 0 ? new Date(seconds * 1000).toISOString() : null)
+const toDate = (seconds: number) => (seconds > 0 && seconds <= MAX_SECONDS ? new Date(seconds * 1000).toISOString() : null)

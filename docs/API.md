@@ -31,11 +31,11 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
   -d '{"text": "Deploys need approval from Ana.", "namespace": "website", "key": "deploy-process"}'
 ```
 
-**Tell "nothing found" from "did not search".** `searched` in the reply says `ok`, `failed` or `skipped` for each store. If one failed, `incomplete` is true and the results of the others are there. If all failed, the reply is 502 and not an empty list. So treat a reply without `"ok": true` as a failure, never as "no memories".
+**Tell "nothing found" from "did not search".** `searched` in the reply says `ok`, `failed` or `skipped` for each store. If one failed, `incomplete` is true and the results of the others are there. If all failed, the reply is 502 and not an empty list. So treat a reply without `"ok": true` as a failure, never as "no memories". Nothing matched only if `count` is 0 and `incomplete` is false.
 
 The format of these replies is in [`contracts/memory.json`](../contracts/memory.json), and tests compare real replies with it. Fields can be added, and are not removed or renamed.
 
-The search needs about a third of the words of the query in one memory, and only the same words: "deploy" does not find "deploys". Notebook passages need a similarity of 0.5, which was chosen by hand and not measured. Each search of notebooks reads their texts from KV.
+**Send keywords, not a question.** One memory needs about a third of the words of the query, where rare words count more, and only the same words: "deploy" does not find "deploys". Notebook passages need a similarity of 0.5, which was chosen by hand and not measured. If only some of your notebooks are [not searchable yet](UPGRADING.md), the reply does not say so.
 
 - **`kind`** is `fact` (the default, at most 1,000 characters), `log` or `document` (at most 200,000).
 - **`key`** is a stable name. Saving with the same key and namespace replaces the entry. The reply names the version that was replaced and who wrote it, and `GET /api/memories?retired=true` lists such versions. Without a key, the same kind, title and text is the same entry.
