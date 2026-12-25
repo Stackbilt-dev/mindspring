@@ -105,6 +105,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -465,6 +467,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -515,6 +519,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -560,6 +566,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -776,6 +784,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/TooLarge'
     get:
       summary: List API keys
       operationId: listApiKeys
@@ -898,6 +908,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: The key does not have admin scope
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '502':
           $ref: '#/components/responses/SearchFailed'
 
@@ -922,6 +934,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: The key does not have admin scope
+        '413':
+          $ref: '#/components/responses/TooLarge'
     get:
       summary: Progress of the reindex and incomplete files
       operationId: getReindex
@@ -983,6 +997,8 @@ paths:
           description: The key does not have admin scope
         '409':
           description: The reindex has not finished
+        '413':
+          $ref: '#/components/responses/TooLarge'
 
   /api/admin/delete-everything:
     post:
@@ -1034,6 +1050,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: The key does not have admin scope
+        '413':
+          $ref: '#/components/responses/TooLarge'
 
   /api/admin/deletions:
     get:
@@ -1129,6 +1147,8 @@ paths:
           description: The key does not have admin scope
         '404':
           description: This conversation was not deleted by itself
+        '413':
+          $ref: '#/components/responses/TooLarge'
 
   /api/telemetry:
     get:
@@ -1263,6 +1283,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -1306,6 +1328,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -1354,6 +1378,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -1384,6 +1410,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -1436,6 +1464,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
     delete:
@@ -1526,6 +1556,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -1600,6 +1632,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -2200,6 +2234,12 @@ components:
             $ref: '#/components/schemas/Error'
     NotFound:
       description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooLarge:
+      description: The request body is larger than 10 MB, or 1 GB for uploads
       content:
         application/json:
           schema:
