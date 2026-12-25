@@ -1,8 +1,8 @@
-/** Keyword search with the D1 full-text indexes: over messages, and the choice of words for any of them. */
+/** Keyword search over messages, with the D1 full-text index. */
 
 const MAX_CONVERSATIONS = 100
 /** Distinct words of a query that count. */
-const MAX_WORDS = 64
+export const MAX_WORDS = 64
 /**
  * How many occurrences to add up. Beyond this the most common words are ignored,
  * which keeps a long query fast on a large history.
@@ -14,12 +14,6 @@ const MAX_OCCURRENCES = 500_000
  * "what" or "do". Chosen by hand, not measured on real history.
  */
 const MIN_SHARE = 0.33
-/**
- * With only a few memories, every word that is there is in a large part of them, and
- * would weigh next to nothing beside a word that is missing. So weigh as if there were
- * this many. Chosen by hand.
- */
-const MIN_MEMORIES = 30
 
 export interface KeywordMatch {
   key: string
@@ -38,7 +32,7 @@ export const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}][
 export const foldedWordsOf = (text: string) => wordsOf(text).map(fold)
 const fold = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '')
 /** An FTS5 string: everything in it is text, never an operator. */
-const quote = (text: string) => `"${text.replaceAll('"', '""').replaceAll('\0', '')}"`
+export const quote = (text: string) => `"${text.replaceAll('"', '""').replaceAll('\0', '')}"`
 
 /** The best message of each conversation that has the exact phrase, best first. */
 export function searchPhrase(phrase: string, db: D1Database): Promise<KeywordMatch[]> {
@@ -51,42 +45,23 @@ export async function searchWords(
   db: D1Database,
   maxOccurrences = MAX_OCCURRENCES
 ): Promise<{ matches: KeywordMatch[]; weights: WordWeights }> {
-  const { query, enough, weights } = await chooseWords(text, db, 'messages', maxOccurrences)
-  return { matches: query ? await search(query, db, enough) : [], weights }
-}
-
-/** What a match has to have: `query` finds candidates, whose words in `list` have to weigh `min` together. */
-export interface ChosenWords {
-  /** Null if nothing can match. */
-  query: string | null
-  enough: { list: Array<Array<string | number>>; min: number }
-  weights: WordWeights
-}
-
-/** Weighs the words of a query by how rare they are in `table`, which has its index in `<table>_fts`. */
-export async function chooseWords(
-  text: string,
-  db: D1Database,
-  table: 'messages' | 'memories',
-  maxOccurrences = MAX_OCCURRENCES
-): Promise<ChosenWords> {
   const words = [...new Set(wordsOf(text))].slice(0, MAX_WORDS)
-  const none = { query: null, enough: { list: [], min: 0 } }
-  if (words.length === 0) return { ...none, weights: new Map() }
+  if (words.length === 0) return { matches: [], weights: new Map() }
 
   const { results } = await db
     .prepare(
-      `SELECT value AS word, (SELECT COUNT(*) FROM ${table}_fts WHERE ${table}_fts MATCH '"' || value || '"') AS count,
-         (SELECT MAX(rowid) FROM ${table}) AS total FROM json_each(?)`
+      `SELECT value AS word, (SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"' || value || '"') AS count,
+         (SELECT MAX(rowid) FROM messages) AS total FROM json_each(?)`
     )
     .bind(JSON.stringify(words))
     .all<{ word: string; count: number; total: number }>()
   // Inverse document frequency, as in bm25, kept above zero. The highest rowid stands
-  // in for the number of rows, because counting reads (and bills) every row.
-  const weighted = results.map(({ word, count, total }) => {
-    const rows = table === 'memories' ? Math.max(total, MIN_MEMORIES) : total
-    return { word, count, weight: Math.log(1 + (rows - count + 0.5) / (count + 0.5)) }
-  })
+  // in for the number of messages, because counting reads (and bills) every row.
+  const weighted = results.map(({ word, count, total }) => ({
+    word,
+    count,
+    weight: Math.log(1 + (total - count + 0.5) / (count + 0.5)),
+  }))
   const weights = new Map(weighted.map(({ word, weight }) => [fold(word), weight]))
 
   // Rarest first. An ignored word counts neither as found nor as missing.
@@ -103,9 +78,10 @@ export async function chooseWords(
     rest += needed[needed.length - 1].weight
     if (rest >= min) break
   }
-  if (needed.length === 0) return { ...none, weights }
+  if (needed.length === 0) return { matches: [], weights }
   const list = searched.map(({ word, weight }) => [quote(word), weight])
-  return { query: needed.map(({ word }) => quote(word)).join(' OR '), enough: { list, min }, weights }
+  const matches = await search(needed.map(({ word }) => quote(word)).join(' OR '), db, { list, min })
+  return { matches, weights }
 }
 
 /** `enough` keeps messages whose words in `list` weigh at least `min` together. */

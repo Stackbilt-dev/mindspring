@@ -1,6 +1,5 @@
 import { searchConversations } from './conversation-search'
 import { generateQueryEmbedding } from './embeddings'
-import { wordsOf } from './keyword-search'
 import { MemoryInputError, parseNamespace } from './memory-input'
 import { MemoryStore, type Memory } from './memory-store'
 import { SearchFailedError } from './search-error'
@@ -24,8 +23,6 @@ const MAX_LIMIT = 20
 const EXCERPT = 500
 /** Notebooks use another embedding model, which gives unrelated texts a higher score too. Chosen by hand, not measured. */
 const NOTEBOOK_THRESHOLD = 0.5
-/** With this many words, finding no memory can be because of the words. */
-const LONG_QUERY = 3
 /** As in the search of conversations: how fast a lower rank loses weight. */
 const RRF_K = 60
 
@@ -139,10 +136,11 @@ function database(env: Env): D1Database {
 
 async function searchMemories({ query, namespace, limit }: MemorySearch, env: Env): Promise<Found> {
   const store = new MemoryStore(database(env))
-  const memories = query ? await store.search(query, limit, namespace) : (await store.list({ namespace, retired: false, limit })).results
-  // Every missing word counts against a match, and questions have many.
-  const note = query && memories.length === 0 && wordsOf(query).length >= LONG_QUERY ? 'Memories: none has enough of these words. Try one or two keywords.' : undefined
-  return { items: memories.map(fromMemory), note }
+  if (!query) return { items: (await store.list({ namespace, retired: false, limit })).results.map(fromMemory) }
+  const { results, tooCommon } = await store.search(query, limit, namespace)
+  // Then "nothing found" is not the whole truth.
+  const note = results.length === 0 && tooCommon.length > 0 ? `Memories: none has the rarer words of the query. Many have "${tooCommon.join('", "')}": search for that alone to see them.` : undefined
+  return { items: results.map(fromMemory), note }
 }
 
 const fromMemory = ({ ref, title, text, written_at, more, namespace, key, kind, written_by }: Memory): FoundItem => ({

@@ -797,8 +797,9 @@ paths:
         Memories are found by keyword in title and text, right after they are saved.
         Without `q`, it lists the newest memories. `contracts/memory.json` has the
         format of the reply. `count` 0 means that nothing matched only if `incomplete`
-        is false. Send keywords and not a question: every word that a memory does not
-        have counts against it.
+        is false. A memory needs one word of the query that is not much more common than
+        the rarest one. If only common words matched, `count` can be 0 and `note` names
+        them.
       operationId: searchMemories
       tags: [memories]
       x-auth-scope: read
@@ -2573,6 +2574,9 @@ components:
       properties:
         error:
           type: string
+        code:
+          type: string
+          description: What went wrong, for programs. Not every error has one
         detail:
           type: string
 

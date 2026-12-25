@@ -121,9 +121,11 @@ describe('searching everything', () => {
 
   it('cuts long passages, says that there is more, and returns at most 20 results', async () => {
     const { search, call, upload, kv } = await filled()
+    expect((await search('q=giraffe&in=notebooks')).body.results[0].more).toBe(false)
     kv.set('conv:c1', JSON.stringify({ id: 'c1', title: 'Zoo', text: 'giraffe '.repeat(200), create_time: 1e300 }))
     await upload([chat('long', [['giraffe '.repeat(180), 'Yes.']])])
     const { results } = (await search('q=giraffe')).body
+    expect((await search('q=giraffe&in=notebooks')).body.results[0].more).toBe(true)
     for (const { from, text, more } of results.filter((r: { from: string }) => r.from !== 'memory')) expect([from, text.length <= 500, more]).toEqual([from, true, true])
     expect(results.at(-1)).toMatchObject({ from: 'history' })
     expect(results.find((r: { from: string }) => r.from === 'notebooks').date).toBeNull()
@@ -179,7 +181,25 @@ describe('searching memories', () => {
     const { save, texts } = start()
     await save({ text: 'The otter is the mascot' })
     expect(await texts('q=otter+habitat')).toEqual(['The otter is the mascot'])
-    expect(await texts('q=habitat+of+polar+bears+and+one+otter')).toEqual([])
+    expect(await texts('q=habitat+of+polar+bears+and+one+otter')).toEqual(['The otter is the mascot'])
+  })
+
+  it.each([[4, 0], [8, 20], [6, 60], [15, 300]])('keeps finding %i entries about a subject among %i others when another word is missing', async (about, others) => {
+    const { all, call } = start()
+    const add = (n: number, text: string) =>
+      all(`INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES (?, 'default', 'fact', ?, ?, 'w', 'w', 'api', 1)`, `m${n}`, text, `${n}`)
+    for (let n = 0; n < about + others; n++) add(n, n < about ? `Deploy step ${n} needs approval` : `Something else ${n}`)
+    expect((await call('/api/memories/search?in=memory&limit=20&q=deploy+rollback')).body.count).toBe(about)
+    // The same if the other word is only in a namespace that is not searched.
+    all(`INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES ('x', 'other', 'fact', 'rollback', 'x', 'w', 'w', 'api', 1)`)
+    expect((await call('/api/memories/search?in=memory&limit=20&namespace=default&q=deploy+rollback')).body.count).toBe(about)
+  })
+
+  it('puts a fact before a log that matches as well, and then the newest first', async () => {
+    const { save, call } = start()
+    for (const [title, kind] of [['a', 'fact'], ['b', 'fact'], ['c', 'log']]) await save({ title, kind, text: 'red panda' })
+    const { results } = (await call('/api/memories/search?in=memory&q=panda')).body
+    expect(results.map((r: { title: string }) => r.title)).toEqual(['b', 'a', 'c'])
   })
 
   it('leaves out entries that share only common words with the query', async () => {
@@ -229,13 +249,14 @@ describe('searching memories', () => {
     expect((await texts('q=otter'))[0]).toBe('otter otter otter')
   })
 
-  it('advises keywords when a question finds no memory', async () => {
+  it('names the words that were too common to search, when the others find nothing', async () => {
     const { save, call } = start()
-    await save({ text: 'Deploys need approval', title: 'Deploy process' })
+    for (let n = 0; n < 25; n++) await save({ text: `Deploy step ${n}` })
     const search = async (q: string) => (await call(`/api/memories/search?in=memory&q=${encodeURIComponent(q)}`)).body
-    expect(await search('how do we deploy the website')).toMatchObject({ count: 0, note: expect.stringContaining('keywords') })
+    expect(await search('deploy rollback')).toMatchObject({ count: 0, note: expect.stringContaining('"deploy"') })
     expect(await search('submarine')).not.toHaveProperty('note')
-    expect(await search('deploy process')).toMatchObject({ count: 1 })
+    const { count, note } = await search('deploy')
+    expect([count, note]).toEqual([8, undefined])
   })
 
   it('lists the newest memories without a query', async () => {

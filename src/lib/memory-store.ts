@@ -1,6 +1,6 @@
 import { sha256Hex } from './hash'
-import { chooseWords } from './keyword-search'
 import { RESERVED_NAMESPACE, type MemoryInput, type MemoryKind } from './memory-input'
+import { memoryWords } from './memory-words'
 
 /** Longer texts are cut in lists. */
 const PREVIEW = 1_000
@@ -138,24 +138,20 @@ export class MemoryStore {
   }
 
   /** Active entries that have enough of the words, best first. A long text is cut to the part that matched. */
-  async search(text: string, limit: number, namespace?: string): Promise<Memory[]> {
-    const { query, enough } = await chooseWords(text, this.db, 'memories')
-    if (!query) return []
+  async search(text: string, limit: number, namespace?: string): Promise<{ results: Memory[]; tooCommon: string[] }> {
+    const { query, tooCommon } = await memoryWords(text, this.db)
+    if (!query) return { results: [], tooCommon }
     const { results } = await this.db
       .prepare(
-        `WITH enough AS MATERIALIZED (
-           SELECT f.rowid AS id FROM json_each(?) AS word CROSS JOIN memories_fts f
-           WHERE f.memories_fts MATCH word.value ->> 0 GROUP BY f.rowid HAVING SUM(word.value ->> 1) >= ?)
-         SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, length(m.text) > ${PREVIEW} AS more,
+        `SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, length(m.text) > ${PREVIEW} AS more,
            CASE WHEN length(m.text) > ${PREVIEW} THEN snippet(memories_fts, 1, char(1), '', '…', 64) ELSE m.text END AS text
          FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
-         WHERE memories_fts MATCH ? AND +memories_fts.rowid IN (SELECT id FROM enough)
-           AND m.retired_at IS NULL AND m.namespace ${namespace === undefined ? '<>' : '='} ?
+         WHERE memories_fts MATCH ? AND m.retired_at IS NULL AND m.namespace ${namespace === undefined ? '<>' : '='} ?
          ORDER BY rank, m.kind = 'fact' DESC, m.rowid DESC LIMIT ?`
       )
-      .bind(JSON.stringify(enough.list), enough.min, query, namespace ?? RESERVED_NAMESPACE, limit)
+      .bind(query, namespace ?? RESERVED_NAMESPACE, limit)
       .all<Row>()
-    return results.map((row) => toMemory(row.more === 1 ? { ...row, text: aroundMatch(row.text) } : row))
+    return { results: results.map((row) => toMemory(row.more === 1 ? { ...row, text: aroundMatch(row.text) } : row)), tooCommon }
   }
 
   /** Newest first. */
