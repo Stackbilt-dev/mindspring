@@ -21,7 +21,7 @@ Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` o
 | `POST` | `/api/uploads` | `ingest` | Initiate multipart upload for large files. Body: `{"fileName": "...", "fileSize": N}`. |
 | `POST` | `/api/uploads/:id/part` | `ingest` | Upload a part. Query: `partNumber`, `multipartUploadId`. |
 | `POST` | `/api/uploads/:id/complete` | `ingest` | Finalize upload and start ingestion. Body: `{"multipartUploadId": "...", "parts": [...]}`. |
-| `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. After `completed`, Vectorize can need another minute or two before search by meaning finds everything. |
+| `GET` | `/api/uploads/:id/status` | `ingest` | Poll ingestion progress. KV can show it up to a minute late. After `completed`, search by meaning can still miss conversations until Vectorize has processed them. In a test that took between 5 seconds and about two minutes. Cloudflare says it [typically takes a few seconds](https://developers.cloudflare.com/vectorize/reference/client-api/), and that page names no maximum. |
 | `DELETE` | `/api/uploads/:id` | `admin` | Delete the file and the conversations last imported from it. See "Deleting". |
 
 The API takes the JSON files, not a .zip: `conversations.json`, or numbered files such as `conversations-000.json`. The upload page opens a .zip in the browser. If it finds no conversations in yours, unpack it and choose only the files with conversations, such as `conversations.json`: other JSON files in an export can hold data about your account. A file stays in R2 also when its import fails, until you delete the upload. A file can hold an array or an object, or one conversation per line if its name ends in `.ndjson`.
