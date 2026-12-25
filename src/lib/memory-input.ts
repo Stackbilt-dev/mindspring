@@ -25,8 +25,8 @@ export class MemoryInputError extends Error {
 const MAX_FACT = 1_000
 const MAX_TEXT = 200_000
 const NAMESPACE = /^[a-z0-9][a-z0-9._-]{0,63}$/
-/** MindSpring's own entries go here. */
-const RESERVED_NAMESPACE = 'mindspring'
+/** MindSpring's own entries go here. No search finds them that does not name it. */
+export const RESERVED_NAMESPACE = 'mindspring'
 const FIELDS = ['text', 'kind', 'namespace', 'key', 'title', 'origin']
 
 const count = (n: number) => n.toLocaleString('en-US')

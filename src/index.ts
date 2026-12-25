@@ -137,6 +137,7 @@ app.get('/', (c) => {
       'DELETE /api/conversations/:id': 'Delete a conversation for good (admin)',
       'DELETE /api/uploads/:id': 'Delete an upload and its conversations (admin)',
       'POST /api/memories': 'Save a memory (memory)',
+      'GET /api/memories/search?q=': 'Search memories, conversations and notebooks',
       'GET /api/memories': 'List memories, newest first',
       'GET /api/memories/:ref': 'Fetch a memory',
       'DELETE /api/memories/:ref': 'Delete a memory for good (admin)',

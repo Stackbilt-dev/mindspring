@@ -2,7 +2,7 @@
 
 const MAX_CONVERSATIONS = 100
 /** Distinct words of a query that count. */
-const MAX_WORDS = 64
+export const MAX_WORDS = 64
 /**
  * How many occurrences to add up. Beyond this the most common words are ignored,
  * which keeps a long query fast on a large history.
@@ -32,7 +32,7 @@ export const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}][
 export const foldedWordsOf = (text: string) => wordsOf(text).map(fold)
 const fold = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '')
 /** An FTS5 string: everything in it is text, never an operator. */
-const quote = (text: string) => `"${text.replaceAll('"', '""').replaceAll('\0', '')}"`
+export const quote = (text: string) => `"${text.replaceAll('"', '""').replaceAll('\0', '')}"`
 
 /** The best message of each conversation that has the exact phrase, best first. */
 export function searchPhrase(phrase: string, db: D1Database): Promise<KeywordMatch[]> {

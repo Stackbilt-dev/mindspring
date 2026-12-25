@@ -1,0 +1,294 @@
+{
+  "$comment": "The replies that agents and scripts depend on. Never remove, rename or retype a field: add new ones, or make a new endpoint and tool. src/lib/__tests__/memory-search.test.ts compares real replies with this file.",
+  "search": {
+    "type": "object",
+    "required": [
+      "ok",
+      "count",
+      "results",
+      "searched",
+      "incomplete",
+      "missing_words"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "count": {
+        "type": "integer"
+      },
+      "results": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more",
+                "namespace",
+                "key",
+                "kind",
+                "written_by",
+                "weak"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "memory"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "fact",
+                    "log",
+                    "document"
+                  ]
+                },
+                "written_by": {
+                  "type": "string"
+                },
+                "weak": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more",
+                "url"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "history"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "ref",
+                "from",
+                "title",
+                "text",
+                "date",
+                "more"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "from": {
+                  "const": "notebooks"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "more": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "searched": {
+        "type": "object",
+        "required": [
+          "memory",
+          "history",
+          "notebooks"
+        ],
+        "properties": {
+          "memory": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed",
+              "skipped"
+            ]
+          },
+          "history": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed",
+              "skipped"
+            ]
+          },
+          "notebooks": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed",
+              "skipped"
+            ]
+          }
+        }
+      },
+      "incomplete": {
+        "type": "boolean"
+      },
+      "note": {
+        "type": "string"
+      },
+      "missing_words": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "save": {
+    "type": "object",
+    "required": [
+      "ok",
+      "ref",
+      "status",
+      "replaced",
+      "searchable"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "ref": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "created",
+          "replaced",
+          "unchanged"
+        ]
+      },
+      "replaced": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": [
+          "ref",
+          "written_by",
+          "written_at"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "written_by": {
+            "type": "string"
+          },
+          "written_at": {
+            "type": "string"
+          }
+        }
+      },
+      "searchable": {
+        "type": "object",
+        "required": [
+          "keyword",
+          "meaning"
+        ],
+        "properties": {
+          "keyword": {
+            "type": "boolean"
+          },
+          "meaning": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "error": {
+    "type": "object",
+    "required": [
+      "error",
+      "code"
+    ],
+    "properties": {
+      "error": {
+        "type": "string"
+      },
+      "code": {
+        "type": "string",
+        "enum": [
+          "invalid_input",
+          "contains_key",
+          "not_found",
+          "search_failed",
+          "rate_limited"
+        ]
+      }
+    }
+  }
+}

@@ -15,11 +15,12 @@ Every endpoint under `/api` needs an API key, in `Authorization: Bearer <key>` o
 
 ## Memories
 
-What AI agents save. Search and MCP do not cover memories yet: see the [plan](design/agent-memory.md).
+What AI agents save. Memories are found by keyword, not by meaning yet, and there is no MCP server yet: see the [plan](design/agent-memory.md).
 
 | Method | Path | Scope | Description |
 |--------|------|-------|-------------|
 | `POST` | `/api/memories` | `memory` | Save one. Body: `{"text": "..."}`, and if you like `kind`, `namespace`, `key`, `title`, `origin`. |
+| `GET` | `/api/memories/search?q=<query>` | `read` | Search memories, conversations and notebooks in one list. Params: `q`, `in` (some of `memory,history,notebooks`), `namespace` (for memories), `limit` (max 20). Without `q`: the newest memories. |
 | `GET` | `/api/memories` | `read` | List them, newest first. Params: `namespace`, `written_by`, `since`, `retired`, `limit` (max 100), `cursor`. `more: true` means that `text` is only the first 1,000 characters. `since` is about when an entry was written, also with `retired=true`. Entries saved at the same moment can appear slightly out of order, so when you poll, ask from a minute before the last one you saw. |
 | `GET` | `/api/memories/:ref` | `read` | Fetch one in full. |
 | `DELETE` | `/api/memories/:ref` | `admin` | Delete one version for good. |
@@ -30,12 +31,19 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
   -d '{"text": "Deploys need approval from Ana.", "namespace": "website", "key": "deploy-process"}'
 ```
 
+**Tell "nothing found" from "did not search".** `searched` in the reply says `ok`, `failed` or `skipped` for each store. If one failed, `incomplete` is true and the results of the others are there. If all failed, the reply is 502 and not an empty list. So treat a reply without `"ok": true` as a failure, never as "no memories". Nothing matched only if `count` is 0, `incomplete` is false and there is no `note`. `missing_words` has the words of the query that no memory has.
+
+The format of these replies is in [`contracts/memory.json`](../contracts/memory.json), and tests compare real replies with it. A refused API key (401 or 403) has only `error`, without `code`. Fields can be added, and are not removed or renamed.
+
+**Keywords work better than questions.** One word of the query is enough to find a memory, also a word like "the". A memory with less than about a quarter of the query, where rare words count more, has `weak: true` and comes after all other results. It can be about something else. Only the same words match: "deploy" does not find "deploys". Notebook passages need a similarity of 0.5, which was chosen by hand and not measured. If only some of your notebooks are [not searchable yet](UPGRADING.md), the reply does not say so.
+
 - **`kind`** is `fact` (the default, at most 1,000 characters), `log` or `document` (at most 200,000).
 - **`key`** is a stable name. Saving with the same key and namespace replaces the entry. The reply names the version that was replaced and who wrote it, and `GET /api/memories?retired=true` lists such versions. Without a key, the same kind, title and text is the same entry.
 - Saving what is already there changes nothing, also if `origin` differs. `status` in the reply is `created`, `replaced` or `unchanged`.
 - **`written_by`** is the name of the API key, so give each agent a key of its own. `origin` is only what the writer says.
 - Text that contains the key of the request is refused. Other secrets are not recognized.
 - A retired version keeps its text. Any `read` key can read it, with `retired=true`. To remove a secret, delete every version that has it: the reply to `DELETE` names up to 100 others with the same key. After that, only D1's own history has it, for 7 days on the free plan and 30 on the paid one.
+- The namespace `mindspring` is for MindSpring itself. A list or search that does not name it leaves it out.
 - "Delete everything" is about conversations and uploads. Memories stay.
 
 ## Upload & Ingestion
