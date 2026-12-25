@@ -1,5 +1,6 @@
 import { sha256Hex } from './hash'
-import type { MemoryInput, MemoryKind } from './memory-input'
+import { chooseWords } from './keyword-search'
+import { RESERVED_NAMESPACE, type MemoryInput, type MemoryKind } from './memory-input'
 
 /** Longer texts are cut in lists. */
 const PREVIEW = 1_000
@@ -129,6 +130,27 @@ export class MemoryStore {
     return row && toMemory(row)
   }
 
+  /** Active entries that have enough of the words, best first. A long text is cut to the part that matched. */
+  async search(text: string, limit: number, namespace?: string): Promise<Memory[]> {
+    const { query, enough } = await chooseWords(text, this.db, 'memories')
+    if (!query) return []
+    const { results } = await this.db
+      .prepare(
+        `WITH enough AS MATERIALIZED (
+           SELECT f.rowid AS id FROM json_each(?) AS word CROSS JOIN memories_fts f
+           WHERE f.memories_fts MATCH word.value ->> 0 GROUP BY f.rowid HAVING SUM(word.value ->> 1) >= ?)
+         SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, length(m.text) > ${PREVIEW} AS more,
+           CASE WHEN length(m.text) > ${PREVIEW} THEN substr(snippet(memories_fts, 1, '', '', '…', 64), 1, ${PREVIEW}) ELSE m.text END AS text
+         FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
+         WHERE memories_fts MATCH ? AND +memories_fts.rowid IN (SELECT id FROM enough)
+           AND m.retired_at IS NULL AND m.namespace ${namespace === undefined ? '<>' : '='} ?
+         ORDER BY rank, m.kind = 'fact' DESC, m.rowid DESC LIMIT ?`
+      )
+      .bind(JSON.stringify(enough.list), enough.min, query, namespace ?? RESERVED_NAMESPACE, limit)
+      .all<Row>()
+    return results.map(toMemory)
+  }
+
   /** Newest first. */
   async list(filter: MemoryFilter): Promise<{ results: Memory[]; next_cursor: string | null }> {
     const conditions = [`retired_at IS ${filter.retired ? 'NOT NULL' : 'NULL'}`]
@@ -138,7 +160,7 @@ export class MemoryStore {
       conditions.push(condition)
       params.push(value)
     }
-    where('namespace = ?', filter.namespace)
+    where(`namespace ${filter.namespace === undefined ? '<>' : '='} ?`, filter.namespace ?? RESERVED_NAMESPACE)
     where('written_by = ?', filter.written_by)
     where('written_at >= ?', filter.since)
     where('rowid < ?', filter.before)

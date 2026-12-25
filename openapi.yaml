@@ -789,6 +789,114 @@ paths:
         '429':
           $ref: '#/components/responses/MemoryRateLimited'
 
+  /api/memories/search:
+    get:
+      summary: Search memories, conversations and notebooks in one list
+      description: |
+        Memories are found by keyword in title and text, right after they are saved.
+        Without `q`, it lists the newest memories. `contracts/memory.json` has the
+        format of the reply. `count` 0 means that nothing matched only where `searched`
+        says `ok`.
+      operationId: searchMemories
+      tags: [memories]
+      x-auth-scope: read
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 1000
+        - name: namespace
+          in: query
+          description: Limits the memories, not the other stores
+          schema:
+            type: string
+        - name: in
+          in: query
+          description: Where to search, separated by commas. Everywhere by default
+          schema:
+            type: string
+            example: memory,history,notebooks
+        - name: limit
+          in: query
+          description: More than 20 counts as 20
+          schema:
+            type: integer
+            minimum: 1
+            default: 8
+      responses:
+        '200':
+          description: Results from every store that could be searched
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, count, results, searched, incomplete]
+                properties:
+                  ok:
+                    type: boolean
+                  count:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [ref, from, title, text, date, more]
+                      description: '`namespace`, `key`, `kind` and `written_by` come with memories, `url` with conversations'
+                      properties:
+                        ref:
+                          type: string
+                        from:
+                          type: string
+                          enum: [memory, history, notebooks]
+                        title:
+                          type: string
+                        text:
+                          type: string
+                        date:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        more:
+                          type: boolean
+                        namespace:
+                          type: string
+                        key:
+                          type: string
+                          nullable: true
+                        kind:
+                          $ref: '#/components/schemas/MemoryKind'
+                        written_by:
+                          type: string
+                        url:
+                          type: string
+                  searched:
+                    type: object
+                    required: [memory, history, notebooks]
+                    properties:
+                      memory:
+                        type: string
+                        enum: [ok, failed, skipped]
+                      history:
+                        type: string
+                        enum: [ok, failed, skipped]
+                      notebooks:
+                        type: string
+                        enum: [ok, failed, skipped]
+                  incomplete:
+                    type: boolean
+                    description: Something may be missing, for example because a store failed
+                  note:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+        '502':
+          $ref: '#/components/responses/SearchFailed'
+
   /api/memories/{ref}:
     parameters:
       - name: ref
@@ -2366,7 +2474,7 @@ components:
 
     SavedMemory:
       type: object
-      required: [ok, ref, status, replaced]
+      required: [ok, ref, status, replaced, searchable]
       properties:
         ok:
           type: boolean
@@ -2375,6 +2483,15 @@ components:
         status:
           type: string
           enum: [created, replaced, unchanged]
+        searchable:
+          type: object
+          description: Which search finds it already
+          required: [keyword, meaning]
+          properties:
+            keyword:
+              type: boolean
+            meaning:
+              type: boolean
         replaced:
           type: object
           nullable: true

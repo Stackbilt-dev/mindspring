@@ -1,6 +1,6 @@
 # v0.6: a memory that agents read and write, over MCP
 
-Status: proposal, 2026-12-24. PR 1 of the list below is built, the rest is not. It replaces the read-only proposal of 2026-12-22. The maintainer has since said that MindSpring is also the memory of their agents, which read and write it. What was checked, and how, is in the last section. Nothing was tried on a Cloudflare account or in a real client.
+Status: proposal, 2026-12-24. PRs 1 and 2 of the list below are built, the rest is not. It replaces the read-only proposal of 2026-12-22. The maintainer has since said that MindSpring is also the memory of their agents, which read and write it. What was checked, and how, is in the last section. Nothing was tried on a Cloudflare account or in a real client.
 
 **Goal:** an agent adds one address and a key. It can then search everything MindSpring holds, save what it learned in one call, and find it again at once. No tool can remove history, and rate and size limits bound what a leaked or chatty key can cost.
 

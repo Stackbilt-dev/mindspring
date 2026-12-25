@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { keyId } from '../lib/auth'
 import { MemoryInputError, parseMemory, parseNamespace } from '../lib/memory-input'
+import { parseMemorySearch, searchAll } from '../lib/memory-search'
 import { MemoryStore } from '../lib/memory-store'
 import type { AppVariables, Env } from '../lib/types'
 
@@ -29,7 +30,7 @@ memories.post('/', async (c) => {
   })
   const key = c.get('authKey')
   const saved = await store(c).save(parseMemory(body, key), { name: c.get('authRecord').name, id: await keyId(key) }, 'api')
-  return c.json({ ok: true, ...saved }, saved.status === 'created' ? 201 : 200)
+  return c.json({ ok: true, ...saved, searchable: { keyword: true, meaning: false } }, saved.status === 'created' ? 201 : 200)
 })
 
 const FILTERS = ['namespace', 'written_by', 'since', 'retired', 'cursor', 'limit']
@@ -68,6 +69,19 @@ memories.get('/', async (c) => {
     before: cursor === undefined ? undefined : Number(cursor),
   })
   return c.json({ ok: true, count: page.results.length, ...page })
+})
+
+/** GET /search — Memories, conversations and notebooks in one list. Without `q`, the newest memories. */
+memories.get('/search', async (c) => {
+  refuseUnknown(c.req.query(), ['q', 'namespace', 'in', 'limit'])
+  const { q, limit, namespace, in: stores } = c.req.query()
+  const search = parseMemorySearch({
+    query: q,
+    namespace,
+    limit: limit === undefined ? undefined : Number(limit),
+    in: stores?.split(','),
+  })
+  return c.json(await searchAll(search, c.env, new URL(c.req.url).origin))
 })
 
 /** GET /:ref — One memory in full, also a retired one. */

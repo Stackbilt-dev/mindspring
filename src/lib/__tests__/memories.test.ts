@@ -21,7 +21,7 @@ describe('saving a memory', () => {
     const { save, list, call, indexed } = start()
     const { status, body } = await save({ text: 'Deploys need approval.', title: 'Deploys', origin: 'session 12' })
     expect(status).toBe(201)
-    expect(body).toEqual({ ok: true, ref: expect.stringMatching(/^memory:[0-9a-f]{32}$/), status: 'created', replaced: null })
+    expect(body).toEqual({ ok: true, ref: expect.stringMatching(/^memory:[0-9a-f]{32}$/), status: 'created', replaced: null, searchable: { keyword: true, meaning: false } })
     const memory = {
       ref: body.ref, namespace: 'default', key: null, kind: 'fact', title: 'Deploys', text: 'Deploys need approval.', more: false,
       origin: 'session 12', written_by: 'memory', via: 'api', written_at: expect.any(String), retired: null,
@@ -56,7 +56,7 @@ describe('saving a memory', () => {
     const first = await save(body)
     const writes = db.calls.writes
     const again = await save(body, INGEST_KEY)
-    expect(again).toEqual({ status: 200, body: { ok: true, ref: first.body.ref, status: 'unchanged', replaced: null } })
+    expect(again).toEqual({ status: 200, body: { ...first.body, status: 'unchanged' } })
     expect(db.calls.writes).toBe(writes)
   })
 
