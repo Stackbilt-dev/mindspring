@@ -6,8 +6,9 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Upgrade steps
 
-`npm run setup` creates the indexes and tables that the first two steps are about, and deploys. The rewrite of notebook content and the import of stored uploads are still up to you.
+`npm run setup` creates the indexes and tables that the second and third step are about, and deploys. The export, the rewrite of notebook content and the import of stored uploads are still up to you.
 
+- Export your database before you start. Afterwards Wrangler cannot do that any more. The command is in docs/UPGRADING.md, and so is what to do if the update stops with `duplicate column name: deleted_at`.
 - Create the `notebook_id` metadata index before you deploy, even if you have no notebooks yet. If you already have notebook content, then run the rewrite endpoint. See "Notebooks" in docs/UPGRADING.md. Until then, notebook search and chat leave out older content, and say so only when they find nothing at all.
 - Create the new conversation index **and its two metadata indexes**, then apply the database migrations, all before you deploy. The commands are in "Conversations" in docs/UPGRADING.md.
 - After deploying, start importing your stored uploads again with `POST /api/admin/reindex` and an `admin` key. Search, chat and browse cover only what has been imported again. See "Conversations" in docs/UPGRADING.md.

@@ -405,6 +405,8 @@ paths:
                 $ref: '#/components/schemas/UploadAccepted'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '413':
           description: File too large — use multipart upload
           content:
@@ -457,8 +459,12 @@ paths:
                     type: string
                   multipartUploadId:
                     type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -503,6 +509,10 @@ paths:
                     type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -544,6 +554,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadAccepted'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -626,6 +640,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadProgress'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -658,6 +676,8 @@ paths:
                         example: 512
                       vectorCount:
                         type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '502':
           description: D1 or Vectorize unavailable
           content:
@@ -694,6 +714,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '503':
           description: One or more services degraded
           content:
@@ -744,6 +766,10 @@ paths:
                     type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: A key with this name exists and is not revoked
           content:
@@ -791,6 +817,10 @@ paths:
                         error:
                           type: string
                           description: Only for a record in KV that is not valid. `name` is null then, and the key does not work
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /api/auth/keys/{name}:
     delete:
@@ -817,6 +847,10 @@ paths:
                     enum: [true]
                   name:
                     type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -1137,6 +1171,10 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/TelemetryEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /api/telemetry/{id}:
     get:
@@ -1168,6 +1206,10 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/TelemetryEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -1191,6 +1233,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notebook'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
     post:
@@ -1213,6 +1257,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Notebook'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -1254,6 +1304,8 @@ paths:
                     $ref: '#/components/schemas/SearchNote'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -1271,6 +1323,10 @@ paths:
       responses:
         '200':
           description: Notebook source inventory
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
     post:
@@ -1290,6 +1346,14 @@ paths:
       responses:
         '202':
           description: Source accepted and ingestion queued
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -1316,6 +1380,8 @@ paths:
             and `message`.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1339,6 +1405,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Notebook'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1360,6 +1428,12 @@ paths:
       responses:
         '200':
           description: Updated notebook
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1375,6 +1449,10 @@ paths:
       responses:
         '200':
           description: Notebook soft-deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1398,6 +1476,8 @@ paths:
       responses:
         '200':
           description: Source details
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1442,6 +1522,8 @@ paths:
                     $ref: '#/components/schemas/SearchNote'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1468,6 +1550,8 @@ paths:
       responses:
         '200':
           description: Raw chunk diagnostics for notebook
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1485,6 +1569,10 @@ paths:
       responses:
         '200':
           description: Artifact list
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
     post:
@@ -1504,6 +1592,14 @@ paths:
       responses:
         '201':
           description: Artifact created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -1537,6 +1633,8 @@ paths:
       responses:
         '200':
           description: Artifact details
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1559,6 +1657,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IngestionJobStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -2088,6 +2188,12 @@ components:
             $ref: '#/components/schemas/Error'
     Unauthorized:
       description: Missing or invalid API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The key's scope is too low
       content:
         application/json:
           schema:

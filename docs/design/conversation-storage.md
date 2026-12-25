@@ -98,7 +98,8 @@ They must be released together: after 6a, new imports are not in the old search.
 
 - FTS5 on local SQLite, 5,000 filler rows and one error message: the message came first as a phrase and as separate words.
 - The rule for equal update times: all six orders of three exports, simulated. Five end with the right version, and importing by upload time is one of them.
-- Not checked: search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan. Its limits include 10 ms of CPU per request and, for D1, 100,000 rows written a day, 500 MB per database and 50 queries per run. Indexes add written rows.
+- On a separate Cloudflare deployment with made-up conversations, on 2026-12-24: an upload of 4,000 conversations (11.4 MB) was imported in 330 seconds. After an upgrade from v0.4, the reindex imported 260 conversations from 3 files and copied 5 whose file was gone, in 34 seconds.
+- Not checked: a real export, search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan. Its limits include 10 ms of CPU per request and, for D1, 100,000 rows written a day, 500 MB per database and 50 queries per run. Indexes add written rows.
 
 ## Decisions
 

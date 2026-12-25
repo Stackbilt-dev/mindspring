@@ -41,7 +41,7 @@ Engineer on MindSpring, a public MIT repo that makes a person's exported ChatGPT
 
 ## STATE
 
-- **CURRENT**: v0.5 reliability work
+- **CURRENT**: v0.5 is merged and being tested before its release
 - **NEXT**: v0.6 remote MCP server and one-click deploy
 
 <!-- agents-modules -->

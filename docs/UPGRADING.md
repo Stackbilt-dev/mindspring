@@ -6,8 +6,11 @@
 git pull
 npm install
 npx wrangler login
+npx wrangler d1 export mindspring-db --remote --output=../mindspring-backup.sql
 npm run setup
 ```
+
+The export is a copy of your notebooks, if you have a D1 database. It goes beside the MindSpring folder. This is the last time that Wrangler can make one: v0.5 adds a full-text index, and D1 [cannot export](https://developers.cloudflare.com/d1/best-practices/import-export-data/#known-limitations) a database that has one. While the export runs, the database answers no other requests. Cloudflare can also [restore the database](https://developers.cloudflare.com/d1/reference/time-travel/) to any minute of the last 30 days, or 7 on the free plan.
 
 If `git pull` stops because you changed `wrangler.toml`, for example to add your IDs, keep a copy and take the new file:
 

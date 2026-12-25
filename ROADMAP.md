@@ -2,7 +2,7 @@
 
 Conversation history is the product: search everything you ever discussed with an AI, from any client.
 
-## v0.5, in progress
+## v0.5, finished but not released
 
 - Conversations stored as messages, with one vector per exchange
 - Search by meaning and by keyword, with links to the message
