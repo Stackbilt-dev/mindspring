@@ -37,7 +37,7 @@ npm run setup
 
 Setup prints an **admin key** once. Store it in a password manager. Nobody can use your deployment without a key, also not right after it was deployed. If setup stops, it says which command failed. Fix that and run it again. If you have more than one Cloudflare account, put the ID of the one to use in a file called `.env`, as `CLOUDFLARE_ACCOUNT_ID=<id>`.
 
-**2. Upload your export.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it, and uploads no images or other files. Keep the page open until the upload is done. The import then goes on without it.
+**2. Upload your export.** Open the address that Wrangler printed (`https://mindspring.<your-subdomain>.workers.dev`), enter the admin key in **Settings**, and drop the .zip on the **Upload** page. Your browser takes the conversations out of it, and uploads no images or other files. Keep the page open until the upload is done. The import then goes on without it. Keywords can be found as soon as a conversation is imported. Search by meaning follows when Vectorize has processed it: in a test with up to 1,500 conversations, that took between a few seconds and a little over two minutes.
 
 If your export came as several .zip files, drop them all: the page says which ones have no conversations. If your browser unpacked the .zip, see [which files to choose](docs/API.md#upload--ingestion). If you only got a `manifest.json` from Claude, open it and download the files it links to.
 

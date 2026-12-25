@@ -1,6 +1,6 @@
 # Deleting conversations and uploads
 
-**Status: the rules were approved on 2026-12-22, and those for uploads and for importing deleted conversations again on 2026-12-23.** Limits were read on developers.cloudflare.com on 2026-12-22. On 2026-12-24 the migrations ran on an empty, temporary D1 database at Cloudflare, and the FTS5 setting below worked there: a deleted word was gone from the index, and with the setting off it stayed. Nothing else here has run on a real Cloudflare account.
+**Status: the rules were approved on 2026-12-22, and those for uploads and for importing deleted conversations again on 2026-12-23.** Limits were read on developers.cloudflare.com on 2026-12-22. On 2026-12-24 the migrations ran on an empty, temporary D1 database at Cloudflare, and the FTS5 setting below worked there: a deleted word was gone from the index, and with the setting off it stayed. On the same day, a separate test deployment with made-up conversations ran all three deletions, allowing a deleted conversation again, deleting an old upload while a newer one was imported, and a reindex right after deleting an upload with 4,000 conversations. After "everything", the conversation tables in D1, the files in R2 and the conversation index in Vectorize were empty, and a rare word that was in the keyword index before was gone from it. Nothing else about deleting was tried on a real account, for example notebooks, records from before v0.5, failures, unfinished uploads or the free plan.
 
 ## Rules
 
@@ -42,7 +42,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 
 - D1 keeps its history: Time Travel can restore the database to any minute of the last 7 days on the free plan and 30 days on the paid one.
 - Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it.
-- Vectorize removes vectors some seconds after it is told to, and other locations can see deleted KV values for a minute or more.
+- Vectorize removes vectors some time after it is told to. In a test the last ones were gone about a minute and a half after the deletion was `finished`, and that is not a maximum. Search does not show them, because it leaves out what is not in D1. Other locations can see deleted KV values for a minute or more.
 - Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads removes them. So does deleting everything, except for files that a notebook uses.
 - Request logs keep the path, which contains the ID, for 7 days. Cloudflare's own logs of requests were on by default before v0.5, and are kept for up to 7 days.
 - The status of another upload can list the ID of a conversation it skipped.

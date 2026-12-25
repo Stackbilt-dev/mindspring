@@ -1018,6 +1018,7 @@ paths:
                 properties:
                   finished:
                     type: boolean
+                    description: MindSpring has nothing left to do. Vectorize removes the vectors some time after that
                   conversations_left:
                     type: integer
                     description: Hidden conversations of which something is still stored
