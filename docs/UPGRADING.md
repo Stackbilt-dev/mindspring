@@ -21,6 +21,15 @@ You do not need the IDs any more. Copy your other changes to the new file, such 
 
 If your Worker has no `ADMIN_KEY` secret yet, setup creates one and prints it. The keys you have keep working.
 
+If the database update stops with `duplicate column name: deleted_at`, your notebook tables were made without Wrangler's list of migrations, for example with `wrangler d1 execute`. Nothing is lost: that migration was undone. Check that `sources` has the column, and only then note the migration as done:
+
+```bash
+npx wrangler d1 execute mindspring-db --remote --command "SELECT name FROM pragma_table_info('sources') WHERE name = 'deleted_at'"
+npx wrangler d1 execute mindspring-db --remote --command "INSERT INTO d1_migrations (name) VALUES ('0003_mindspring_v2_phase1_soft_delete_and_types.sql')"
+```
+
+Then run setup, or `npx wrangler d1 migrations apply mindspring-db --remote`, again.
+
 You can also deploy with `npx wrangler deploy`. Then do the first step of both sections before it. It does not compare the names in `wrangler.toml` with your Worker, as setup does.
 
 `MINDSPRING_URL` is the address of your deployment, and `ADMIN_KEY` an `admin` key.

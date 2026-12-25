@@ -41,7 +41,7 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 ## What deleting does not reach
 
 - D1 keeps its history: Time Travel can restore the database to any minute of the last 7 days on the free plan and 30 days on the paid one.
-- Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it.
+- Notebooks keep their own copy of the text, including notebooks that were deleted, because deleting a notebook only hides it. Versions before v0.5 also stored the start of that text in KV (`convmeta:…`), which only deleting everything removes.
 - Vectorize removes vectors some time after it is told to. In a test the last ones were gone about a minute and a half after the deletion was `finished`, and that is not a maximum. Search does not show them, because it leaves out what is not in D1. Other locations can see deleted KV values for a minute or more.
 - Deleting one conversation leaves the uploaded files that contain it, by design. Deleting those uploads removes them. So does deleting everything, except for files that a notebook uses.
 - Request logs keep the path, which contains the ID, for 7 days. Cloudflare's own logs of requests were on by default before v0.5, and are kept for up to 7 days.
@@ -50,4 +50,4 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 - An export without conversation IDs: MindSpring derives the ID from the content, so the conversation comes back when it has changed. Its record from before v0.5 has a made-up ID and stays, until its upload or everything is deleted.
 - Copies outside MindSpring, such as the export on your computer.
 
-On the free plan KV allows 1,000 deletes a day. Each conversation from before v0.5 needs two, so deleting many of them takes several days there. The consumer keeps trying.
+On the free plan KV allows 1,000 deletes a day. Each conversation from before v0.5 needs three, and deleting any other one by itself two, so deleting many of them takes several days there. The consumer keeps trying.

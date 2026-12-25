@@ -154,10 +154,13 @@ export function fakeEnv(options: FakeEnvOptions = {}): FakeEnv {
       },
       list: async ({ prefix, limit = 1000, cursor }: KVNamespaceListOptions) => {
         countKvCall()
-        const names = [...kv.keys()].filter((name) => name.startsWith(prefix ?? '') && name > (cursor ?? '')).sort()
+        // A real cursor says nothing about the keys, and only one that KV returned is valid.
+        if (cursor && !cursor.startsWith('opaque=')) throw new Error('KV GET failed: 400 invalid cursor')
+        const after = decodeURIComponent(cursor?.slice('opaque='.length) ?? '')
+        const names = [...kv.keys()].filter((name) => name.startsWith(prefix ?? '') && name > after).sort()
         const keys = names.slice(0, limit).map((name) => ({ name }))
         return names.length > limit
-          ? { keys, list_complete: false, cursor: keys[limit - 1].name }
+          ? { keys, list_complete: false, cursor: `opaque=${encodeURIComponent(keys[limit - 1].name)}` }
           : { keys, list_complete: true }
       },
     },

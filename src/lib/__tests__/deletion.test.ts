@@ -29,6 +29,7 @@ const SHOWN = ['apikey:', 'keyused:', 'flowlog:', 'ratelimit:']
 /** What versions before v0.5 stored for a conversation. */
 const oldRecord = (app: App, id: string, upload_id: string, text = 'human: hello', extra = {}) => {
   app.kv.set(`conv:${id}`, JSON.stringify({ id, title: 'Old', text, create_time: 1, update_time: 1, source: 'claude', upload_id, ...extra }))
+  app.kv.set(`convmeta:${id}`, JSON.stringify({ id, title: 'Old', text_preview: text, create_time: 1, source: 'claude' }))
   if (!('notebook_id' in extra)) app.kv.set(`processed:${id}`, '1')
   app.vectors.push({ id, score: 0.9, metadata: {} })
 }
@@ -153,18 +154,18 @@ describe('deleting one conversation', () => {
     expect([status, body.still_in.upload]).toEqual([202, null])
     await reindex(app)
     expect(ids(app)).toEqual(['b'])
-    expect([...app.kv.keys()].filter((key) => /^(conv|processed):/.test(key))).toEqual(['conv:b', 'processed:b'])
+    expect([...app.kv.keys()].filter((key) => /^(conv|convmeta|processed):/.test(key)).sort()).toEqual(['conv:b', 'convmeta:b', 'processed:b'])
     expect(app.vectors.map((v) => v.id)).toEqual(['b'])
     await expectClean(app)
   })
 
-  it('deletes the marker of an earlier version, also without a record', async () => {
+  it.each(['processed:a', 'convmeta:a'])('deletes %s of an earlier version, also without a record', async (key) => {
     const app = deployment()
     await app.upload([secret('a', 'zebra')])
-    app.kv.set('processed:a', '1')
+    app.kv.set(key, 'zebra')
     await remove(app, '/api/conversations/a')
     await app.deliver()
-    expect(app.kv.has('processed:a')).toBe(false)
+    expect(app.kv.has(key)).toBe(false)
   })
 
   it('takes a record that could not be copied off the list of failures', async () => {
@@ -248,7 +249,7 @@ describe('deleting an upload', () => {
     await remove(app, '/api/uploads/u1')
     await app.deliver()
     expect(ids(app)).toEqual(['newer', 'other'])
-    expect([...app.kv.keys()].filter((key) => key.startsWith('conv:')).sort()).toEqual(['conv:chunk', 'conv:other'])
+    expect([...app.kv.keys()].filter((key) => /^conv(meta)?:/.test(key)).sort()).toEqual(['conv:chunk', 'conv:other', 'convmeta:chunk', 'convmeta:other'])
     expect(app.vectors.map((v) => v.id)).toEqual(['other', 'chunk'])
     const { status } = await app.upload([secret('made-up', 'zebra')])
     expect(status).toMatchObject({ indexedConversations: 1, skipped: { conversations: {} } })
@@ -341,7 +342,7 @@ describe('deleting everything', () => {
     await app.upload([secret('c', 'zebra')])
     app.store('# zebra', 'zebra.md')
     app.kv.set('upload:broken', 'zebra')
-    app.kv.set('processed:zebra', '1') // Its record is gone
+    for (let n = 0; n < 60; n++) for (const prefix of ['processed', 'convmeta']) app.kv.set(`${prefix}:zebra${n}`, '1') // The records are gone
     app.all("INSERT INTO imported_uploads VALUES ('u1')")
     for (let n = 0; n < 60; n++) oldRecord(app, `old${n}`, 'gone', 'human: zebra')
     await remove(app, '/api/conversations/c')
@@ -752,8 +753,10 @@ describe('when something fails, or happens at the same time', () => {
     app.db.calls.queries = 0
     await remove(app, '/api/uploads/u1')
     app.db.calls.limit = 50
+    const problems = vi.spyOn(console, 'error')
     const { messages, deliveries } = await app.deliver(Infinity, () => void (app.db.calls.queries = 0))
     app.db.calls.limit = Infinity
+    expect(problems.mock.calls).toEqual([]) // Over a limit, it would try again with less
     expect(deliveries).toBe(messages)
     expect([ids(app), app.vectors, app.files]).toEqual([[], [], {}])
     await expectClean(app)
