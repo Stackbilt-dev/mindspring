@@ -2,4 +2,4 @@ ADF: 0.1
 
 🧠 STATE:
   CURRENT: v0.5 is merged and being tested before its release
-  NEXT: v0.6 remote MCP server and one-click deploy
+  NEXT: v0.6 agent memory with an MCP server (docs/design/agent-memory.md)

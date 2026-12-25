@@ -1,6 +1,6 @@
 # Roadmap
 
-Conversation history is the product: search everything you ever discussed with an AI, from any client.
+MindSpring is a memory for you and your AI agents: everything you ever discussed with an AI, and what your agents save, searchable from any client.
 
 ## v0.5, finished but not released
 
@@ -12,7 +12,12 @@ Conversation history is the product: search everything you ever discussed with a
 
 ## v0.6, next
 
-- A remote MCP server, so that AI clients can search your history themselves ([design note](docs/design/remote-mcp.md))
+- A memory that agents write with one call, and find again at once ([design note](docs/design/agent-memory.md))
+- A remote MCP server, so that AI clients can search all of it and save to it themselves
+
+## Later
+
+- Signing in with OAuth, which ChatGPT needs for MCP
 - A "Deploy to Cloudflare" button
 
 ## Not planned for now
