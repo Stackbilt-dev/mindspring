@@ -6,7 +6,7 @@
 - Queue consumer handles asynchronous ingestion
 - Data planes:
   - Vectorize: embeddings + lightweight metadata
-  - KV: API keys, rate limits, request telemetry, upload progress and notebook chunk text
+  - KV: API keys, rate limits, request telemetry, upload progress, notebook chunk text, and conversations from before v0.5
   - D1: conversations, messages and their full-text index; v2 notebook/source/chunk/job state
   - R2: raw uploaded source files
 

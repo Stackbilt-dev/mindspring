@@ -37,7 +37,7 @@ paths:
                     example: MindSpring
                   version:
                     type: string
-                    example: 0.3.0
+                    example: 0.4.0
                   description:
                     type: string
                   auth:
