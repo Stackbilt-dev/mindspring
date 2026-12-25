@@ -1005,6 +1005,9 @@ paths:
                     items:
                       type: object
                       properties:
+                        id:
+                          type: string
+                          description: Tells keys apart that had the same name. Not part of the key
                         name:
                           type: string
                           nullable: true

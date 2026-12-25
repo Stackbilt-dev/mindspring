@@ -35,7 +35,7 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
 - Saving what is already there changes nothing, also if `origin` differs. `status` in the reply is `created`, `replaced` or `unchanged`.
 - **`written_by`** is the name of the API key, so give each agent a key of its own. `origin` is only what the writer says.
 - Text that contains the key of the request is refused. Other secrets are not recognized.
-- A retired version keeps its text. To remove a secret, delete every version that has it: the reply to `DELETE` names up to 100 others with the same key.
+- A retired version keeps its text. Any `read` key can read it, with `retired=true`. To remove a secret, delete every version that has it: the reply to `DELETE` names up to 100 others with the same key. After that, only D1's own history has it, for 7 days on the free plan and 30 on the paid one.
 - "Delete everything" is about conversations and uploads. Memories stay.
 
 ## Upload & Ingestion

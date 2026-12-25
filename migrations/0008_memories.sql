@@ -11,13 +11,16 @@ CREATE TABLE memories (
     text_hash TEXT NOT NULL,          -- SHA-256 of kind, title and text
     origin TEXT,                      -- what the writer says it is from. Not checked
     written_by TEXT NOT NULL,         -- name of the API key. Set by the server
+    written_by_key TEXT NOT NULL,     -- which key that was, because a name can be used again: start of its SHA-256
     via TEXT NOT NULL CHECK (via IN ('mcp', 'api', 'cron')),
     written_at REAL NOT NULL,         -- seconds since 1970
     retired_at REAL,                  -- set: hidden from search and lists
     retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted')),
     retired_by TEXT,                  -- name of the API key that replaced or deleted it
+    retired_by_key TEXT,
     replaced_by TEXT,                 -- id of the next version
-    CHECK ((retired_at IS NULL) = (retired_why IS NULL) AND (retired_at IS NULL) = (retired_by IS NULL))
+    CHECK ((retired_at IS NULL) = (retired_why IS NULL) AND (retired_at IS NULL) = (retired_by IS NULL)
+        AND (retired_at IS NULL) = (retired_by_key IS NULL) AND (retired_at IS NOT NULL OR replaced_by IS NULL))
 );
 
 -- At most one active entry for a key, and for the same text without a key.
@@ -28,7 +31,8 @@ CREATE UNIQUE INDEX idx_memories_same_text ON memories(namespace, text_hash) WHE
 CREATE INDEX idx_memories_active ON memories(namespace) WHERE retired_at IS NULL;
 CREATE INDEX idx_memories_retired_in ON memories(namespace) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_writer ON memories(written_by);
-CREATE INDEX idx_memories_retired_by ON memories(retired_by, retired_at) WHERE retired_at IS NOT NULL;
+CREATE INDEX idx_memories_writer_key ON memories(written_by_key);
+CREATE INDEX idx_memories_retired_by ON memories(retired_by_key) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_retired ON memories(retired_at) WHERE retired_at IS NOT NULL;
 
 -- The index reads from this, so that rebuilding it does not bring retired text back.

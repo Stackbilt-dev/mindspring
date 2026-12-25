@@ -72,7 +72,9 @@ describe('saving a memory', () => {
   it('leaves one active entry when several writers save at once', async () => {
     const { save, list } = start()
     const saved = await Promise.all([1, 2, 3, 4, 5].map((n) => save({ text: `Version ${n}`, key: 'same' })))
-    expect(saved.filter(({ body }) => body.status === 'created')).toHaveLength(1)
+    expect(saved.map(({ body }) => body.status).sort()).toEqual(['created', 'replaced', 'replaced', 'replaced', 'replaced'])
+    const last = saved.find(({ body }) => !saved.some((other) => other.body.replaced?.ref === body.ref))!.body
+    expect((await list()).results).toMatchObject([{ ref: last.ref, text: `Version ${saved.findIndex(({ body }) => body === last) + 1}` }])
     expect((await list()).count).toBe(1)
     expect((await list('?retired=true')).count).toBe(4)
   })
@@ -216,9 +218,9 @@ describe('the table', () => {
     const { save, all, indexed, checkIndex } = start()
     await save({ text: 'zebra', key: 'k' })
     expect(() => all(`UPDATE memories SET text = 'x'`)).toThrow('never changes')
-    all(`UPDATE memories SET retired_at = 1, retired_why = 'deleted', retired_by = 'x'`)
+    all(`UPDATE memories SET retired_at = 1, retired_why = 'deleted', retired_by = 'x', retired_by_key = 'x'`)
     expect(indexed('zebra')).toEqual([])
-    all('UPDATE memories SET retired_at = NULL, retired_why = NULL, retired_by = NULL')
+    all('UPDATE memories SET retired_at = NULL, retired_why = NULL, retired_by = NULL, retired_by_key = NULL')
     expect(indexed('zebra')).toEqual(['zebra'])
     checkIndex()
   })
@@ -232,6 +234,24 @@ describe('the scope memory', () => {
     expect((await list()).results).toMatchObject([{ written_by: 'my-agent' }])
     expect((await call('/api/uploads/simple', [], apiKey)).body).toMatchObject({ required: 'ingest', held: 'memory' })
     expect((await save({ text: 'x' }, READ_KEY)).body).toMatchObject({ required: 'memory', held: 'read' })
+  })
+})
+
+describe('the identity of a key', () => {
+  it('is another one for a new key with the name of a revoked one, and the key list shows it', async () => {
+    const { call, save, all } = start()
+    for (const text of ['Before', 'After']) {
+      const { apiKey } = (await call('/api/auth/keys', { name: 'agent', scope: 'memory' }, ADMIN_KEY)).body
+      await save({ text, key: 'k' }, apiKey)
+      await call('/api/auth/keys/agent', {}, ADMIN_KEY, 'DELETE')
+    }
+    const [before, after] = all('SELECT written_by, written_by_key, retired_by_key FROM memories ORDER BY rowid')
+    expect([before.written_by, after.written_by]).toEqual(['agent', 'agent'])
+    expect(before.written_by_key).not.toBe(after.written_by_key)
+    expect(before.retired_by_key).toBe(after.written_by_key)
+    const { keys } = (await call('/api/auth/keys', undefined, ADMIN_KEY)).body
+    const ids = keys.filter((key: { name: string }) => key.name === 'agent').map((key: { id: string }) => key.id)
+    expect(ids.sort()).toEqual([before.written_by_key, after.written_by_key].sort())
   })
 })
 

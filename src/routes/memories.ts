@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import { keyId } from '../lib/auth'
 import { MemoryInputError, parseMemory, parseNamespace } from '../lib/memory-input'
 import { MemoryStore } from '../lib/memory-store'
 import type { AppVariables, Env } from '../lib/types'
@@ -26,7 +27,8 @@ memories.post('/', async (c) => {
   const body = await c.req.json<unknown>().catch(() => {
     throw new MemoryInputError('The body is not valid JSON.')
   })
-  const saved = await store(c).save(parseMemory(body, c.get('authKey')), c.get('authRecord').name, 'api')
+  const key = c.get('authKey')
+  const saved = await store(c).save(parseMemory(body, key), { name: c.get('authRecord').name, id: await keyId(key) }, 'api')
   return c.json({ ok: true, ...saved }, saved.status === 'created' ? 201 : 200)
 })
 

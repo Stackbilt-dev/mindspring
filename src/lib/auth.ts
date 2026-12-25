@@ -81,7 +81,8 @@ async function findKey(apiKey: string, env: Env): Promise<ApiKeyRecord | null> {
 }
 
 const LAST_USED_EVERY_MS = 60 * 60 * 1000
-/** By key and not by name, because a name can be used again after its key was revoked. */
+/** Tells keys apart that had the same name: a name can be used again after its key was revoked. */
+export const keyId = async (key: string) => (await sha256Hex(key)).slice(0, 16)
 const lastUsedKey = async (key: string) => `keyused:${await sha256Hex(key)}`
 
 /** Not in the key's own record: writing that back could undo a revocation made meanwhile. */

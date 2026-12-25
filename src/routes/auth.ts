@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Env } from '../lib/types'
-import { ADMIN_KEY_NAME, KEY_PREFIX, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
+import { ADMIN_KEY_NAME, KEY_PREFIX, keyId, lastUsedAt, listApiKeys, requireAuth, type ApiKeyRecord, type ApiKeyScope } from '../lib/auth'
 
 /**
  * Auth management routes — admin-only.
@@ -79,7 +79,7 @@ auth.get('/keys', async (c) => {
       const keyPrefix = GENERATED_KEY.test(key) ? key.slice(0, 10) + '...' : '...'
       if (!record) return { name: null, keyPrefix, error: 'This record in KV is not valid, so the key does not work' }
       const { name, scope, createdAt, revoked } = record
-      return { name, scope, createdAt, lastUsedAt: await lastUsedAt(key, record, c.env.KV), revoked, keyPrefix }
+      return { id: await keyId(key), name, scope, createdAt, lastUsedAt: await lastUsedAt(key, record, c.env.KV), revoked, keyPrefix }
     })
   )
   return c.json({ keys })

@@ -10,6 +10,11 @@ const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX
 const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
 
 type Via = 'mcp' | 'api' | 'cron'
+/** The API key that makes a change. `id` is from `keyId`. */
+export interface Writer {
+  name: string
+  id: string
+}
 
 interface Row {
   rowid: number
@@ -83,7 +88,7 @@ export class MemoryStore {
    * With a `key`, replaces the entry that has it. Without one, the same text is the
    * same entry. Saving what is already there writes nothing.
    */
-  async save(input: MemoryInput, writer: string, via: Via): Promise<Saved> {
+  async save(input: MemoryInput, writer: Writer, via: Via): Promise<Saved> {
     const { namespace, key, kind, title, text, origin } = input
     const id = crypto.randomUUID().replaceAll('-', '')
     const hash = await sha256Hex(JSON.stringify([kind, title, text]))
@@ -93,16 +98,16 @@ export class MemoryStore {
     const [old, , active] = await this.db.batch<Pick<Row, 'id' | 'written_by' | 'written_at'>>([
       this.db
         .prepare(
-          `UPDATE memories SET retired_at = ?, retired_why = 'replaced', retired_by = ?, replaced_by = ?
+          `UPDATE memories SET retired_at = ?, retired_why = 'replaced', retired_by = ?, retired_by_key = ?, replaced_by = ?
            WHERE namespace = ? AND key = ? AND retired_at IS NULL AND text_hash <> ? RETURNING id, written_by, written_at`
         )
-        .bind(now, writer, id, namespace, key, hash),
+        .bind(now, writer.name, writer.id, id, namespace, key, hash),
       this.db
         .prepare(
-          `INSERT INTO memories (id, namespace, key, kind, title, text, text_hash, origin, written_by, via, written_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+          `INSERT INTO memories (id, namespace, key, kind, title, text, text_hash, origin, written_by, written_by_key, via, written_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
         )
-        .bind(id, namespace, key, kind, title, text, hash, origin, writer, via, now),
+        .bind(id, namespace, key, kind, title, text, hash, origin, writer.name, writer.id, via, now),
       key === null
         ? this.db.prepare('SELECT id FROM memories WHERE namespace = ? AND key IS NULL AND text_hash = ? AND retired_at IS NULL').bind(namespace, hash)
         : this.db.prepare('SELECT id FROM memories WHERE namespace = ? AND key = ? AND retired_at IS NULL').bind(namespace, key),
