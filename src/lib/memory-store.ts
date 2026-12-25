@@ -137,10 +137,12 @@ export class MemoryStore {
     where('written_by = ?', filter.written_by)
     where('written_at >= ?', filter.since)
     where('rowid < ?', filter.before)
+    // Few entries are retired. The + makes SQLite sort those, instead of looking for them through the whole table.
+    const order = filter.retired ? '+rowid' : 'rowid'
     const { results } = await this.db
       .prepare(
         `SELECT ${COLUMNS}, substr(text, 1, ${PREVIEW}) AS text, length(text) > ${PREVIEW} AS more
-         FROM memories WHERE ${conditions.join(' AND ')} ORDER BY rowid DESC LIMIT ?`
+         FROM memories WHERE ${conditions.join(' AND ')} ORDER BY ${order} DESC LIMIT ?`
       )
       .bind(...params, filter.limit + 1)
       .all<Row>()
@@ -153,16 +155,20 @@ export class MemoryStore {
    * can hold the same text, or null if there is no such memory.
    */
   async deleteForGood(ref: string): Promise<{ other_versions: string[] } | null> {
-    const row = await this.db
-      .prepare('DELETE FROM memories WHERE id = ? RETURNING namespace, key')
-      .bind(toId(ref))
-      .first<Pick<Row, 'namespace' | 'key'>>()
-    if (!row) return null
-    if (row.key === null) return { other_versions: [] }
-    const { results } = await this.db
-      .prepare('SELECT id FROM memories WHERE namespace = ? AND key = ? ORDER BY rowid DESC LIMIT 100')
-      .bind(row.namespace, row.key)
-      .all<Pick<Row, 'id'>>()
-    return { other_versions: results.map(({ id }) => toRef(id)) }
+    const id = toId(ref)
+    // One transaction: if this fails, the names of the other versions are not lost.
+    const [others, deleted] = await this.db.batch<Pick<Row, 'id'>>([
+      this.db
+        .prepare(
+          `WITH this AS (SELECT namespace, key FROM memories WHERE id = ?1 AND key IS NOT NULL)
+           SELECT id, rowid FROM memories WHERE (namespace, key) = (SELECT namespace, key FROM this) AND retired_at IS NULL AND id <> ?1
+           UNION ALL
+           SELECT id, rowid FROM memories WHERE (namespace, key) = (SELECT namespace, key FROM this) AND retired_at IS NOT NULL AND id <> ?1
+           ORDER BY 2 DESC LIMIT 100`
+        )
+        .bind(id),
+      this.db.prepare('DELETE FROM memories WHERE id = ? RETURNING id').bind(id),
+    ])
+    return deleted.results.length > 0 ? { other_versions: others.results.map((row) => toRef(row.id)) } : null
   }
 }

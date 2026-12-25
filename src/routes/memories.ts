@@ -30,18 +30,37 @@ memories.post('/', async (c) => {
   return c.json({ ok: true, ...saved }, saved.status === 'created' ? 201 : 200)
 })
 
+const FILTERS = ['namespace', 'written_by', 'since', 'retired', 'cursor', 'limit']
+const DATE = /^(\d{4}-\d\d-\d\d)(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/
+
+/** In seconds since 1970. `Date.parse` alone finds a date in "session 12", and makes 30 February one in March. */
+function parseDate(value: string): number {
+  const day = DATE.exec(value)?.[1]
+  const midnight = Date.parse(`${day}T00:00:00Z`)
+  const time = Date.parse(value)
+  if (Number.isNaN(midnight) || Number.isNaN(time) || new Date(midnight).toISOString().slice(0, 10) !== day) {
+    throw new MemoryInputError('`since` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z.')
+  }
+  return time / 1000
+}
+
+/** A misspelled filter would otherwise return entries that were not asked for. */
+function refuseUnknown(query: Record<string, string>, known: string[]): void {
+  const unknown = Object.keys(query).find((name) => !known.includes(name))
+  if (unknown !== undefined) throw new MemoryInputError(`There is no parameter \`${unknown.slice(0, 50)}\`. The parameters are: ${known.join(', ')}.`)
+}
+
 /** GET / — The newest memories, or with `retired=true` what was replaced or deleted. */
 memories.get('/', async (c) => {
+  refuseUnknown(c.req.query(), FILTERS)
   const { namespace, written_by, since, retired, cursor, limit = '20' } = c.req.query()
-  const from = since === undefined ? undefined : Date.parse(since) / 1000
-  if (Number.isNaN(from)) throw new MemoryInputError('`since` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z.')
   if (!/^[1-9]\d{0,8}$/.test(limit)) throw new MemoryInputError('`limit` has to be a positive integer.')
   if (cursor !== undefined && !/^\d{1,15}$/.test(cursor)) throw new MemoryInputError('Use `next_cursor` of the page before as `cursor`.')
   if (retired !== undefined && retired !== 'true' && retired !== 'false') throw new MemoryInputError('`retired` has to be true or false.')
   const page = await store(c).list({
     namespace: namespace === undefined ? undefined : parseNamespace(namespace),
     written_by,
-    since: from,
+    since: since === undefined ? undefined : parseDate(since),
     retired: retired === 'true',
     limit: Math.min(Number(limit), 100),
     before: cursor === undefined ? undefined : Number(cursor),

@@ -148,10 +148,24 @@ describe('listing memories', () => {
     all(`UPDATE memories SET written_at = 1000 WHERE written_by = 'memory'`)
     expect((await list('?written_by=ingest')).results).toMatchObject([{ text: 'Two' }])
     expect((await list('?since=2026-01-01')).results).toMatchObject([{ text: 'Two' }])
+    expect((await list('?since=2026-01-01T10:00:00%2B02:00')).count).toBe(1)
     expect((await list('?written_by=nobody')).results).toEqual([])
   })
 
-  it.each(['limit=0', 'limit=2x', 'limit=-1', 'cursor=x', 'since=yesterday', 'retired=yes', 'namespace=A%20B'])('refuses %s', async (query) => {
+  it.each(['', 'namespace=default', 'retired=true', 'namespace=default&retired=true', 'written_by=memory'])('does not go through the whole table for "%s"', async (query) => {
+    const { list, db, all } = start()
+    const sql: string[] = []
+    const prepare = db.prepare
+    db.prepare = (text: string) => (sql.push(text), prepare(text))
+    await list(`?${query}`)
+    const text = sql.at(-1)!
+    const plan = all(`EXPLAIN QUERY PLAN ${text}`, ...text.match(/\?/g)!.map(() => 1)).map((row) => row.detail).join('; ')
+    if (query) expect(plan).toMatch(/USING INDEX idx_memories_/)
+    // Sorting is fine for what is retired, of which there is little.
+    if (!query.includes('retired')) expect(plan).not.toContain('TEMP B-TREE')
+  })
+
+  it.each(['limit=0', 'limit=2x', 'limit=-1', 'cursor=x', 'since=yesterday', 'since=session%2012', 'since=5', 'since=2026-02-30', 'since=2026-13-01', 'writen_by=a', 'retired=yes', 'namespace=A%20B'])('refuses %s', async (query) => {
     expect((await start().call(`/api/memories?${query}`)).status).toBe(400)
   })
 })
@@ -170,11 +184,43 @@ describe('deleting a memory for good', () => {
     expect((await remove(old)).status).toBe(404)
   })
 
+  it('deletes nothing when it cannot say which other versions there are', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { save, remove, list, db } = start()
+    const { ref } = (await save({ text: 'x', key: 'k' })).body
+    db.calls.failBatch = 1
+    expect((await remove(ref)).status).toBe(500)
+    expect((await list()).count).toBe(1)
+  })
+
   it('needs an admin key', async () => {
     const { save, remove, list } = start()
     const { ref } = (await save({ text: 'Kept' })).body
     for (const key of [READ_KEY, MEMORY_KEY, INGEST_KEY]) expect((await remove(ref, key)).status).toBe(403)
     expect((await list()).count).toBe(1)
+  })
+})
+
+describe('the table', () => {
+  const bytes = (app: ReturnType<typeof start>) => app.all('SELECT block FROM memories_fts_data').map((row) => String.fromCharCode(...row.block)).join()
+
+  it('leaves no trace of a retired or deleted text in the keyword index', async () => {
+    const app = start()
+    await app.save({ text: 'quixotrope', key: 'k' })
+    expect(bytes(app)).toContain('quixotrope')
+    await app.save({ text: 'other', key: 'k' })
+    expect(bytes(app)).not.toContain('quixotrope')
+  })
+
+  it('refuses to change a text, and finds an entry again that is not retired any more', async () => {
+    const { save, all, indexed, checkIndex } = start()
+    await save({ text: 'zebra', key: 'k' })
+    expect(() => all(`UPDATE memories SET text = 'x'`)).toThrow('never changes')
+    all(`UPDATE memories SET retired_at = 1, retired_why = 'deleted', retired_by = 'x'`)
+    expect(indexed('zebra')).toEqual([])
+    all('UPDATE memories SET retired_at = NULL, retired_why = NULL, retired_by = NULL')
+    expect(indexed('zebra')).toEqual(['zebra'])
+    checkIndex()
   })
 })
 
