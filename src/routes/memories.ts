@@ -47,18 +47,21 @@ function parseDate(value: string): number {
   return time / 1000
 }
 
-/** A misspelled filter would otherwise return entries that were not asked for. */
-function refuseUnknown(query: Record<string, string>, known: string[]): void {
+/** A misspelled or repeated filter would otherwise return entries that were not asked for. */
+function refuseUnknown(query: Record<string, string[]>, known: string[]): void {
+  const repeated = Object.keys(query).find((name) => query[name].length > 1)
+  if (repeated !== undefined) throw new MemoryInputError(`\`${repeated.slice(0, 50)}\` is there more than once.`)
   const unknown = Object.keys(query).find((name) => !known.includes(name))
   if (unknown !== undefined) throw new MemoryInputError(`There is no parameter \`${unknown.slice(0, 50)}\`. The parameters are: ${known.join(', ')}.`)
 }
 
 /** GET / — The newest memories, or with `retired=true` what was replaced or deleted. */
 memories.get('/', async (c) => {
-  refuseUnknown(c.req.query(), FILTERS)
+  refuseUnknown(c.req.queries(), FILTERS)
   const { namespace, written_by, since, retired, cursor, limit = '20' } = c.req.query()
   if (!/^[1-9]\d{0,8}$/.test(limit)) throw new MemoryInputError('`limit` has to be a positive integer.')
-  if (cursor !== undefined && !/^\d{1,15}$/.test(cursor)) throw new MemoryInputError('Use `next_cursor` of the page before as `cursor`.')
+  const [, written_at, rowid] = /^(\d{1,12}(?:\.\d{1,12})?)_(\d{1,15})$/.exec(cursor ?? '') ?? []
+  if (cursor !== undefined && !rowid) throw new MemoryInputError('Use `next_cursor` of the page before as `cursor`.')
   if (retired !== undefined && retired !== 'true' && retired !== 'false') throw new MemoryInputError('`retired` has to be true or false.')
   const page = await store(c).list({
     namespace: namespace === undefined ? undefined : parseNamespace(namespace),
@@ -66,14 +69,14 @@ memories.get('/', async (c) => {
     since: since === undefined ? undefined : parseDate(since),
     retired: retired === 'true',
     limit: Math.min(Number(limit), 100),
-    before: cursor === undefined ? undefined : Number(cursor),
+    before: cursor === undefined ? undefined : { written_at: Number(written_at), rowid: Number(rowid) },
   })
   return c.json({ ok: true, count: page.results.length, ...page })
 })
 
 /** GET /search — Memories, conversations and notebooks in one list. Without `q`, the newest memories. */
 memories.get('/search', async (c) => {
-  refuseUnknown(c.req.query(), ['q', 'namespace', 'in', 'limit'])
+  refuseUnknown(c.req.queries(), ['q', 'namespace', 'in', 'limit'])
   const { q, limit, namespace, in: stores } = c.req.query()
   const search = parseMemorySearch({
     query: q,

@@ -27,10 +27,11 @@ CREATE TABLE memories (
 CREATE UNIQUE INDEX idx_memories_key ON memories(namespace, key) WHERE key IS NOT NULL AND retired_at IS NULL;
 CREATE UNIQUE INDEX idx_memories_same_text ON memories(namespace, text_hash) WHERE key IS NULL AND retired_at IS NULL;
 
--- Lists are newest first. That is the order of rowid, which SQLite adds to the end of every index.
-CREATE INDEX idx_memories_active ON memories(namespace) WHERE retired_at IS NULL;
-CREATE INDEX idx_memories_retired_in ON memories(namespace) WHERE retired_at IS NOT NULL;
-CREATE INDEX idx_memories_writer ON memories(written_by);
+-- Lists are newest first, and an agent asks for what is new since a time.
+CREATE INDEX idx_memories_newest ON memories(written_at) WHERE retired_at IS NULL;
+CREATE INDEX idx_memories_newest_in ON memories(namespace, written_at) WHERE retired_at IS NULL;
+CREATE INDEX idx_memories_newest_by ON memories(written_by, written_at) WHERE retired_at IS NULL;
+CREATE INDEX idx_memories_versions ON memories(namespace, key) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_writer_key ON memories(written_by_key);
 CREATE INDEX idx_memories_retired_by ON memories(retired_by_key) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_retired ON memories(retired_at) WHERE retired_at IS NOT NULL;
