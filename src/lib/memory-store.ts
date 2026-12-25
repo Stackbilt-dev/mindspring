@@ -6,8 +6,8 @@ const PREVIEW = 1_000
 const REF_PREFIX = 'memory:'
 
 export const toRef = (id: string) => REF_PREFIX + id
-const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref)
-const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
+export const toId = (ref: string) => (ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref)
+export const toDate = (seconds: number) => new Date(seconds * 1000).toISOString()
 
 type Via = 'mcp' | 'api' | 'cron'
 /** The API key that makes a change. `id` is from `keyId`. */
@@ -30,7 +30,7 @@ interface Row {
   via: Via
   written_at: number
   retired_at: number | null
-  retired_why: 'replaced' | 'deleted' | null
+  retired_why: 'replaced' | 'deleted' | 'undone' | null
   retired_by: string | null
   replaced_by: string | null
 }
@@ -48,7 +48,7 @@ export interface Memory {
   written_by: string
   via: Via
   written_at: string
-  retired: { at: string; why: 'replaced' | 'deleted'; by: string; replaced_by: string | null } | null
+  retired: { at: string; why: 'replaced' | 'deleted' | 'undone'; by: string; replaced_by: string | null } | null
 }
 
 export interface Saved {

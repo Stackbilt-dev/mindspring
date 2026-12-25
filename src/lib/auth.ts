@@ -142,8 +142,9 @@ export function requireNotebookAuth() {
 /** Reading memories needs `read`, saving one `memory`, and anything else `admin`. */
 export function requireMemoryAuth() {
   return (c: Context<{ Bindings: Env; Variables: AppVariables }>, next: Next) => {
-    const { method } = c.req
-    return requireAuth(method === 'GET' || method === 'HEAD' ? 'read' : method === 'POST' ? 'memory' : 'admin')(c, next)
+    const { method, path } = c.req
+    const saves = method === 'POST' && path === '/api/memories'
+    return requireAuth(method === 'GET' || method === 'HEAD' ? 'read' : saves ? 'memory' : 'admin')(c, next)
   }
 }
 

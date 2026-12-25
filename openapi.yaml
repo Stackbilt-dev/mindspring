@@ -856,6 +856,137 @@ paths:
         '429':
           $ref: '#/components/responses/MemoryRateLimited'
 
+  /api/memories/{ref}/restore:
+    post:
+      summary: Bring back a version that was replaced or deleted
+      description: The entry in use with the same key, or with the same text and no key, is retired
+      operationId: restoreMemory
+      tags: [memories]
+      x-auth-scope: admin
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The version is in use
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, ref, status, replaced]
+                properties:
+                  ok:
+                    type: boolean
+                  ref:
+                    type: string
+                  status:
+                    type: string
+                    enum: [restored, unchanged]
+                  replaced:
+                    type: object
+                    nullable: true
+                    description: The version that was in use before
+                    properties:
+                      ref:
+                        type: string
+                      written_by:
+                        type: string
+                      written_at:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+
+  /api/memories/undo:
+    post:
+      summary: Undo what some API keys did to memories since a time
+      description: |
+        One step. Call again with `next_cursor` until `done` is true. What the keys wrote is
+        retired, and what they replaced or deleted comes back, unless another key has saved
+        the entry since. Doing a step again is safe.
+      operationId: undoMemories
+      tags: [memories]
+      x-auth-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key_ids, since]
+              properties:
+                key_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  description: |
+                    The `id` of each key in `GET /api/auth/keys`. Name all keys that cannot be
+                    trusted in one call: one can have replaced what another wrote.
+                  items:
+                    type: string
+                    pattern: '^[0-9a-f]{16}$'
+                since:
+                  type: string
+                  description: A date, with or without a time
+                until:
+                  type: string
+                  description: A date, with or without a time. Now by default
+                cursor:
+                  type: string
+                limit:
+                  type: integer
+                  minimum: 1
+                  default: 100
+                  description: Entries to look at in this step. More than 200 counts as 200
+      responses:
+        '200':
+          description: The step is done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, retired, restored, not_restored, done, next_cursor]
+                properties:
+                  ok:
+                    type: boolean
+                  retired:
+                    type: integer
+                  restored:
+                    type: integer
+                  not_restored:
+                    type: array
+                    description: Entries that another key has saved since
+                    items:
+                      type: string
+                  done:
+                    type: boolean
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '429':
+          $ref: '#/components/responses/MemoryRateLimited'
+
   /api/stats:
     get:
       summary: Collection statistics
@@ -2356,7 +2487,7 @@ components:
               format: date-time
             why:
               type: string
-              enum: [replaced, deleted]
+              enum: [replaced, deleted, undone]
             by:
               type: string
               description: Name of the API key that did it

@@ -23,6 +23,8 @@ What AI agents save. Search and MCP do not cover memories yet: see the [plan](de
 | `GET` | `/api/memories` | `read` | List them, newest first. Params: `namespace`, `written_by`, `since`, `retired`, `limit` (max 100), `cursor`. `more: true` means that `text` is only the first 1,000 characters. `since` is about when an entry was written, also with `retired=true`. Entries saved at the same moment can appear slightly out of order, so when you poll, ask from a minute before the last one you saw. |
 | `GET` | `/api/memories/:ref` | `read` | Fetch one in full. |
 | `DELETE` | `/api/memories/:ref` | `admin` | Delete one version for good. |
+| `POST` | `/api/memories/:ref/restore` | `admin` | Bring back a version that was replaced or deleted. The one in use with the same key, or the same text without a key, is retired. |
+| `POST` | `/api/memories/undo` | `admin` | Undo what one or more API keys did. Body: `{"key_ids": ["..."], "since": "2026-12-24"}`, and if you like `until`, `limit` (100, max 200), `cursor`. |
 
 ```bash
 curl -X POST "$MINDSPRING_URL/api/memories" \
@@ -37,6 +39,18 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
 - Text that contains the key of the request is refused. Other secrets are not recognized.
 - A retired version keeps its text. Any `read` key can read it, with `retired=true`. To remove a secret, delete every version that has it: the reply to `DELETE` names up to 100 others with the same key. After that, only D1's own history has it, for 7 days on the free plan and 30 on the paid one.
 - "Delete everything" is about conversations and uploads. Memories stay.
+
+**To undo what an agent did**, for example after it followed instructions in a web page:
+
+1. Revoke its key. Changes can take a minute or more to reach every location.
+2. Find the `id` of the key in `GET /api/auth/keys`. A name does not do, because a new key can have the name of a revoked one.
+3. Call `POST /api/memories/undo` with the time from which on nothing can be trusted, and **all** the keys that cannot be trusted together, up to 20. What they wrote since then is retired, and what they replaced or deleted comes back. Of several versions with the same `key`, the newest that none of them wrote in that time comes back. If you undo them one by one, what one of them wrote can come back when you undo another. Then undo all of them together.
+4. While `done` is false, make the same call with `next_cursor` as `cursor`. Doing a step again is safe. On a local D1, undoing a new entry wrote 7 or 8 rows, and one that had replaced another 13. The free plan has 100,000 a day.
+5. Look at `not_restored`: another key has saved those entries since, so they were left alone. Restore one with `POST /api/memories/:ref/restore` if the old version is the right one.
+
+A revoked key can still work while you undo, so start once more without `cursor` a few minutes later.
+
+Nothing is deleted for good. Undoing is about saving, replacing and deleting. It does not take back what an admin has restored. An entry that another agent saved again, unchanged, still belongs to the key that wrote it first, and is retired with the rest.
 
 ## Upload & Ingestion
 

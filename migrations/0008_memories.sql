@@ -15,10 +15,11 @@ CREATE TABLE memories (
     via TEXT NOT NULL CHECK (via IN ('mcp', 'api', 'cron')),
     written_at REAL NOT NULL,         -- seconds since 1970
     retired_at REAL,                  -- set: hidden from search and lists
-    retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted')),
+    retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted', 'undone')),
     retired_by TEXT,                  -- name of the API key that replaced or deleted it
     retired_by_key TEXT,
     replaced_by TEXT,                 -- id of the next version
+    restored_at REAL,                 -- when an admin last brought it back
     CHECK ((retired_at IS NULL) = (retired_why IS NULL) AND (retired_at IS NULL) = (retired_by IS NULL)
         AND (retired_at IS NULL) = (retired_by_key IS NULL) AND (retired_at IS NOT NULL OR replaced_by IS NULL))
 );
@@ -34,6 +35,7 @@ CREATE INDEX idx_memories_newest_by ON memories(written_by, written_at) WHERE re
 CREATE INDEX idx_memories_past ON memories(written_at) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_past_in ON memories(namespace, written_at) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_versions ON memories(namespace, key) WHERE retired_at IS NOT NULL;
+CREATE INDEX idx_memories_past_text ON memories(namespace, text_hash) WHERE key IS NULL AND retired_at IS NOT NULL;
 CREATE INDEX idx_memories_writer_key ON memories(written_by_key);
 CREATE INDEX idx_memories_retired_by ON memories(retired_by_key) WHERE retired_at IS NOT NULL;
 CREATE INDEX idx_memories_retired ON memories(retired_at) WHERE retired_at IS NOT NULL;
