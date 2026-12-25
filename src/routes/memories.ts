@@ -42,7 +42,7 @@ function parseDate(value: string): number {
   const midnight = Date.parse(`${day}T00:00:00Z`)
   const time = Date.parse(value)
   if (Number.isNaN(midnight) || Number.isNaN(time) || new Date(midnight).toISOString().slice(0, 10) !== day) {
-    throw new MemoryInputError('`since` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z.')
+    throw new MemoryInputError('`since` has to be a date, such as 2026-12-24 or 2026-12-24T10:00:00Z. In a URL, write + as %2B.')
   }
   return time / 1000
 }

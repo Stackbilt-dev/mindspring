@@ -165,7 +165,30 @@ describe('listing memories', () => {
     expect((await list('?written_by=nobody')).results).toEqual([])
   })
 
-  it.each(['', 'namespace=default', 'written_by=memory', 'since=2026-01-01', 'since=2026-01-01&namespace=default', 'since=2026-01-01&written_by=memory', 'retired=true', 'namespace=default&retired=true'])('does not go through the whole table for "%s"', async (query) => {
+  it('orders by time and not by when a row was added, also over pages', async () => {
+    const { list, all } = start()
+    for (const time of [300, 100, 400, 200]) {
+      all(`INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES (?, 'default', 'fact', ?, ?, 'w', 'w', 'api', ?)`, `m${time}`, `${time}`, `${time}`, time)
+    }
+    const seen: string[] = []
+    for (let cursor: string | null = ''; cursor !== null; ) {
+      const page: { results: { text: string }[]; next_cursor: string | null } = await list(`?limit=1${cursor && `&cursor=${cursor}`}`)
+      seen.push(...page.results.map((m) => m.text))
+      cursor = page.next_cursor
+    }
+    expect(seen).toEqual(['400', '300', '200', '100'])
+  })
+
+  it.each([
+    ['', 'newest'],
+    ['namespace=default', 'newest_in'],
+    ['written_by=memory', 'newest_by'],
+    ['since=2026-01-01', 'newest'],
+    ['since=2026-01-01&namespace=default', 'newest_in'],
+    ['since=2026-01-01&written_by=memory', 'newest_by'],
+    ['retired=true', 'past'],
+    ['namespace=default&retired=true', 'past_in'],
+  ])('does not go through the whole table for "%s"', async (query, index) => {
     const { list, db, all } = start()
     const sql: string[] = []
     const prepare = db.prepare
@@ -173,10 +196,22 @@ describe('listing memories', () => {
     await list(`?${query}`)
     const text = sql.at(-1)!
     const plan = all(`EXPLAIN QUERY PLAN ${text}`, ...text.match(/\?/g)!.map(() => 1)).map((row) => row.detail).join('; ')
-    expect(plan).toMatch(/USING INDEX idx_memories_/)
+    expect(plan).toContain(`USING INDEX idx_memories_${index}`)
+    expect(plan.startsWith(/namespace|written_by|since/.test(query) ? 'SEARCH' : 'SCAN')).toBe(true)
+    if (index.includes('_')) expect(plan).toContain(`idx_memories_${index} (`)
     if (query.includes('since')) expect(plan).toContain('written_at>?')
-    // Sorting is fine for what is retired, of which there is little.
-    if (!query.includes('retired')) expect(plan).not.toContain('TEMP B-TREE')
+    expect(plan).not.toContain('TEMP B-TREE')
+  })
+
+  it('finds the other versions of an entry without reading all that is retired', async () => {
+    const { save, remove, db, all } = start()
+    const { ref } = (await save({ text: 'One', key: 'k' })).body
+    const sql: string[] = []
+    const prepare = db.prepare
+    db.prepare = (text: string) => (sql.push(text), prepare(text))
+    await remove(ref)
+    const plan = all(`EXPLAIN QUERY PLAN ${sql.find((text) => text.includes('UNION ALL'))}`, 'x').map((row) => row.detail).join('; ')
+    expect(plan).toContain('idx_memories_versions (namespace=? AND key=?)')
   })
 
   it.each(['limit=0', 'limit=2x', 'limit=-1', 'cursor=x', 'since=yesterday', 'since=session%2012', 'since=5', 'since=2026-02-30', 'since=2026-13-01', 'writen_by=a', 'namespace=a&namespace=b', 'retired=yes', 'namespace=A%20B'])('refuses %s', async (query) => {

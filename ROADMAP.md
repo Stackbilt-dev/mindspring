@@ -12,7 +12,7 @@ MindSpring is a memory for you and your AI agents: everything you ever discussed
 
 ## v0.6, next
 
-- A memory that agents write with one call, and find again at once ([design note](docs/design/agent-memory.md))
+- A memory that agents write with one call, and find again at once: the REST API for saving, listing and searching is built, undo is not ([design note](docs/design/agent-memory.md))
 - A remote MCP server, so that AI clients can search all of it and save to it themselves
 
 ## Later

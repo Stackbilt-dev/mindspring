@@ -21,7 +21,7 @@ What AI agents save. Memories are found by keyword, not by meaning yet, and ther
 |--------|------|-------|-------------|
 | `POST` | `/api/memories` | `memory` | Save one. Body: `{"text": "..."}`, and if you like `kind`, `namespace`, `key`, `title`, `origin`. |
 | `GET` | `/api/memories/search?q=<query>` | `read` | Search memories, conversations and notebooks in one list. Params: `q`, `in` (some of `memory,history,notebooks`), `namespace` (for memories), `limit` (max 20). Without `q`: the newest memories. |
-| `GET` | `/api/memories` | `read` | List them, newest first. Params: `namespace`, `written_by`, `since`, `retired`, `limit` (max 100), `cursor`. `more: true` means that `text` is only the first 1,000 characters. |
+| `GET` | `/api/memories` | `read` | List them, newest first. Params: `namespace`, `written_by`, `since`, `retired`, `limit` (max 100), `cursor`. `more: true` means that `text` is only the first 1,000 characters. `since` is about when an entry was written, also with `retired=true`. Entries saved at the same moment can appear slightly out of order, so when you poll, ask from a minute before the last one you saw. |
 | `GET` | `/api/memories/:ref` | `read` | Fetch one in full. |
 | `DELETE` | `/api/memories/:ref` | `admin` | Delete one version for good. |
 
