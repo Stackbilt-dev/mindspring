@@ -12,7 +12,7 @@ Conversation history is the product: search everything you ever discussed with a
 
 ## v0.6, next
 
-- A remote MCP server, so that AI clients can search your history themselves
+- A remote MCP server, so that AI clients can search your history themselves ([design note](docs/design/remote-mcp.md))
 - A "Deploy to Cloudflare" button
 
 ## Not planned for now
