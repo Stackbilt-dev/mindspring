@@ -1,6 +1,6 @@
 # Deleting conversations and uploads
 
-**Status: the rules were approved on 2026-12-22, and those for uploads and for importing deleted conversations again on 2026-12-23.** Limits were read on developers.cloudflare.com on 2026-12-22. Nothing here has run on a real Cloudflare account, including whether D1 there accepts the FTS5 setting below.
+**Status: the rules were approved on 2026-12-22, and those for uploads and for importing deleted conversations again on 2026-12-23.** Limits were read on developers.cloudflare.com on 2026-12-22. On 2026-12-24 the migrations ran on an empty, temporary D1 database at Cloudflare, and the FTS5 setting below worked there: a deleted word was gone from the index, and with the setting off it stayed. Nothing else here has run on a real Cloudflare account.
 
 ## Rules
 
