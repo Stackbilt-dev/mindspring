@@ -50,4 +50,4 @@ The consumer runs one message at a time, so it never overlaps with an import. Th
 - An export without conversation IDs: MindSpring derives the ID from the content, so the conversation comes back when it has changed. Its record from before v0.5 has a made-up ID and stays, until its upload or everything is deleted.
 - Copies outside MindSpring, such as the export on your computer.
 
-On the free plan KV allows 1,000 deletes a day. Each conversation from before v0.5 needs two, so deleting many of them takes several days there. The consumer keeps trying.
+On the free plan KV allows 1,000 deletes a day. Each conversation from before v0.5 needs three, so deleting many of them takes several days there. The consumer keeps trying.

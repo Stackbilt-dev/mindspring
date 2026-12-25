@@ -17,8 +17,8 @@ const PHASES: Record<'upload' | 'everything', DeletionPhase[]> = {
   upload: ['files', 'records', 'finished'],
   everything: ['files', 'uploads', 'records', 'markers', 'finished'],
 }
-/** The free plan allows 50 D1 queries in a run and 1,000 calls to other services. A page takes about 150. */
-const STEPS_PER_RUN = 5
+/** The free plan allows 50 D1 queries in a run and 1,000 calls to other services. A page takes about 200. */
+const STEPS_PER_RUN = 4
 const KEYS_PER_PAGE = 50
 const CONVERSATIONS_PER_SWEEP = 25
 const MESSAGES_PER_CONVERSATION = 40
@@ -28,8 +28,9 @@ const TIME_DIGITS = 15
 /** Limits of a KV key and of a vector ID, in bytes. Nothing can be stored under a longer one. */
 const MAX_KV_KEY = 512
 const MAX_VECTOR_ID = 64
-/** Written by versions before v0.5, one for each conversation. */
+/** Written by versions before v0.5, one of each for every conversation. The second has its title and the start of its text. */
 const MARKER_PREFIX = 'processed:'
+const PREVIEW_PREFIX = 'convmeta:'
 
 const store = (env: Env) => {
   if (!env.DB) throw new Error('The D1 binding DB is missing')
@@ -165,8 +166,8 @@ async function advance(deletions: DeletionStore, atOnce: number, env: Env): Prom
   if (ids.length > 0) {
     const records = await Promise.all(ids.map((id) => readOldRecord(id, env)))
     await deleteOldRecords(records.filter((record) => record !== null), env)
-    // A marker can be there without a record.
-    for (const id of ids.filter((_, i) => !records[i])) await env.KV.delete(MARKER_PREFIX + id)
+    // The others can be there without a record.
+    for (const id of ids.filter((_, i) => !records[i])) await deleteBesideRecord(id, env)
     await deletions.oldRecordsDeleted(ids)
     return true
   }
@@ -231,10 +232,14 @@ const WORK: Record<DeletionPhase, Work> = {
     return next
   },
 
+  /** Markers and then previews of which the record is gone. The place to go on starts with the prefix. */
   async markers({ cursor }, _, __, env) {
-    const page = await env.KV.list({ prefix: MARKER_PREFIX, limit: KEYS_PER_PAGE, ...(cursor ? { cursor } : {}) })
+    const prefix = cursor?.startsWith(PREVIEW_PREFIX) ? PREVIEW_PREFIX : MARKER_PREFIX
+    const from = cursor?.slice(prefix.length)
+    const page = await env.KV.list({ prefix, limit: KEYS_PER_PAGE, ...(from ? { cursor: from } : {}) })
     await Promise.all(page.keys.map(({ name }) => env.KV.delete(name)))
-    return page.list_complete ? null : page.cursor
+    if (!page.list_complete) return prefix + page.cursor
+    return prefix === MARKER_PREFIX ? PREVIEW_PREFIX : null
   },
 
   async finished() {
@@ -265,9 +270,14 @@ async function deleteOldRecords(records: OldRecordRef[], env: Env): Promise<void
   const vectors = records.map((record) => record.id).filter((id) => bytes(id) <= MAX_VECTOR_ID)
   if (vectors.length > 0) await env.VECTORIZE.deleteByIds(vectors)
   for (const { id } of records) {
-    await env.KV.delete(MARKER_PREFIX + id)
+    await deleteBesideRecord(id, env)
     await env.KV.delete(OLD_RECORD_PREFIX + id)
   }
+}
+
+async function deleteBesideRecord(id: string, env: Env): Promise<void> {
+  await env.KV.delete(MARKER_PREFIX + id)
+  await env.KV.delete(PREVIEW_PREFIX + id)
 }
 
 function parseProgress(value: string | null): UploadProgress | null {
