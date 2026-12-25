@@ -6,8 +6,16 @@
 git pull
 npm install
 npx wrangler login
+npx wrangler d1 export mindspring-db --remote --output=../mindspring-backup.sql
+```
+
+The last line saves a copy of your notebooks beside the MindSpring folder. Without a D1 database it says that it cannot find one: then go on. While it runs, the database answers no other requests. Check that the file is there, then run setup:
+
+```bash
 npm run setup
 ```
+
+**Export before setup, not after.** v0.5 adds a full-text index, and D1 cannot import an export of a database that has one. Later you can still save everything in a file that other SQLite programs read, by adding `--compatibility=sqlite3_cli_only`. Cloudflare can also [restore the database](https://developers.cloudflare.com/d1/reference/time-travel/) to any minute of the last 30 days, or 7 on the free plan. That replaces what is in it now.
 
 If `git pull` stops because you changed `wrangler.toml`, for example to add your IDs, keep a copy and take the new file:
 

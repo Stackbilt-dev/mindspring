@@ -20,7 +20,7 @@
 | `conversation_chunks` | first and last message position, hash of the text, date and source, and whether the vector for them is stored. Notebooks already use the name `chunks` |
 | `stale_vectors` | vector IDs still to be deleted |
 
-**A cost of FTS5.** Cloudflare does not support exporting a D1 database that has virtual tables, so `wrangler d1 export` stops working, notebooks included. Its workaround is to drop the virtual table, export and recreate it. Afterwards, run the FTS5 `rebuild` command, or keyword search does not find older messages. The triggers on `messages` stay when the table is dropped, so do not drop or recreate them. Imports fail while the table is gone.
+**A cost of FTS5.** D1 cannot make an export that can be imported again of a database that has virtual tables, so plain `wrangler d1 export` stops working, notebooks included. With `--compatibility=sqlite3_cli_only` it makes one for other SQLite programs, with all text. Tried on 2026-12-24 with 3 conversations. Cloudflare's workaround is to drop the virtual table, export and recreate it. Afterwards, run the FTS5 `rebuild` command, or keyword search does not find older messages. The triggers on `messages` stay when the table is dropped, so do not drop or recreate them. Imports fail while the table is gone.
 
 **Chunks.** One chunk is one exchange: a user message and the replies to it. An exchange over about 1,500 characters is split, with overlap. A result links to `conversation + message position`. Vector IDs are `<32 hex characters>:<n>`, well under the 64-byte limit.
 
@@ -98,7 +98,8 @@ They must be released together: after 6a, new imports are not in the old search.
 
 - FTS5 on local SQLite, 5,000 filler rows and one error message: the message came first as a phrase and as separate words.
 - The rule for equal update times: all six orders of three exports, simulated. Five end with the right version, and importing by upload time is one of them.
-- Not checked: search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan. Its limits include 10 ms of CPU per request and, for D1, 100,000 rows written a day, 500 MB per database and 50 queries per run. Indexes add written rows.
+- On a separate Cloudflare deployment with made-up conversations, on 2026-12-24: an upload of 4,000 conversations (11.4 MB) was imported in 330 seconds. After an upgrade from v0.4, the reindex imported 260 conversations from 3 files and copied 5 whose file was gone, in 34 seconds.
+- Not checked: a real export, search quality on real conversations, how D1 bills the FTS5 index's own rows, and a large import on the free plan. Its limits include 10 ms of CPU per request and, for D1, 100,000 rows written a day, 500 MB per database and 50 queries per run. Indexes add written rows.
 
 ## Decisions
 
