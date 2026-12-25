@@ -66,8 +66,8 @@ export interface MemoryFilter {
   /** Only what was replaced or deleted, instead of what is active. */
   retired: boolean
   limit: number
-  /** From `next_cursor`. */
-  before?: number
+  /** The last entry of the page before. */
+  before?: { written_at: number; rowid: number }
 }
 
 const COLUMNS = 'rowid, id, namespace, key, kind, title, origin, written_by, via, written_at, retired_at, retired_why, retired_by, replaced_by'
@@ -141,18 +141,20 @@ export class MemoryStore {
     where('namespace = ?', filter.namespace)
     where('written_by = ?', filter.written_by)
     where('written_at >= ?', filter.since)
-    where('rowid < ?', filter.before)
-    // Few entries are retired. The + makes SQLite sort those, instead of looking for them through the whole table.
-    const order = filter.retired ? '+rowid' : 'rowid'
+    if (filter.before) {
+      conditions.push('(written_at, rowid) < (?, ?)')
+      params.push(filter.before.written_at, filter.before.rowid)
+    }
     const { results } = await this.db
       .prepare(
         `SELECT ${COLUMNS}, substr(text, 1, ${PREVIEW}) AS text, length(text) > ${PREVIEW} AS more
-         FROM memories WHERE ${conditions.join(' AND ')} ORDER BY ${order} DESC LIMIT ?`
+         FROM memories WHERE ${conditions.join(' AND ')} ORDER BY written_at DESC, rowid DESC LIMIT ?`
       )
       .bind(...params, filter.limit + 1)
       .all<Row>()
     const page = results.slice(0, filter.limit)
-    return { results: page.map(toMemory), next_cursor: results.length > page.length ? String(page[page.length - 1].rowid) : null }
+    const last = page[page.length - 1]
+    return { results: page.map(toMemory), next_cursor: results.length > page.length ? `${last.written_at}_${last.rowid}` : null }
   }
 
   /**

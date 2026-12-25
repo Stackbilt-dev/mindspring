@@ -62,10 +62,10 @@ describe('saving a memory', () => {
 
   it('keeps entries apart by namespace, by key, and by title', async () => {
     const { save, list } = start()
-    for (const body of [{}, { namespace: 'other' }, { key: 'a' }, { key: 'b' }, { title: 'Other' }]) {
+    for (const body of [{}, { namespace: 'other' }, { key: 'a' }, { key: 'b' }, { title: 'Other' }, { kind: 'log' }]) {
       expect((await save({ text: 'The same', ...body })).body.status).toBe('created')
     }
-    expect((await list()).count).toBe(5)
+    expect((await list()).count).toBe(6)
     expect((await list('?namespace=other')).count).toBe(1)
   })
 
@@ -143,6 +143,17 @@ describe('listing memories', () => {
     expect((await call(`/api/memories/${longest.ref}`)).body.memory).toMatchObject({ text: expect.stringMatching(/^.{1508}$/), more: false })
   })
 
+  it('goes through entries of the same moment, and returns at most 100', async () => {
+    const { list, all } = start()
+    for (let n = 1; n <= 105; n++) {
+      all(`INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES (?, 'default', 'fact', ?, ?, 'w', 'w', 'api', 1700000000.123)`, `m${n}`, `Entry ${n}`, `${n}`)
+    }
+    const first = await list('?limit=1000')
+    const second = await list(`?cursor=${first.next_cursor}`)
+    expect([first.count, second.count, second.next_cursor]).toEqual([100, 5, null])
+    expect(new Set([...first.results, ...second.results].map((m) => m.ref)).size).toBe(105)
+  })
+
   it('filters by writer and time', async () => {
     const { save, list, all } = start()
     await save({ text: 'One' })
@@ -154,7 +165,7 @@ describe('listing memories', () => {
     expect((await list('?written_by=nobody')).results).toEqual([])
   })
 
-  it.each(['', 'namespace=default', 'retired=true', 'namespace=default&retired=true', 'written_by=memory'])('does not go through the whole table for "%s"', async (query) => {
+  it.each(['', 'namespace=default', 'written_by=memory', 'since=2026-01-01', 'since=2026-01-01&namespace=default', 'since=2026-01-01&written_by=memory', 'retired=true', 'namespace=default&retired=true'])('does not go through the whole table for "%s"', async (query) => {
     const { list, db, all } = start()
     const sql: string[] = []
     const prepare = db.prepare
@@ -162,12 +173,13 @@ describe('listing memories', () => {
     await list(`?${query}`)
     const text = sql.at(-1)!
     const plan = all(`EXPLAIN QUERY PLAN ${text}`, ...text.match(/\?/g)!.map(() => 1)).map((row) => row.detail).join('; ')
-    if (query) expect(plan).toMatch(/USING INDEX idx_memories_/)
+    expect(plan).toMatch(/USING INDEX idx_memories_/)
+    if (query.includes('since')) expect(plan).toContain('written_at>?')
     // Sorting is fine for what is retired, of which there is little.
     if (!query.includes('retired')) expect(plan).not.toContain('TEMP B-TREE')
   })
 
-  it.each(['limit=0', 'limit=2x', 'limit=-1', 'cursor=x', 'since=yesterday', 'since=session%2012', 'since=5', 'since=2026-02-30', 'since=2026-13-01', 'writen_by=a', 'retired=yes', 'namespace=A%20B'])('refuses %s', async (query) => {
+  it.each(['limit=0', 'limit=2x', 'limit=-1', 'cursor=x', 'since=yesterday', 'since=session%2012', 'since=5', 'since=2026-02-30', 'since=2026-13-01', 'writen_by=a', 'namespace=a&namespace=b', 'retired=yes', 'namespace=A%20B'])('refuses %s', async (query) => {
     expect((await start().call(`/api/memories?${query}`)).status).toBe(400)
   })
 })
@@ -184,6 +196,14 @@ describe('deleting a memory for good', () => {
     checkIndex()
     expect((await call(`/api/memories/${old}`)).status).toBe(404)
     expect((await remove(old)).status).toBe(404)
+  })
+
+  it('names the version in use when an old one is deleted', async () => {
+    const { save, remove } = start()
+    const old = (await save({ text: 'The secret is zebra', key: 'k' })).body.ref
+    const now = (await save({ text: 'The secret is still zebra', key: 'k' })).body.ref
+    await save({ text: 'Another entry', key: 'other' })
+    expect((await remove(old)).body.other_versions).toEqual([now])
   })
 
   it('deletes nothing when it cannot say which other versions there are', async () => {
