@@ -2,6 +2,18 @@
 
 PRAGMA foreign_keys=OFF;
 
+-- First, so that a database that has this already stops here, with nothing changed.
+ALTER TABLE sources ADD COLUMN deleted_at TEXT;
+
+-- D1 ignores the PRAGMA above, so DROP TABLE notebooks also deletes everything that belongs to
+-- a notebook. Stop if there is anything. The name of the constraint is the error message.
+CREATE TABLE stop_if_not_empty (
+    n INTEGER CONSTRAINT "notebook content would be lost, see docs/UPGRADING.md" CHECK (n = 0)
+);
+INSERT INTO stop_if_not_empty
+SELECT (SELECT COUNT(*) FROM sources) + (SELECT COUNT(*) FROM chat_sessions) + (SELECT COUNT(*) FROM artifacts);
+DROP TABLE stop_if_not_empty;
+
 CREATE TABLE IF NOT EXISTS notebooks_new (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
@@ -24,7 +36,6 @@ ALTER TABLE notebooks_new RENAME TO notebooks;
 CREATE INDEX IF NOT EXISTS idx_notebooks_workspace ON notebooks(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_notebooks_workspace_active ON notebooks(workspace_id, deleted_at);
 
-ALTER TABLE sources ADD COLUMN deleted_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_sources_notebook_active ON sources(notebook_id, deleted_at);
 
 PRAGMA foreign_keys=ON;
