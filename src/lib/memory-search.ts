@@ -1,5 +1,6 @@
 import { searchConversations } from './conversation-search'
 import { generateQueryEmbedding } from './embeddings'
+import { MAX_WORDS, wordsOf } from './keyword-search'
 import { MemoryInputError, parseNamespace } from './memory-input'
 import { MemoryStore, type Memory } from './memory-store'
 import { SearchFailedError } from './search-error'
@@ -46,6 +47,8 @@ export interface FoundItem {
   key?: string | null
   kind?: string
   written_by?: string
+  /** The memory has only a small part of the query, and can be about something else. */
+  weak?: boolean
   /** Opens the conversation on the web page. */
   url?: string
 }
@@ -58,11 +61,14 @@ export interface SearchReply {
   searched: Record<StoreName, 'ok' | 'failed' | 'skipped'>
   /** Something may be missing from the results. */
   incomplete: boolean
+  /** Words of the query that no memory has. Empty if memories were not searched. */
+  missing_words: string[]
   note?: string
 }
 
 interface Found {
   items: FoundItem[]
+  missing?: string[]
   incomplete?: boolean
   note?: string
 }
@@ -112,10 +118,10 @@ export async function searchAll(search: MemorySearch, env: Env, origin: string):
     throw new SearchFailedError('no store could be searched', 'The search did not run, so this does not mean that nothing matches. Try again.')
   }
 
-  // The first of each list, then the second: scores of different stores cannot be compared.
+  // The first of each list, then the second: scores of different stores cannot be compared. Weak matches come after all others.
   const results = found
     .flatMap(({ items }) => items.map((item, i) => ({ item, rank: 1 / (RRF_K + i + 1) })))
-    .sort((a, b) => b.rank - a.rank)
+    .sort((a, b) => Number(a.item.weak ?? false) - Number(b.item.weak ?? false) || b.rank - a.rank)
     .slice(0, search.limit)
     .map(({ item }) => item)
   const note = found.flatMap((part) => part.note ?? []).join(' ')
@@ -125,6 +131,7 @@ export async function searchAll(search: MemorySearch, env: Env, origin: string):
     results,
     searched,
     incomplete: found.some((part) => part.incomplete),
+    missing_words: found.flatMap((part) => part.missing ?? []),
     ...(note ? { note } : {}),
   }
 }
@@ -136,14 +143,13 @@ function database(env: Env): D1Database {
 
 async function searchMemories({ query, namespace, limit }: MemorySearch, env: Env): Promise<Found> {
   const store = new MemoryStore(database(env))
-  if (!query) return { items: (await store.list({ namespace, retired: false, limit })).results.map(fromMemory) }
-  const { results, tooCommon } = await store.search(query, limit, namespace)
-  // Then "nothing found" is not the whole truth.
-  const note = results.length === 0 && tooCommon.length > 0 ? `Memories: none has the rarer words of the query. Many have "${tooCommon.join('", "')}": search for that alone to see them.` : undefined
-  return { items: results.map(fromMemory), note }
+  if (!query) return { items: (await store.list({ namespace, retired: false, limit })).results.map((memory) => fromMemory({ ...memory, weak: false })) }
+  const { results, missing, cut } = await store.search(query, limit, namespace)
+  const note = wordsOf(query).length === 0 ? 'Memories: the query has no words to search for.' : cut ? `Memories: only the first ${MAX_WORDS} different words were searched.` : undefined
+  return { items: results.map(fromMemory), missing, note }
 }
 
-const fromMemory = ({ ref, title, text, written_at, more, namespace, key, kind, written_by }: Memory): FoundItem => ({
+const fromMemory = ({ ref, title, text, written_at, more, namespace, key, kind, written_by, weak }: Memory & { weak: boolean }): FoundItem => ({
   ref,
   from: 'memory',
   title,
@@ -154,6 +160,7 @@ const fromMemory = ({ ref, title, text, written_at, more, namespace, key, kind, 
   key,
   kind,
   written_by,
+  weak,
 })
 
 async function searchHistory({ query, limit }: MemorySearch, env: Env, origin: string): Promise<Found> {

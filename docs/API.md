@@ -31,11 +31,11 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
   -d '{"text": "Deploys need approval from Ana.", "namespace": "website", "key": "deploy-process"}'
 ```
 
-**Tell "nothing found" from "did not search".** `searched` in the reply says `ok`, `failed` or `skipped` for each store. If one failed, `incomplete` is true and the results of the others are there. If all failed, the reply is 502 and not an empty list. So treat a reply without `"ok": true` as a failure, never as "no memories". Nothing matched only if `count` is 0, `incomplete` is false and there is no `note`.
+**Tell "nothing found" from "did not search".** `searched` in the reply says `ok`, `failed` or `skipped` for each store. If one failed, `incomplete` is true and the results of the others are there. If all failed, the reply is 502 and not an empty list. So treat a reply without `"ok": true` as a failure, never as "no memories". Nothing matched only if `count` is 0, `incomplete` is false and there is no `note`. `missing_words` has the words of the query that no memory has.
 
 The format of these replies is in [`contracts/memory.json`](../contracts/memory.json), and tests compare real replies with it. A refused API key (401 or 403) has only `error`, without `code`. Fields can be added, and are not removed or renamed.
 
-**Keywords work better than questions.** One word of the query is enough to find a memory, except words that are much more common in your memories than the rarest word of the query. If such words are all there is, the reply has a `note` that names them. Only the same words match: "deploy" does not find "deploys". Notebook passages need a similarity of 0.5, which was chosen by hand and not measured. If only some of your notebooks are [not searchable yet](UPGRADING.md), the reply does not say so.
+**Keywords work better than questions.** One word of the query is enough to find a memory, also a word like "the". A memory with less than about a quarter of the query, where rare words count more, has `weak: true` and comes after all other results. It can be about something else. Only the same words match: "deploy" does not find "deploys". Notebook passages need a similarity of 0.5, which was chosen by hand and not measured. If only some of your notebooks are [not searchable yet](UPGRADING.md), the reply does not say so.
 
 - **`kind`** is `fact` (the default, at most 1,000 characters), `log` or `document` (at most 200,000).
 - **`key`** is a stable name. Saving with the same key and namespace replaces the entry. The reply names the version that was replaced and who wrote it, and `GET /api/memories?retired=true` lists such versions. Without a key, the same kind, title and text is the same entry.

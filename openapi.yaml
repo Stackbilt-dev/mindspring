@@ -797,9 +797,9 @@ paths:
         Memories are found by keyword in title and text, right after they are saved.
         Without `q`, it lists the newest memories. `contracts/memory.json` has the
         format of the reply. `count` 0 means that nothing matched only if `incomplete`
-        is false. A memory needs one word of the query that is not much more common than
-        the rarest one. If only common words matched, `count` can be 0 and `note` names
-        them.
+        is false and there is no `note`. One word of the query is enough to find a
+        memory. One that has only a small part of the query is `weak`, comes after all
+        other results, and can be about something else.
       operationId: searchMemories
       tags: [memories]
       x-auth-scope: read
@@ -834,7 +834,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, count, results, searched, incomplete]
+                required: [ok, count, results, searched, incomplete, missing_words]
                 properties:
                   ok:
                     type: boolean
@@ -845,7 +845,7 @@ paths:
                     items:
                       type: object
                       required: [ref, from, title, text, date, more]
-                      description: '`namespace`, `key`, `kind` and `written_by` come with memories, `url` with conversations'
+                      description: '`namespace`, `key`, `kind`, `written_by` and `weak` come with memories, `url` with conversations'
                       properties:
                         ref:
                           type: string
@@ -871,6 +871,9 @@ paths:
                           $ref: '#/components/schemas/MemoryKind'
                         written_by:
                           type: string
+                        weak:
+                          type: boolean
+                          description: The memory has only a small part of the query
                         url:
                           type: string
                   searched:
@@ -889,6 +892,11 @@ paths:
                   incomplete:
                     type: boolean
                     description: Something may be missing, for example because a store failed
+                  missing_words:
+                    type: array
+                    description: Words of the query that no memory has. Empty if memories were not searched
+                    items:
+                      type: string
                   note:
                     type: string
         '400':

@@ -1,6 +1,6 @@
 import { sha256Hex } from './hash'
 import { RESERVED_NAMESPACE, type MemoryInput, type MemoryKind } from './memory-input'
-import { memoryWords } from './memory-words'
+import { inScope, memoryWords, type MemoryWords } from './memory-words'
 
 /** Longer texts are cut in lists. */
 const PREVIEW = 1_000
@@ -82,6 +82,11 @@ function toMemory(row: Row): Memory {
   return { ref: toRef(row.id), namespace, key, kind, title, text, more: row.more === 1, origin, written_by, via, written_at: toDate(row.written_at), retired }
 }
 
+/** A weak match has only a small part of the query. */
+export interface MemoryMatches extends Pick<MemoryWords, 'missing' | 'cut'> {
+  results: Array<Memory & { weak: boolean }>
+}
+
 /** At most PREVIEW characters of a snippet that has a \x01 before each word that matched. A "word" can be very long. */
 function aroundMatch(snippet: string): string {
   const at = snippet.indexOf('\x01')
@@ -137,21 +142,38 @@ export class MemoryStore {
     return row && toMemory(row)
   }
 
-  /** Active entries that have enough of the words, best first. A long text is cut to the part that matched. */
-  async search(text: string, limit: number, namespace?: string): Promise<{ results: Memory[]; tooCommon: string[] }> {
-    const { query, tooCommon } = await memoryWords(text, this.db)
-    if (!query) return { results: [], tooCommon }
+  /**
+   * Active entries that have a word of the query. Strong matches come first, then weak ones,
+   * each with the best first. A long text is cut to the part that matched.
+   */
+  async search(text: string, limit: number, namespace?: string): Promise<MemoryMatches> {
+    const scope = { sql: inScope(namespace), value: namespace ?? RESERVED_NAMESPACE }
+    const { list, strong, missing, cut } = await memoryWords(text, this.db, scope)
+    if (list.length === 0) return { results: [], missing, cut }
+    // The texts are cut last, and only for the entries that are returned: that reads each of them whole.
     const { results } = await this.db
       .prepare(
-        `SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, length(m.text) > ${PREVIEW} AS more,
+        `WITH found AS MATERIALIZED (
+           SELECT f.rowid AS id, SUM(word.value ->> 1) AS weight FROM json_each(?2) AS word CROSS JOIN memories_fts f
+           WHERE f.memories_fts MATCH word.value ->> 0 GROUP BY f.rowid),
+         best AS MATERIALIZED (
+           SELECT m.rowid AS id, found.weight < ?3 AS weak, f.rank AS score
+           FROM memories_fts f CROSS JOIN found ON found.id = f.rowid CROSS JOIN memories m ON m.rowid = f.rowid
+           WHERE f.memories_fts MATCH ?4 AND ${scope.sql}
+           ORDER BY weak, score, m.kind = 'fact' DESC, m.rowid DESC LIMIT ?5)
+         SELECT ${COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')}, best.weak, length(m.text) > ${PREVIEW} AS more,
            CASE WHEN length(m.text) > ${PREVIEW} THEN snippet(memories_fts, 1, char(1), '', '…', 64) ELSE m.text END AS text
-         FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
-         WHERE memories_fts MATCH ? AND m.retired_at IS NULL AND m.namespace ${namespace === undefined ? '<>' : '='} ?
-         ORDER BY rank, m.kind = 'fact' DESC, m.rowid DESC LIMIT ?`
+         FROM best CROSS JOIN memories_fts ON memories_fts.rowid = best.id CROSS JOIN memories m ON m.rowid = best.id
+         WHERE memories_fts MATCH ?4
+         ORDER BY best.weak, best.score, m.kind = 'fact' DESC, m.rowid DESC`
       )
-      .bind(query, namespace ?? RESERVED_NAMESPACE, limit)
-      .all<Row>()
-    return { results: results.map((row) => toMemory(row.more === 1 ? { ...row, text: aroundMatch(row.text) } : row)), tooCommon }
+      .bind(scope.value, JSON.stringify(list), strong, list.map(([word]) => word).join(' OR '), limit)
+      .all<Row & { weak: number }>()
+    return {
+      results: results.map((row) => ({ ...toMemory(row.more === 1 ? { ...row, text: aroundMatch(row.text) } : row), weak: row.weak === 1 })),
+      missing,
+      cut,
+    }
   }
 
   /** Newest first. */

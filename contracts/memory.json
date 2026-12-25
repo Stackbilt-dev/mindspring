@@ -7,7 +7,8 @@
       "count",
       "results",
       "searched",
-      "incomplete"
+      "incomplete",
+      "missing_words"
     ],
     "properties": {
       "ok": {
@@ -32,7 +33,8 @@
                 "namespace",
                 "key",
                 "kind",
-                "written_by"
+                "written_by",
+                "weak"
               ],
               "properties": {
                 "ref": {
@@ -75,6 +77,9 @@
                 },
                 "written_by": {
                   "type": "string"
+                },
+                "weak": {
+                  "type": "boolean"
                 }
               }
             },
@@ -192,6 +197,12 @@
       },
       "note": {
         "type": "string"
+      },
+      "missing_words": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     }
   },

@@ -78,7 +78,7 @@ describe('searching everything', () => {
   it('says that nothing matched only when every store was searched', async () => {
     const { search } = await filled({ vectors: [{ ...vector, score: 0.2 }] })
     const { body } = await search('q=submarine')
-    expect(body).toEqual({ ok: true, count: 0, results: [], searched: { memory: 'ok', history: 'ok', notebooks: 'ok' }, incomplete: false })
+    expect(body).toEqual({ ok: true, count: 0, results: [], searched: { memory: 'ok', history: 'ok', notebooks: 'ok' }, incomplete: false, missing_words: ['submarine'] })
   })
 
   it('names the store that failed and returns the results of the others', async () => {
@@ -178,13 +178,14 @@ describe('searching memories', () => {
   })
 
   it('finds an entry by one of two words, also when there are few entries', async () => {
-    const { save, texts } = start()
+    const { save, texts, call } = start()
     await save({ text: 'The otter is the mascot' })
+    expect((await call('/api/memories/search?in=memory&q=otter+habitat')).body.results[0].weak).toBe(false)
     expect(await texts('q=otter+habitat')).toEqual(['The otter is the mascot'])
     expect(await texts('q=habitat+of+polar+bears+and+one+otter')).toEqual(['The otter is the mascot'])
   })
 
-  it.each([[4, 0], [8, 20], [6, 60], [15, 300]])('keeps finding %i entries about a subject among %i others when another word is missing', async (about, others) => {
+  it.each([[4, 0], [17, 0], [8, 20], [6, 60], [15, 300]])('keeps finding %i entries about a subject among %i others when another word is missing', async (about, others) => {
     const { all, call } = start()
     const add = (n: number, text: string) =>
       all(`INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at) VALUES (?, 'default', 'fact', ?, ?, 'w', 'w', 'api', 1)`, `m${n}`, text, `${n}`)
@@ -200,13 +201,39 @@ describe('searching memories', () => {
     for (const [title, kind] of [['a', 'fact'], ['b', 'fact'], ['c', 'log']]) await save({ title, kind, text: 'red panda' })
     const { results } = (await call('/api/memories/search?in=memory&q=panda')).body
     expect(results.map((r: { title: string }) => r.title)).toEqual(['b', 'a', 'c'])
+    expect((await call('/api/memories/search?in=memory&q=panda&limit=1')).body.results[0].title).toBe('b')
   })
 
-  it('leaves out entries that share only common words with the query', async () => {
-    const { save, texts } = start()
-    for (let n = 0; n < 20; n++) await save({ text: `What do we do about item ${n}` })
+  it('does not let short weak matches push out a strong one in a long text', async () => {
+    const { save, call } = start()
+    await save({ kind: 'log', title: 'long', text: `quokka ${'filler '.repeat(5_000)}` })
+    for (let n = 0; n < 5; n++) await save({ title: 'short', text: `deploy deploy ${n}` })
+    for (let n = 0; n < 40; n++) await save({ text: `Something else ${n}` })
+    const [first] = (await call('/api/memories/search?in=memory&limit=1&q=quokka+deploy+zebra')).body.results
+    expect([first.title, first.weak]).toEqual(['long', false])
+  })
+
+  it('marks entries that share only common words with the query as weak, and puts them last', async () => {
+    const { save, call, all } = start()
     await save({ text: 'Quokkas sleep by day' })
-    expect(await texts('q=what+do+quokkas+do')).toEqual(['Quokkas sleep by day'])
+    for (let n = 0; n < 20; n++) await save({ text: `What do we do about item ${n}` })
+    const search = async () => (await call('/api/memories/search?in=memory&limit=20&q=what+do+quokkas+do')).body.results.map((r: { text: string; weak: boolean }) => [r.text.slice(0, 7), r.weak])
+    const expected = [['Quokkas', false], ...Array(19).fill(['What do', true])]
+    expect(await search()).toEqual(expected)
+    // Versions that were replaced do not make a word look rare.
+    all(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300) INSERT INTO memories (id, namespace, kind, text, text_hash, written_by, written_by_key, via, written_at, retired_at, retired_why, retired_by, retired_by_key) SELECT 'r' || i, 'default', 'fact', 'old', i, 'w', 'w', 'api', 1, 2, 'deleted', 'w', 'w' FROM n`)
+    expect(await search()).toEqual(expected)
+  })
+
+  it.each([1, 5, 13, 30])('puts the right conversation above %i memories that share only "the" with a question', async (n) => {
+    const { save, call, upload } = start()
+    await upload([chat('wifi', [['What is the wifi password?', 'It is on the router.']])])
+    for (let i = 0; i < n; i++) await save({ text: `The build step ${i} uses the cache` })
+    const { results, missing_words } = (await call('/api/memories/search?limit=4&q=what+is+the+wifi+password')).body
+    expect(results[0].from).toBe('history')
+    expect(results.slice(1).every((r: { weak: boolean }) => r.weak)).toBe(true)
+    expect(results.length).toBe(Math.min(n + 1, 4))
+    expect(missing_words).toEqual(['what', 'is', 'wifi', 'password'])
   })
 
   it('searches one namespace, or all', async () => {
@@ -249,14 +276,20 @@ describe('searching memories', () => {
     expect((await texts('q=otter'))[0]).toBe('otter otter otter')
   })
 
-  it('names the words that were too common to search, when the others find nothing', async () => {
+  it('names the words that no memory has, in the namespace that is searched', async () => {
     const { save, call } = start()
-    for (let n = 0; n < 25; n++) await save({ text: `Deploy step ${n}` })
-    const search = async (q: string) => (await call(`/api/memories/search?in=memory&q=${encodeURIComponent(q)}`)).body
-    expect(await search('deploy rollback')).toMatchObject({ count: 0, note: expect.stringContaining('"deploy"') })
-    expect(await search('submarine')).not.toHaveProperty('note')
-    const { count, note } = await search('deploy')
-    expect([count, note]).toEqual([8, undefined])
+    await save({ text: 'Deploy needs Ana', namespace: 'mine' })
+    await save({ text: 'Rollback needs Ben', namespace: 'other' })
+    const search = async (query: string) => {
+      const { count, missing_words, note } = (await call(`/api/memories/search?in=memory&q=${query}`)).body
+      return [count, missing_words, note]
+    }
+    expect(await search('deploy+rollback+zebra&namespace=mine')).toEqual([1, ['rollback', 'zebra'], undefined])
+    expect(await search('deploy+rollback')).toEqual([2, [], undefined])
+    expect(await search('zebra')).toEqual([0, ['zebra'], undefined])
+    expect(await search('%3F!')).toEqual([0, [], expect.stringContaining('no words')])
+    const many = Array.from({ length: 64 }, (_, n) => `w${n}`).join('+')
+    expect(await search(`${many}+deploy`)).toEqual([0, expect.any(Array), expect.stringContaining('first 64')])
   })
 
   it('lists the newest memories without a query', async () => {
@@ -295,11 +328,11 @@ describe('contracts/memory.json', () => {
   })
 
   it('is compared strictly', () => {
-    const reply = { ok: true, count: 0, results: [], searched: { memory: 'ok', history: 'ok', notebooks: 'ok' }, incomplete: false }
+    const reply = { ok: true, count: 0, results: [], searched: { memory: 'ok', history: 'ok', notebooks: 'ok' }, incomplete: false, missing_words: [] }
     expect(differences({ ...reply, results: {} }, contract.search)).toEqual(['reply.results is object'])
     expect(differences({ ...reply, total: 1 }, contract.search)).toEqual(['reply.total is new'])
     expect(differences({ ...reply, count: undefined }, contract.search)).toEqual(['reply.count is undefined'])
-    const item = { ref: 'r', from: 'memory', title: '', text: '', date: null, more: false, key: null, kind: 'fact', written_by: 'w' }
+    const item = { ref: 'r', from: 'memory', title: '', text: '', date: null, more: false, key: null, kind: 'fact', written_by: 'w', weak: false }
     expect(differences({ ...reply, results: [item] }, contract.search)).toEqual(['reply.results[0].namespace is missing'])
     const { incomplete: _, ...renamed } = reply
     expect(differences(renamed, contract.search)).toEqual(['reply.incomplete is missing'])
