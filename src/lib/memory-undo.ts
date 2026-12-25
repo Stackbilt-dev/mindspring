@@ -34,7 +34,7 @@ export interface Undone {
 }
 
 const RETIRE = `UPDATE memories SET retired_at = ?1, retired_by = ?2, retired_by_key = ?3`
-const RESTORE = 'UPDATE memories SET retired_at = NULL, retired_why = NULL, retired_by = NULL, retired_by_key = NULL, replaced_by = NULL'
+const RESTORE = 'UPDATE memories SET restored_at = ?1, retired_at = NULL, retired_why = NULL, retired_by = NULL, retired_by_key = NULL, replaced_by = NULL'
 
 /** Brings back a version that was replaced or deleted. The entry in use that has its key, or its text, is retired. */
 export async function restoreMemory(db: D1Database, ref: string, writer: Writer): Promise<Omit<Saved, 'status'> & { status: 'restored' | 'unchanged' } | null> {
@@ -42,16 +42,19 @@ export async function restoreMemory(db: D1Database, ref: string, writer: Writer)
   if (!entry) return null
   const same = entry.key === null ? 'key IS NULL AND text_hash = ?5' : 'key = ?5'
   // One transaction. Nothing is retired if the entry was deleted for good since it was read.
-  const [old, restored] = await db.batch<{ id: string; written_by: string; written_at: number }>([
+  const now = Date.now() / 1000
+  const [old, restored, still] = await db.batch<{ id: string; written_by: string; written_at: number }>([
     db
       .prepare(
         `${RETIRE}, retired_why = 'replaced', replaced_by = ?6
          WHERE namespace = ?4 AND ${same} AND retired_at IS NULL AND id <> ?6 AND EXISTS (SELECT 1 FROM memories WHERE id = ?6)
          RETURNING id, written_by, written_at`
       )
-      .bind(Date.now() / 1000, writer.name, writer.id, entry.namespace, entry.key ?? entry.text_hash, entry.id),
-    db.prepare(`${RESTORE} WHERE id = ? AND retired_at IS NOT NULL RETURNING id`).bind(entry.id),
+      .bind(now, writer.name, writer.id, entry.namespace, entry.key ?? entry.text_hash, entry.id),
+    db.prepare(`${RESTORE} WHERE id = ?2 AND retired_at IS NOT NULL RETURNING id`).bind(now, entry.id),
+    db.prepare('SELECT id FROM memories WHERE id = ?').bind(entry.id),
   ])
+  if (still.results.length === 0) return null
   const before = old.results[0]
   return {
     ref: toRef(entry.id),
@@ -80,7 +83,8 @@ const TAKEN = `(retired_at IS NOT NULL AND retired_by_key = ?1 AND retired_at BE
 /**
  * Undoes one step of what a key did: what it wrote is retired, and what it replaced or
  * deleted comes back. Of several versions with the same key, only the newest that was
- * not its own does, and none if someone else has saved the entry since.
+ * not its own does, and none if someone else has saved the entry since. What was undone
+ * for another key does not count as saved.
  * Doing a step again is safe: it goes on with what is left.
  */
 export async function undoStep(db: D1Database, { keyId, since, until, after, limit }: Undo, writer: Writer): Promise<Undone> {
@@ -132,14 +136,20 @@ export async function undoStep(db: D1Database, { keyId, since, until, after, lim
            EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NULL
                    AND written_at >= t.retired_at AND NOT ${OWN})
            OR EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NOT NULL
-                      AND m.rowid <> t.rowid AND written_at >= t.retired_at AND NOT ${OWN}) AS late
+                      AND m.rowid <> t.rowid AND written_at >= t.retired_at AND retired_why <> 'undone' AND NOT ${OWN}) AS late,
+           EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NULL
+                   AND restored_at >= t.retired_at AND NOT ${OWN})
+           OR EXISTS (SELECT 1 FROM memories m WHERE m.namespace = last.namespace AND m.key = last.key AND retired_at IS NOT NULL
+                      AND restored_at >= t.retired_at AND retired_why <> 'undone' AND NOT ${OWN}) AS settled
          FROM last LEFT JOIN memories t ON t.rowid = last.taken`
       )
       .bind(keyId, since, until, JSON.stringify([...names].map((name) => JSON.parse(name))))
-      .all<{ own: string | null; taken: string | null; taken_rowid: number | null; late: number }>()
+      .all<{ own: string | null; taken: string | null; taken_rowid: number | null; late: number; settled: number }>()
     const seen = new Set(page.map(({ rowid }) => rowid))
-    for (const { own, taken, taken_rowid, late: savedSince } of results) {
+    for (const { own, taken, taken_rowid, late: savedSince, settled } of results) {
       if (own) retire.push(own)
+      // An admin has brought back a version since: a step before this one, for example.
+      if (settled) continue
       if (taken && !savedSince) restore.push(taken)
       // In the step that found it, so that it is named once.
       else if (taken && seen.has(taken_rowid!)) late.push(taken)
@@ -147,19 +157,20 @@ export async function undoStep(db: D1Database, { keyId, since, until, after, lim
   }
 
   // One transaction. Someone can have saved an entry since it was read: then it stays as it is.
+  const now = Date.now() / 1000
   const [retired, restored] = await db.batch<{ id: string }>([
     db
-      .prepare(`${RETIRE}, retired_why = 'deleted' WHERE id IN (SELECT value FROM json_each(?4)) AND retired_at IS NULL RETURNING id`)
-      .bind(Date.now() / 1000, writer.name, writer.id, JSON.stringify(retire)),
+      .prepare(`${RETIRE}, retired_why = 'undone' WHERE id IN (SELECT value FROM json_each(?4)) AND retired_at IS NULL RETURNING id`)
+      .bind(now, writer.name, writer.id, JSON.stringify(retire)),
     db
       .prepare(
-        `${RESTORE} WHERE id IN (SELECT value FROM json_each(?)) AND retired_at IS NOT NULL
+        `${RESTORE} WHERE id IN (SELECT value FROM json_each(?2)) AND retired_at IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM memories a WHERE a.namespace = memories.namespace AND a.key = memories.key AND a.retired_at IS NULL)
            AND NOT EXISTS (SELECT 1 FROM memories a WHERE a.namespace = memories.namespace AND a.key IS NULL AND memories.key IS NULL
                            AND a.text_hash = memories.text_hash AND a.retired_at IS NULL)
          RETURNING id`
       )
-      .bind(JSON.stringify(restore)),
+      .bind(now, JSON.stringify(restore)),
   ])
   const withoutKey = new Set(texts.values())
   const back = new Set(restored.results.map(({ id }) => id))

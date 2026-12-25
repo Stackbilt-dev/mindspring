@@ -15,10 +15,11 @@ CREATE TABLE memories (
     via TEXT NOT NULL CHECK (via IN ('mcp', 'api', 'cron')),
     written_at REAL NOT NULL,         -- seconds since 1970
     retired_at REAL,                  -- set: hidden from search and lists
-    retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted')),
+    retired_why TEXT CHECK (retired_why IN ('replaced', 'deleted', 'undone')),
     retired_by TEXT,                  -- name of the API key that replaced or deleted it
     retired_by_key TEXT,
     replaced_by TEXT,                 -- id of the next version
+    restored_at REAL,                 -- when an admin last brought it back
     CHECK ((retired_at IS NULL) = (retired_why IS NULL) AND (retired_at IS NULL) = (retired_by IS NULL)
         AND (retired_at IS NULL) = (retired_by_key IS NULL) AND (retired_at IS NOT NULL OR replaced_by IS NULL))
 );

@@ -53,7 +53,7 @@ Notable changes to MindSpring. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
-- Memories: agents save what a later session should know with one call, `POST /api/memories`. An entry with a `key` is replaced when it is saved again, and the old version is kept. Listing and reading need `read`, saving the new key scope `memory`, deleting for good `admin`. With an `admin` key you can bring back an old version, and undo everything that one API key did since a time. Search does not cover memories yet. See [Memories](docs/API.md#memories).
+- Memories: agents save what a later session should know with one call, `POST /api/memories`. An entry with a `key` is replaced when it is saved again, and the old version is kept. Listing and reading need `read`, saving the new key scope `memory`, deleting for good `admin`. With an `admin` key you can bring back an old version, and undo everything that one API key saved, replaced or deleted since a time. Search does not cover memories yet. See [Memories](docs/API.md#memories).
 - The upload page takes the export .zip from ChatGPT or Claude, and several files at once, such as `conversations-000.json`, `conversations-001.json` and so on. Your browser opens the .zip and uploads only the conversations. When the limit on requests is reached, the page waits and goes on.
 - `npm run setup` creates everything MindSpring needs in your Cloudflare account, applies migrations and deploys. It can be run again to update.
 - The first admin key is the `ADMIN_KEY` secret of the Worker, set when it is deployed, instead of a record you write to KV by hand. Keys that are in KV keep working.

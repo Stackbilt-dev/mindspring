@@ -2481,7 +2481,7 @@ components:
               format: date-time
             why:
               type: string
-              enum: [replaced, deleted]
+              enum: [replaced, deleted, undone]
             by:
               type: string
               description: Name of the API key that did it

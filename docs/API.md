@@ -45,10 +45,12 @@ curl -X POST "$MINDSPRING_URL/api/memories" \
 1. Revoke its key if it should not go on. Changes can take a minute or more to reach every location.
 2. Find the `id` of the key in `GET /api/auth/keys`. A name does not do, because a new key can have the name of a revoked one.
 3. Call `POST /api/memories/undo` with the `id` and the time from which on nothing can be trusted. What the key wrote since then is retired, and what it replaced or deleted comes back. Of several versions with the same `key`, the newest that it did not write itself in that time comes back.
-4. While `done` is false, call again with `next_cursor` as `cursor`. Doing a step again is safe. A step of 100 entries wrote up to about 2,400 rows on a local D1, and the free plan has 100,000 a day.
+4. While `done` is false, call again with `next_cursor` as `cursor`. Doing a step again is safe. On a local D1, undoing a new entry wrote 7 rows, and one that had replaced another 13. The free plan has 100,000 a day.
 5. Look at `not_restored`: another key has saved those entries since, so they were left alone. Restore one with `POST /api/memories/:ref/restore` if the old version is the right one.
 
-Nothing is deleted for good. An entry that another agent saved again, unchanged, still belongs to the key that wrote it first, and is retired with the rest.
+If the key still worked for part of that time, start once more without `cursor` a few minutes after you revoked it. With several keys that cannot be trusted, undo the one that wrote last first. In another order, undo them all again until `retired` and `restored` are 0 for each: a key can have replaced what another of them wrote, and undoing it brings that back.
+
+Nothing is deleted for good. Undoing is about saving, replacing and deleting. It does not take back what an admin has restored. An entry that another agent saved again, unchanged, still belongs to the key that wrote it first, and is retired with the rest.
 
 ## Upload & Ingestion
 
